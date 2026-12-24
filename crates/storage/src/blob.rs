@@ -299,9 +299,17 @@ impl Blob {
         self.content_type().starts_with("audio")
     }
 
-    /// `variable?`
+    /// `variable?`. An image whose analyzed size is over the decoding budget isn't: it's shown
+    /// as a file to download instead.
     pub fn is_variable(&self) -> bool {
-        content_types::is_variable(self.content_type())
+        content_types::is_variable(self.content_type()) && !self.is_oversized_image()
+    }
+
+    pub fn is_oversized_image(&self) -> bool {
+        match (self.dimension("width"), self.dimension("height")) {
+            (Some(width), Some(height)) => width * height > crate::vips::MAX_PIXELS as f64,
+            _ => false,
+        }
     }
 
     /// `previewable?`: only the video previewer can accept in Campfire's image (no poppler or

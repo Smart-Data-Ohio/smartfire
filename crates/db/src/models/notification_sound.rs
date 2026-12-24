@@ -53,14 +53,13 @@ impl NotificationSound {
         })
     }
 
-    pub fn create(tx: &Tx<'_>, user_id: i64, name: &str, audio: &AudioFacts) -> Result<Self> {
-        let name = name.trim();
+    /// What's wrong with adding a sound of this name, apart from its audio.
+    pub fn errors(conn: &Connection, user_id: i64, name: &str) -> Result<Errors> {
         let mut errors = Errors::default();
-        if !(1..=32).contains(&name.chars().count()) {
+        if !(1..=32).contains(&name.trim().chars().count()) {
             errors.add("name", "must be between 1 and 32 characters");
         }
-        errors.0.extend(audio.errors().0);
-        let count: i64 = tx.conn().query_row(
+        let count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM notification_sounds WHERE user_id=?",
             [user_id],
             |row| row.get(0),
@@ -71,6 +70,13 @@ impl NotificationSound {
                 "notification sound limit reached (limit: 20 sounds)",
             );
         }
+        Ok(errors)
+    }
+
+    pub fn create(tx: &Tx<'_>, user_id: i64, name: &str, audio: &AudioFacts) -> Result<Self> {
+        let name = name.trim();
+        let mut errors = Self::errors(tx.conn(), user_id, name)?;
+        errors.0.extend(audio.errors().0);
         errors.into_result()?;
         tx.conn().execute_cached(
             "INSERT INTO notification_sounds(user_id,name,created_at,updated_at) VALUES(?,?,?,?)",

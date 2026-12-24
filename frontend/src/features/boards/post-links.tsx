@@ -5,7 +5,7 @@ import type { WorkLink } from "../../gen/WorkLink.ts";
 import type { WorkLinkEventCandidate } from "../../gen/WorkLinkEventCandidate.ts";
 import type { WorkLinkKind } from "../../gen/WorkLinkKind.ts";
 import { ActionError } from "../../sync/run.ts";
-import { actions } from "../../sync/runtime.ts";
+import { actions, withMoreLinkEvents } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon, type IconName } from "../../ui/icons/icon.tsx";
@@ -166,7 +166,11 @@ interface AddLinkProps {
  */
 type Events =
   | { readonly status: "loading" }
-  | { readonly status: "ready"; readonly events: readonly WorkLinkEventCandidate[] }
+  | {
+      readonly status: "ready";
+      readonly events: readonly WorkLinkEventCandidate[];
+      readonly nextCursor: string | null;
+    }
   | { readonly status: "error" };
 
 /**
@@ -179,6 +183,9 @@ function AddLink({ threadId, linked, busy, onSubmit, onCancel }: AddLinkProps) {
   const [driveUrl, setDriveUrl] = useState("");
   const [eventId, setEventId] = useState("");
   const [events, setEvents] = useState<Events>({ status: "loading" });
+  const [loadingMore, setLoadingMore] = useState(false);
+  /** How many events are offered, so a refresh reads as many. */
+  const offeredRows = useRef(0);
   const [problem, setProblem] = useState<LinkProblem>({});
   const [attempt, setAttempt] = useState(0);
   const tabsId = useId();
@@ -188,12 +195,12 @@ function AddLink({ threadId, linked, busy, onSubmit, onCancel }: AddLinkProps) {
   useEffect(() => {
     let current = true;
 
-    void actions.work.linkForm(threadId).then(
+    void actions.work.linkForm(threadId, offeredRows.current).then(
       (form) => {
         if (current) {
           const offered = form.events.map((candidate) => `${candidate.id}`);
 
-          setEvents({ status: "ready", events: form.events });
+          setEvents({ status: "ready", events: form.events, nextCursor: form.nextCursor });
           // A refresh keeps the draft's choice while it's still offered.
           setEventId((chosen) => (offered.includes(chosen) ? chosen : (offered[0] ?? "")));
         }
@@ -212,8 +219,41 @@ function AddLink({ threadId, linked, busy, onSubmit, onCancel }: AddLinkProps) {
   }, [threadId, linked]);
 
   useEffect(() => {
+    if (events.status === "ready") {
+      offeredRows.current = events.events.length;
+    }
+  }, [events]);
+
+  useEffect(() => {
     formRef.current?.querySelector<HTMLElement>("input, select")?.focus();
   }, []);
+
+  const loadMore = () => {
+    if (events.status !== "ready" || events.nextCursor === null || loadingMore) {
+      return;
+    }
+
+    const before = events.nextCursor;
+
+    setLoadingMore(true);
+    actions.work.moreLinkEvents(threadId, before).then(
+      (page) => {
+        setLoadingMore(false);
+        setEvents((shown) => {
+          // A refresh meanwhile may have ended the list elsewhere.
+          if (shown.status !== "ready" || shown.nextCursor !== before) {
+            return shown;
+          }
+
+          return { status: "ready", ...withMoreLinkEvents(shown.events, page) };
+        });
+      },
+      (error: Error) => {
+        setLoadingMore(false);
+        setProblem({ field: `Couldn't load more events: ${error.message}` });
+      },
+    );
+  };
 
   const choose = (value: string) => {
     if (isKind(value)) {
@@ -311,6 +351,19 @@ function AddLink({ threadId, linked, busy, onSubmit, onCancel }: AddLinkProps) {
                     </option>
                   ))}
                 </select>
+              ) : null}
+              {events.status === "ready" && events.nextCursor !== null ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  className="post-link-add-more"
+                  loading={loadingMore}
+                  disabled={busy}
+                  onClick={loadMore}
+                >
+                  Offer later events too
+                </Button>
               ) : null}
               <p id={`${selectId}-error`} className="field-error t-error-msg" aria-live="polite">
                 {problem.field ?? ""}

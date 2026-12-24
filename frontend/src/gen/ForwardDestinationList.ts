@@ -4,6 +4,14 @@ import type { ForwardDestination } from "./ForwardDestination";
 /**
  * `GET /api/v1/forward_destinations`: where the viewer may forward to
  * (`message_forwards#destinations`): their rooms except boards, sorted by name, each with its
- * open threads. Locked threads are left out.
+ * most recently active threads (up to 50; fewer for someone in more than 40 rooms). Locked
+ * threads are left out.
+ *
+ * `?query=…` searches every thread: a room whose name contains it is listed as without a query,
+ * any other only with its threads whose names contain it. Case is ignored.
+ *
+ * `?roomId=…&before=…` (with the same `query`) answers that room alone, with its next threads.
+ * `before` is the room's [`ForwardDestination::next_cursor`]; anything else is a 422
+ * `Validation`.
  */
 export type ForwardDestinationList = { destinations: Array<ForwardDestination>, };

@@ -80,6 +80,12 @@ export const RESET_NOTICE = "Password updated. Sign in with your new password.";
 /** `auth::decode`'s refusal of a submission it can't read. */
 export const UNREADABLE_SUBMISSION = "The request body isn't valid.";
 
+/** The setup code the mock's first run takes. */
+export const SETUP_CODE = "mock-setup-code";
+
+/** The first run's refusal of any other code. */
+export const WRONG_SETUP_CODE = "That setup code isn't right. Check the server's log.";
+
 const GOOGLE_AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth?client_id=mock";
 
 interface State {
@@ -139,7 +145,9 @@ const HOME: AuthResponse = { kind: "navigate", location: "/" };
  * The first-run submission, from its JSON body or (with an avatar) from the multipart form's
  * `submission` field; `null` when it isn't one.
  */
-function firstRunSubmission(body: Json | undefined): { readonly name: string } | null {
+function firstRunSubmission(
+  body: Json | undefined,
+): { readonly name: string; readonly setupCode: string | null } | null {
   const multipart = stringField(body, "submission");
   const submission = multipart === null ? body : parseJson(multipart);
   const name = stringField(submission, "name");
@@ -152,7 +160,7 @@ function firstRunSubmission(body: Json | undefined): { readonly name: string } |
     return null;
   }
 
-  return { name };
+  return { name, setupCode: stringField(submission, "setupCode") };
 }
 
 /** Creates the sign-in module. */
@@ -339,6 +347,10 @@ export function createSignIn(
 
         if (submission === null || submission.name.startsWith("fail")) {
           return refusal(422, "base", UNREADABLE_SUBMISSION);
+        }
+
+        if (submission.setupCode !== SETUP_CODE) {
+          return refusal(422, "setupCode", WRONG_SETUP_CODE);
         }
 
         held.firstRunPending = false;

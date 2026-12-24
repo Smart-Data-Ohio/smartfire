@@ -282,7 +282,7 @@ async fn older_owner_network_jobs_match_rails_on_real_streams() {
                     },
                 );
             }
-            let config = RunnerConfig::new(vec![QueueConfig::new("default", 1)]);
+            let config = RunnerConfig::new(vec![QueueConfig::new(crate::queue::LINKS_QUEUE, 1)]);
             let queue = JobQueue::new(&registry, &config).unwrap();
             let runner = campfire_jobs::start(
                 app.db().clone(),

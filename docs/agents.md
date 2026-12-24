@@ -310,7 +310,11 @@ an attachment reply up to 100 MiB; a longer one is logged and dropped, and
 the POST still counts as delivered. A webhook that does not answer within 7 seconds
 records a timeout in the agent's ledger row and retries like any
 transport failure, with no timeout message; legacy bots keep the
-"Failed to respond within 7 seconds" message.
+"Failed to respond within 7 seconds" message. The whole delivery, from the
+name lookup to the end of the reply, has 60 seconds: a reply that takes
+longer counts as a timeout the same way. Smartfire doesn't read a reply it
+can't post: one with an error status or no content type, or an agent's
+answer to an event that isn't a message.
 
 Agent-backed bots get the plain room path as `room.path`: receivers post
 back with their own agent token, never anything from the payload. No
@@ -520,7 +524,8 @@ in the ledger. Personal agents cannot hold `external_action`.
 - `GET /agents/approvals/:id` returns the row with its effective status,
   decision, note, and decider name. 404 for another agent's rows.
 - `GET /agents/approvals?status=pending` lists the agent's own rows,
-  newest first, max 100.
+  newest first, max 100. A request past its deadline reads as `expired`
+  at once, and a sweep records that within a minute or so.
 - `DELETE /agents/approvals/:id` cancels a pending request (200); 422
   once decided or expired.
 

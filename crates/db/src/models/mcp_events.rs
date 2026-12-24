@@ -1,5 +1,5 @@
 //! Credential-owned MCP webhook subscriptions and their durable delivery ledger.
-use crate::sql::{exists, query_all, query_one};
+use crate::sql::{CachedStatements, exists, query_all, query_one};
 use crate::{Agent, AgentCredential, AgentKind, Connection, Event, Job, Result, Timestamp, Tx};
 use jiff::SignedDuration;
 use rand::RngCore;
@@ -7,6 +7,7 @@ use rusqlite::{Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -205,9 +206,118 @@ pub enum GrantResult {
     Forbidden,
     Limit,
 }
+
+/// The most missed events one call queues again.
+pub const REPLAY_LIMIT: usize = 1_000;
+/// How many events after the cursor one call looks at to find them.
+const REPLAY_SCAN: usize = 5_000;
+
+/// The events after a client's cursor, selected on a reader by [`replay`] for [`subscribe`].
+#[derive(Debug, Default)]
+pub struct Replay {
+    /// The newest event of the subscription's type at the time.
+    seen: i64,
+    /// Missed events to deliver.
+    queue: Vec<i64>,
+    /// The newest event after the cursor that the bounds left out. The replay starts after it.
+    floor: Option<i64>,
+}
+
+struct Missed {
+    event: i64,
+    at: Timestamp,
+    readable: bool,
+    delivery: Option<String>,
+}
+impl Missed {
+    fn select(from: &str, matching: &str) -> String {
+        let auth = super::agent_event_access::authorized_sql("e", "m");
+        format!(
+            "SELECT e.id,e.created_at,({matching}) AND COALESCE(({auth}),0),
+             CASE WHEN d.last_error='replay_age' THEN d.last_error ELSE d.status END {from}"
+        )
+    }
+    fn from_row(r: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            event: r.get(0)?,
+            at: r.get(1)?,
+            readable: r.get(2)?,
+            delivery: r.get(3)?,
+        })
+    }
+    /// Nothing was queued for it, or what was queued ran out of time.
+    fn undelivered(&self) -> bool {
+        matches!(
+            self.delivery.as_deref(),
+            None | Some("expired" | "replay_age")
+        )
+    }
+}
+
+/// Matches an event `e` against the arguments in `?3`.
+const IN_ROOMS: &str = "json_type(?3,'$.roomIds') IS NULL OR e.room_id IN (SELECT value FROM json_each(?3,'$.roomIds'))";
+
+/// Selects what the client missed after its cursor. The newest [`REPLAY_LIMIT`] within the age
+/// bound win.
+pub fn replay(conn: &Connection, grant: &Grant, now: Timestamp) -> Result<Replay> {
+    let mut replay = Replay {
+        seen: newest_event(conn, grant)?,
+        ..Default::default()
+    };
+    let Some(cursor) = grant.cursor else {
+        return Ok(replay);
+    };
+    let cutoff = now.ago(SignedDuration::from_millis(grant.max_age_ms));
+    // One still waiting for its own fan-out counts too: that may be over by the time of the write.
+    let mut events = query_all(
+        conn,
+        &Missed::select(
+            &format!(
+                "FROM agent_events e LEFT JOIN messages m ON m.id=e.message_id
+                 LEFT JOIN mcp_event_deliveries d ON d.subscription_id=?1 AND d.agent_event_id=e.id
+                 WHERE e.agent_id=?4 AND e.event_type=?5 AND e.id>?6
+                   AND e.outcome IN ('pending','delivered','acknowledged') AND ({IN_ROOMS})
+                 ORDER BY e.id DESC LIMIT ?2"
+            ),
+            "1",
+        ),
+        params![
+            subscription_id(grant.credential, &grant.url, &grant.name, &grant.arguments),
+            REPLAY_SCAN + 1,
+            json!(grant.arguments).to_string(),
+            grant.agent,
+            grant.name,
+            cursor
+        ],
+        Missed::from_row,
+    )?;
+    let unseen = (events.len() > REPLAY_SCAN).then(|| events.pop()).flatten();
+    for missed in events.iter().filter(|missed| missed.readable) {
+        let full = replay.queue.len() == REPLAY_LIMIT;
+        if !missed.undelivered() {
+            continue;
+        }
+        if full || missed.at < cutoff {
+            replay.floor = Some(missed.event);
+            break;
+        }
+        replay.queue.push(missed.event);
+    }
+    replay.floor = replay.floor.or(unseen.map(|missed| missed.event));
+    Ok(replay)
+}
+fn newest_event(conn: &Connection, grant: &Grant) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(MAX(id),0) FROM agent_events WHERE agent_id=? AND event_type=?",
+        params![grant.agent, grant.name],
+        |r| r.get(0),
+    )?)
+}
+
 pub fn subscribe(
     tx: &mut Tx<'_>,
     grant: Grant,
+    replay: Replay,
     encryption: &rails_compat::ar_encryption::ArEncryption,
 ) -> Result<GrantResult> {
     if Agent::find(tx.conn(), grant.agent)?.is_some_and(|a| a.paused()) {
@@ -234,78 +344,107 @@ pub fn subscribe(
     )?;
     let old = Subscription::find(tx.conn(), &id)?;
     let encrypted = encryption.encrypt(&grant.secret);
-    let current: i64 = tx.conn().query_row(
-        "SELECT COALESCE(MAX(id),0) FROM agent_events WHERE agent_id=?",
-        [grant.agent],
-        |r| r.get(0),
-    )?;
     let refresh = tx.now().since(SignedDuration::from_millis(grant.ttl_ms));
-    let watermark = grant.cursor.unwrap_or(current);
     if let Some(old) = &old {
         let changed = encryption
             .decrypt(&old.secret)
             .map_err(|e| crate::Error::Other(e.to_string()))?
             != grant.secret;
-        tx.conn().execute("UPDATE mcp_event_subscriptions SET secret=?,previous_secret=CASE WHEN ? THEN secret ELSE previous_secret END,previous_secret_expires_at=CASE WHEN ? THEN ? ELSE previous_secret_expires_at END,refresh_before=?,watermark_event_id=MIN(watermark_event_id,?),updated_at=? WHERE id=?",params![encrypted,changed,changed,tx.now().since(SignedDuration::from_mins(5)),refresh,grant.cursor.unwrap_or(old.watermark),tx.now(),id])?;
+        tx.conn().execute("UPDATE mcp_event_subscriptions SET secret=?,previous_secret=CASE WHEN ? THEN secret ELSE previous_secret END,previous_secret_expires_at=CASE WHEN ? THEN ? ELSE previous_secret_expires_at END,refresh_before=?,watermark_event_id=MIN(watermark_event_id,?),replay_floor_event_id=MIN(replay_floor_event_id,COALESCE(?,replay_floor_event_id)),updated_at=? WHERE id=?",params![encrypted,changed,changed,tx.now().since(SignedDuration::from_mins(5)),refresh,grant.cursor.unwrap_or(old.watermark),grant.cursor,tx.now(),id])?;
     } else {
+        let watermark = match grant.cursor {
+            Some(cursor) => cursor,
+            None => newest_event(tx.conn(), &grant)?,
+        };
         tx.conn().execute("INSERT INTO mcp_event_subscriptions(id,agent_id,agent_credential_id,name,arguments,url,secret,refresh_before,verified_at,watermark_event_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",params![id,grant.agent,grant.credential,grant.name,json!(grant.arguments).to_string(),grant.url,encrypted,refresh,verified_at,watermark,tx.now(),tx.now()])?;
     }
-    let mut truncated = false;
-    if grant.cursor.is_some() || old.is_some() {
-        let mut settled = false;
-        let cutoff = tx.now().ago(SignedDuration::from_millis(grant.max_age_ms));
-        let auth = super::agent_event_access::authorized_sql("e", "m");
-        let events = query_all(
-            tx.conn(),
-            &format!(
-                "SELECT e.id,e.created_at,e.room_id,COALESCE(e.outcome IN ('delivered','acknowledged') AND ({auth}),0),COALESCE(d.status='expired',0)
-                 FROM agent_events e LEFT JOIN messages m ON m.id=e.message_id
-                 LEFT JOIN mcp_event_deliveries d ON d.subscription_id=?1 AND d.agent_event_id=e.id
-                 WHERE e.agent_id=?2 AND e.event_type=?3 AND
-                   ((e.id>?4 AND e.outcome IN ('delivered','acknowledged') AND ({auth})) OR d.status='expired')
-                 ORDER BY e.id"
-            ),
-            params![id, grant.agent, grant.name, grant.cursor],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, Timestamp>(1)?,
-                    r.get::<_, Option<i64>>(2)?,
-                    r.get::<_, bool>(3)?,
-                    r.get::<_, bool>(4)?,
-                ))
-            },
-        )?;
-        for (event, at, room, eligible, expired) in events {
-            if !eligible || !grant.arguments.matches(room) {
-                if expired {
-                    tx.conn().execute(
-                        "UPDATE mcp_event_deliveries SET status='suppressed',last_error=NULL,updated_at=? WHERE subscription_id=? AND agent_event_id=? AND status='expired'",
-                        params![tx.now(), id, event],
-                    )?;
-                    settled = true;
-                }
-                continue;
-            }
-            if at < cutoff {
-                truncated = true;
-                tx.conn().execute(
-                    "INSERT INTO mcp_event_deliveries(subscription_id,agent_event_id,webhook_id,status,next_attempt_at,created_at,updated_at,last_error) VALUES(?,?,?,'suppressed',?,?,?,'replay_age') ON CONFLICT(subscription_id,agent_event_id) DO UPDATE SET status='suppressed',last_error='replay_age',updated_at=excluded.updated_at WHERE mcp_event_deliveries.status='expired' ",
-                    params![id,event,nonce("msg_"),tx.now(),tx.now(),tx.now()],
-                )?;
-                settled |= expired;
-            } else {
-                enqueue(tx, &id, event)?;
-            }
-        }
-        if settled {
-            advance(tx, &id)?;
-        }
-    }
+    let truncated =
+        (grant.cursor.is_some() || old.is_some()) && queue_replay(tx, &id, &grant, &replay)?;
     Ok(GrantResult::Granted(
         Box::new(Subscription::find(tx.conn(), &id)?.expect("saved subscription")),
         truncated,
     ))
+}
+/// The write half of [`replay`]: queues its events, those recorded since, and the deliveries that
+/// expired while the subscription was lapsed, up to [`REPLAY_LIMIT`]. Expired ones past the limit
+/// wait for the next refresh, unless the replay starts after them. Whether anything was left out.
+fn queue_replay(tx: &mut Tx<'_>, id: &str, grant: &Grant, replay: &Replay) -> Result<bool> {
+    let mut queue = BTreeSet::new();
+    let since = match grant.cursor {
+        None => Vec::new(),
+        Some(cursor) => query_all(
+            tx.conn(),
+            "SELECT id,room_id FROM agent_events WHERE agent_id=? AND event_type=? AND id>? ORDER BY id",
+            params![grant.agent, grant.name, cursor.max(replay.seen)],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)),
+        )?,
+    };
+    let since = since
+        .into_iter()
+        .filter(|(_, room)| grant.arguments.matches(*room))
+        .map(|(event, _)| event);
+    // Access is checked again before every delivery attempt: here only the fan-out must be over.
+    for event in replay.queue.iter().copied().chain(since) {
+        if exists(
+            tx.conn(),
+            "SELECT 1 FROM agent_events WHERE id=? AND outcome IN ('delivered','acknowledged')",
+            [event],
+        )? {
+            queue.insert(event);
+        }
+    }
+    let expired = query_all(
+        tx.conn(),
+        &Missed::select(
+            "FROM mcp_event_deliveries d JOIN agent_events e ON e.id=d.agent_event_id
+             LEFT JOIN messages m ON m.id=e.message_id
+             WHERE d.subscription_id=?1 AND d.status='expired'
+             ORDER BY d.agent_event_id DESC LIMIT ?2",
+            &format!("e.outcome IN ('delivered','acknowledged') AND ({IN_ROOMS})"),
+        ),
+        params![id, REPLAY_LIMIT, json!(grant.arguments).to_string()],
+        Missed::from_row,
+    )?;
+    let cutoff = tx.now().ago(SignedDuration::from_millis(grant.max_age_ms));
+    let mut truncated = replay.floor.is_some();
+    let mut settled = truncated;
+    for missed in expired {
+        let left_out = replay.floor.is_some_and(|floor| missed.event <= floor);
+        if left_out || queue.contains(&missed.event) {
+            continue;
+        }
+        if !missed.readable || missed.at < cutoff {
+            truncated |= missed.readable;
+            settled = true;
+            tx.conn().execute_cached(
+                "UPDATE mcp_event_deliveries SET status='suppressed',last_error=?,updated_at=? WHERE subscription_id=? AND agent_event_id=?",
+                params![missed.readable.then_some("replay_age"), tx.now(), id, missed.event],
+            )?;
+        } else if queue.len() < REPLAY_LIMIT {
+            queue.insert(missed.event);
+        }
+    }
+    // A cursor that goes back only over what was already delivered has nothing to wait for.
+    settled |= grant.cursor.is_some() && queue.is_empty();
+    // In the order things happened.
+    for event in queue {
+        enqueue(tx, id, event)?;
+    }
+    if let Some(floor) = replay.floor {
+        // One position settles every event left out, whatever their number.
+        tx.conn().execute(
+            "UPDATE mcp_event_subscriptions SET replay_floor_event_id=MAX(replay_floor_event_id,?) WHERE id=?",
+            params![floor, id],
+        )?;
+        tx.conn().execute(
+            "UPDATE mcp_event_deliveries SET status='suppressed',last_error='replay_age',updated_at=? WHERE subscription_id=? AND agent_event_id<=? AND status='expired'",
+            params![tx.now(), id, floor],
+        )?;
+    }
+    if settled {
+        advance(tx, id)?;
+    }
+    Ok(truncated)
 }
 pub fn unsubscribe(
     tx: &Tx<'_>,
@@ -374,14 +513,15 @@ fn enqueue(tx: &mut Tx<'_>, subscription: &str, event: i64) -> Result<()> {
     }
     Ok(())
 }
+/// Queues `event` for the agent's subscriptions, but not where a replay has left it out.
 pub fn fan_out(tx: &mut Tx<'_>, event: &super::agent_delivery::AgentEvent) -> Result<()> {
     if super::agent_delivery::suppress_if_paused(tx, event.id)? {
         return Ok(());
     }
     let ids = query_all(
         tx.conn(),
-        "SELECT id,arguments FROM mcp_event_subscriptions WHERE agent_id=? AND name=? AND refresh_before>? AND verified_at IS NOT NULL",
-        params![event.agent_id, event.event_type, tx.now()],
+        "SELECT id,arguments FROM mcp_event_subscriptions WHERE agent_id=? AND name=? AND refresh_before>? AND verified_at IS NOT NULL AND replay_floor_event_id<?",
+        params![event.agent_id, event.event_type, tx.now(), event.id],
         |r| Ok((r.get::<_, String>(0)?, Arguments::from_row(r)?)),
     )?;
     for (id, arguments) in ids {
@@ -454,13 +594,14 @@ pub fn delivery_cursor(
             WHERE subscription_id=?1 AND status IN ('pending','expired') AND id IS NOT ?2
             UNION ALL
             SELECT e.id FROM agent_events e JOIN mcp_event_subscriptions s ON s.id=?1
-            WHERE e.agent_id=s.agent_id AND e.event_type=s.name AND e.id>s.watermark_event_id
+            WHERE e.agent_id=s.agent_id AND e.event_type=s.name
+              AND e.id>MAX(s.watermark_event_id,s.replay_floor_event_id)
               AND e.outcome IN ('pending','delivered','acknowledged')
               AND (json_type(s.arguments,'$.roomIds') IS NULL OR e.room_id IN (SELECT value FROM json_each(s.arguments,'$.roomIds')))
               AND NOT EXISTS (SELECT 1 FROM mcp_event_deliveries d WHERE d.subscription_id=s.id AND d.agent_event_id=e.id)
         )
         SELECT COALESCE((SELECT MIN(event_id)-1 FROM unsettled_obligations),
-            MAX(watermark_event_id,COALESCE((SELECT MAX(agent_event_id) FROM mcp_event_deliveries
+            MAX(watermark_event_id,replay_floor_event_id,COALESCE((SELECT MAX(agent_event_id) FROM mcp_event_deliveries
                 WHERE subscription_id=?1 AND (status NOT IN ('pending','expired') OR id=?2)),watermark_event_id)))
         FROM mcp_event_subscriptions WHERE id=?1",
         params![subscription,settling],|r|r.get(0))?.unwrap_or(0))

@@ -6,11 +6,11 @@ use std::collections::HashMap;
 
 use campfire_api_types as api;
 use campfire_app::app::AppCtx;
-use campfire_db::models::calendar_event;
+use campfire_db::models::calendar_event::{self, EventSection};
 use campfire_db::{CalendarEvent, Connection, NewCalendarEvent, Room, User};
 use campfire_kit::{Ctx, Error, Param, Result, StatusCode, params::ParamMap};
 use campfire_messages::controllers::message_features::active_human;
-use campfire_presentation::events::{forms::FormView, pages::PageEvent};
+use campfire_presentation::events::{forms::FormView, pages::ListedEvent};
 use campfire_rooms::controllers::rooms::events::input;
 use campfire_runtime::concerns::{cast_integer, require_current_user};
 use campfire_runtime::context as page;
@@ -21,7 +21,7 @@ use serde_json::json;
 
 use crate::dto;
 use crate::endpoints::{before_actions, body, now, set_room};
-use crate::error::{fail, record_invalid};
+use crate::error::{fail, record_invalid, validation};
 
 endpoint!(index => list_events);
 endpoint!(new => new_event);
@@ -84,7 +84,7 @@ fn recurrence(rule: &str) -> Option<api::EventRecurrenceRule> {
     })
 }
 
-fn row(page: &PageEvent, event: &CalendarEvent) -> api::ChannelEvent {
+fn row(page: &ListedEvent, event: &CalendarEvent) -> api::ChannelEvent {
     api::ChannelEvent {
         id: event.id,
         room_id: event.room_id,
@@ -128,7 +128,7 @@ fn detail(
     Ok(api::EventDetail {
         room_id: room.id,
         room_name: view.room_name,
-        event: row(&page, event),
+        event: row(&page.listed(), event),
         description_html: page.description_html,
         manageable: page.manageable,
         respondable: page.respondable,
@@ -157,39 +157,70 @@ fn detail(
     })
 }
 
+/// `rooms/events#index`: each section's first page, or one section's next page.
 async fn list_events(c: &mut Ctx) -> Result {
     let (room, viewer) = scheduled_room(c).await?;
+    let only = match c.param_str("section").unwrap_or_default() {
+        "" => None,
+        "upcoming" => Some(EventSection::Upcoming),
+        "past" => Some(EventSection::Past),
+        "cancelled" => Some(EventSection::Cancelled),
+        _ => {
+            let error = validation("section", "must be one of upcoming, past or cancelled");
+            return Err(fail(c, error));
+        }
+    };
+    let before = crate::cursor::before(c)?;
+    if before.is_some() && only.is_none() {
+        let error = validation("section", "must name the list the cursor is from");
+        return Err(fail(c, error));
+    }
     let as_of = now(c);
     let list = c
         .app()
         .db
         .read(move |conn| {
-            let view = pages::index(conn, &room, &viewer, as_of)?;
-            // The classic presenter owns grouping and order. One extra bulk read preserves
-            // the instants' subsecond precision instead of re-parsing its calendar labels.
-            let events: HashMap<_, _> = CalendarEvent::for_room(conn, room.id)?
-                .into_iter()
-                .map(|event| (event.id, event))
-                .collect();
-            let rows = |pages: Vec<PageEvent>| -> campfire_db::Result<Vec<api::ChannelEvent>> {
-                pages
+            let page = |section| -> campfire_db::Result<_> {
+                if only.is_some_and(|only| only != section) {
+                    return Ok((Vec::new(), None));
+                }
+                let page = CalendarEvent::page_for_room(conn, room.id, section, as_of, before)?;
+                let series: Vec<i64> = page.events.iter().filter_map(|e| e.series_id).collect();
+                let remaining = if section == EventSection::Upcoming {
+                    CalendarEvent::remaining_in_series(conn, &series, as_of)?
+                } else {
+                    HashMap::new()
+                };
+                let rows = pages::listed(conn, &viewer, &page.events, &remaining)?
                     .iter()
-                    .map(|page| {
-                        let event = events
-                            .get(&page.card.id)
-                            .ok_or(campfire_db::Error::RecordNotFound("Event"))?;
-                        Ok(row(page, event))
-                    })
-                    .collect()
+                    .zip(&page.events)
+                    .map(|(listed, event)| row(listed, event))
+                    .collect();
+                let next = page.next.map(|(at, id)| crate::cursor::encode(at, id));
+                Ok((rows, next))
             };
+            let (upcoming, upcoming_cursor) = page(EventSection::Upcoming)?;
+            let (past, past_cursor) = page(EventSection::Past)?;
+            let (cancelled, cancelled_cursor) = page(EventSection::Cancelled)?;
+            let totals = CalendarEvent::totals_for_room(conn, room.id, as_of)?;
             Ok(api::EventList {
                 room_id: room.id,
-                room_name: view.room_name,
+                room_name: pages::room_name(conn, &room, &viewer)?,
                 room_kind: dto::room_kind(room.room_type),
                 may_create: true,
-                upcoming: rows(view.upcoming)?,
-                past: rows(view.past)?,
-                cancelled: rows(view.cancelled)?,
+                upcoming,
+                past,
+                cancelled,
+                totals: api::EventTotals {
+                    upcoming: totals.upcoming,
+                    past: totals.past,
+                    cancelled: totals.cancelled,
+                },
+                next_cursors: api::EventCursors {
+                    upcoming: upcoming_cursor,
+                    past: past_cursor,
+                    cancelled: cancelled_cursor,
+                },
             })
         })
         .await

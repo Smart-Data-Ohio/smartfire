@@ -30,6 +30,7 @@ describe("mergeThreadSummaries", () => {
       { thread: threadFixture(2), membership: null },
     ],
     users: [],
+    nextCursor: null,
   };
 
   it("adds unknown threads and memberships, null meaning not a member", () => {
@@ -149,6 +150,7 @@ describe("prefetchMemberships", () => {
       },
     ],
     users: [],
+    nextCursor: null,
   };
 
   /** Starts the prefetch, applies `events` while its request is on its way, then answers. */
@@ -200,6 +202,27 @@ describe("prefetchMemberships", () => {
       yield* prefetchAround([]);
 
       expect(store.getState().threadMemberships[1]?.unreadAt).toBe("2026-10-06T09:00:00.000Z");
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("reads every page of the room's active threads", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+
+      yield* fake.route("GET /rooms/4/threads", (request) =>
+        Effect.succeed(
+          request.query?.before === "c1"
+            ? {
+                threads: [{ thread: threadFixture(2), membership: membershipFixture(2) }],
+                users: [],
+                nextCursor: null,
+              }
+            : { ...list, nextCursor: "c1" },
+        ),
+      );
+      yield* prefetchMemberships(4);
+
+      expect(Object.keys(store.getState().threadMemberships)).toEqual(["1", "2"]);
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 });

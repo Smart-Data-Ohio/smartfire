@@ -1,5 +1,4 @@
-//! `/api/v1` pull-request writes, over the same fixture and fake GitHub client as the classic
-//! write tests. The SPA is enabled so the JSON routes are mounted; nothing here calls the network.
+//! `/api/v1` pull-request writes, over the same fixture and fake GitHub client as the card tests. The SPA is enabled so the JSON routes are mounted; nothing here calls the network.
 
 use super::{
     card_tests::Fresh,
@@ -9,10 +8,10 @@ use crate::integrations::test_support::Route;
 use serde_json::{Value, json};
 
 const ACTIONS: &str = "/api/v1/rooms/815/github/pull_requests/816/actions";
-const DISCUSS: &str = "/api/v1/rooms/815/github/pull_requests/816/discussion";
-const COMMENTS: &str = "/api/v1/rooms/815/github/pull_requests/816/comments";
-const REVIEWS: &str = "/api/v1/rooms/815/github/pull_requests/816/reviews";
-const REVIEWERS: &str = "/api/v1/rooms/815/github/pull_requests/816/review_requests";
+pub(super) const DISCUSS: &str = "/api/v1/rooms/815/github/pull_requests/816/discussion";
+pub(super) const COMMENTS: &str = "/api/v1/rooms/815/github/pull_requests/816/comments";
+pub(super) const REVIEWS: &str = "/api/v1/rooms/815/github/pull_requests/816/reviews";
+pub(super) const REVIEWERS: &str = "/api/v1/rooms/815/github/pull_requests/816/review_requests";
 
 fn spa(extra: Value) -> Value {
     let mut input = json!({"spa_enabled": true, "mapping": true});
@@ -24,7 +23,7 @@ fn spa(extra: Value) -> Value {
     input
 }
 
-async fn call(fresh: &Fresh, method: &str, path: &str, body: Value) -> (u16, Value) {
+pub(super) async fn call(fresh: &Fresh, method: &str, path: &str, body: Value) -> (u16, Value) {
     let (status, _, text) =
         request_with_accept(fresh, method, path, body, sudo(), "application/json").await;
     assert!(
@@ -288,10 +287,14 @@ async fn writes_map_blank_input_refusal_and_a_rejected_token_without_calling_ahe
     for input in [
         json!({"member": false, "linked": true}),
         json!({"mapping": false, "linked": true}),
+        json!({"deleted": true, "linked": true}),
     ] {
         let fresh = Fresh::with_routes(&spa(input.clone()), vec![]).await;
-        let (status, _) = call(&fresh, "POST", COMMENTS, json!({"body": "hi"})).await;
-        assert_eq!(status, 404, "{input}");
+        for path in [COMMENTS, REVIEWS, REVIEWERS] {
+            let body = json!({"body": "hi", "event": "approve", "reviewers": "alice"});
+            let (status, _) = call(&fresh, "POST", path, body).await;
+            assert_eq!(status, 404, "{input} {path}");
+        }
         assert!(fresh.server.received().is_empty());
     }
 }

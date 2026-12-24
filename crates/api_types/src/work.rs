@@ -105,7 +105,9 @@ pub struct WorkLinkEventCandidate {
 /// `GET /api/v1/threads/:thread_id/work/links/new` (200, `Cache-Control: no-store`): the
 /// classic `work_threads/links#index` event choices (`CalendarEvent::work_link_candidates`).
 /// Upcoming means `COALESCE(ends_at, starts_at) >= now`; cancelled and already linked events
-/// are excluded. Only the thread's room is searched, in start/id order.
+/// are excluded. Only the thread's room is searched, in start/id order, 100 at a time.
+///
+/// `?before=…` is the previous page's `nextCursor`; anything else is a 422 `Validation`.
 ///
 /// Errors: 404 unless the thread exists and the viewer is an active human room member;
 /// 422 `Validation` on `base` when it isn't tracked as work. Work management rights aren't
@@ -115,6 +117,8 @@ pub struct WorkLinkEventCandidate {
 #[ts(export)]
 pub struct WorkLinkForm {
     pub events: Vec<WorkLinkEventCandidate>,
+    /// The next page's `before`; `null` on the last page.
+    pub next_cursor: Option<String>,
 }
 
 /// `POST /api/v1/threads/:thread_id/work/links` (`work_threads/links#create`): add one link.
@@ -339,10 +343,12 @@ pub struct WorkListRow {
     pub updated_at: Timestamp,
 }
 
-/// `GET /api/v1/work?state=open|done|all|agents|boards` (`work_threads#index`): tracked threads
-/// in the viewer's rooms, most recently updated first (`updated_at DESC, id DESC`). An unknown
-/// or missing `state` is `open`. Not paged, as in the classic app. No live updates either: the
-/// list refetches when it's shown again.
+/// `GET /api/v1/work?state=open|done|all|agents|boards&before=…` (`work_threads#index`): tracked
+/// threads in the viewer's rooms, most recently updated first (`updated_at DESC, id DESC`), 200
+/// at a time. An unknown or missing `state` is `open`. No live updates: the list refetches when
+/// it's shown again.
+///
+/// `before` is the previous page's `nextCursor`; anything else is a 422 `Validation`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -350,6 +356,8 @@ pub struct WorkList {
     pub threads: Vec<WorkListRow>,
     /// The threads' creators, once each. (Owners are whole on [`WorkFacts::owner`].)
     pub users: Vec<User>,
+    /// The next page's `before`; `null` on the last page.
+    pub next_cursor: Option<String>,
 }
 
 /// `PATCH /api/v1/threads/:id/work`: track, move, assign or stop tracking a thread, or edit its

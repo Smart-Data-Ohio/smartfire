@@ -24,6 +24,7 @@ campfire_presentation.workspace = true
 campfire_app.workspace = true
 campfire_spa.workspace = true
 anyhow.workspace = true
+base64.workspace = true
 tokio.workspace = true
 axum.workspace = true
 serde.workspace = true

@@ -2,7 +2,7 @@
 
 pub mod transfers;
 
-use campfire_db::PushSubscription;
+use campfire_db::{PushSubscription, User, UserDevice};
 use campfire_kit::{Ctx, Error, RateLimit, Result, StatusCode, format, halt};
 use jiff::SignedDuration;
 
@@ -14,6 +14,11 @@ use crate::concerns::{self, Before, current_user};
 /// `rate_limit to: 10, within: 3.minutes, only: :create`
 const RATE_LIMIT_TO: u64 = 10;
 const RATE_LIMIT_WITHIN: SignedDuration = SignedDuration::from_mins(3);
+
+/// Failed passwords one account takes, whatever addresses they come from. An address gets about 50
+/// tries in this time, so one alone can't use them up, and 100 is far too few to guess a password.
+const ACCOUNT_LIMIT_TO: u64 = 100;
+const ACCOUNT_LIMIT_WITHIN: SignedDuration = SignedDuration::from_mins(15);
 
 const REJECTION: &str = "Too many requests or unauthorized.";
 
@@ -76,7 +81,15 @@ async fn create_response(c: &mut Ctx, mode: ResponseMode) -> Result {
     let password = c.param_str("password").map(str::to_string);
     let user = match (email_address, password) {
         (Some(email_address), Some(password)) => {
-            concerns::authenticate_by(c, email_address, password).await?
+            let by = account_limit_key(c, &email_address).await?;
+            if c.rate_limited(&account_limit_rule(), Some(&by))? {
+                return render_rejection(c, StatusCode::TOO_MANY_REQUESTS, mode).await;
+            }
+            let user = concerns::authenticate_by(c, email_address, password).await?;
+            if user.is_some() {
+                c.refund_rate_limit(&account_limit_rule(), &by);
+            }
+            user
         }
         _ => None,
     };
@@ -213,6 +226,43 @@ pub(crate) async fn remove_push_subscription(c: &mut Ctx) -> Result<PushRelease>
 /// `rate_limit to: 10, within: 3.minutes, only: :create, with: -> { render_rejection :too_many_requests }`
 pub fn rate_limit_rule() -> RateLimit {
     RateLimit::new("sessions", RATE_LIMIT_TO, RATE_LIMIT_WITHIN)
+}
+
+/// Failed password sign-ins per account. Google sign-in, sign-in links and password resets don't
+/// count and stay open.
+fn account_limit_rule() -> RateLimit {
+    RateLimit::new("sessions", ACCOUNT_LIMIT_TO, ACCOUNT_LIMIT_WITHIN).named("account")
+}
+
+/// Who the account limit counts by: the account the address names, or the address itself when it
+/// names none, so both are refused alike. A browser the member has signed in from before has a
+/// counter of its own, which other people's failures don't touch, and so does a new password, for
+/// who resets it to get in.
+async fn account_limit_key(c: &mut Ctx, email_address: &str) -> Result<String> {
+    let address = email_address.to_owned();
+    let device_id = c.cookies.signed("device_id");
+    let account = c
+        .app()
+        .db
+        .read_snapshot(move |conn| {
+            let Some(found) = User::find_active_by_sign_in_address(conn, &address)? else {
+                return Ok(None);
+            };
+            let device_id = match device_id {
+                Some(id) if UserDevice::known(conn, found.user.id, &id)? => Some(id),
+                _ => None,
+            };
+            let password = found.user.password_digest.unwrap_or_default();
+            Ok(Some((found.user.id, password, device_id)))
+        })
+        .await
+        .map_err(Error::internal)?;
+    Ok(match account {
+        Some((id, password, device_id)) => {
+            format!("{id}:{password}:{}", device_id.unwrap_or_default())
+        }
+        None => email_address.trim().to_lowercase(),
+    })
 }
 
 async fn rate_limit(c: &mut Ctx, mode: ResponseMode) -> Result<()> {

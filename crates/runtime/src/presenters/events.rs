@@ -93,7 +93,7 @@ pub fn calendar_time(time: Timestamp) -> campfire_presentation::time::CalendarTi
     campfire_presentation::time::CalendarTime::new(proxy, shift)
 }
 use campfire_presentation::events::pages::{
-    AttendeeView, IndexView, PageEvent, ShowView, VenueView,
+    AttendeeView, ListedEvent, PageEvent, ShowView, VenueView,
 };
 
 pub fn room_name(conn: &Connection, room: &Room, user: &User) -> Result<String> {
@@ -113,12 +113,7 @@ pub fn room_name(conn: &Connection, room: &Room, user: &User) -> Result<String> 
         Some(user.display_name()),
     ))
 }
-pub fn page_event(
-    conn: &Connection,
-    e: &CalendarEvent,
-    user: &User,
-    remaining: Option<i64>,
-) -> Result<PageEvent> {
+pub fn page_event(conn: &Connection, e: &CalendarEvent, user: &User) -> Result<PageEvent> {
     let venue=e.venue_room_id.map(|id| ->Result<_> {
         let room=Room::find(conn,id)?;
         let member=exists(conn,"SELECT 1 FROM memberships WHERE room_id=? AND user_id=?",rusqlite::params![id,user.id])?;
@@ -175,7 +170,6 @@ pub fn page_event(
         recurrence_until: e
             .recurrence_until
             .map(|d| d.strftime("%B %-d, %Y").to_string()),
-        remaining,
         manageable: e.manageable_by(Some(user)),
         respondable: e.respondable_by(conn, Some(user))?,
         current_response: e.response_for(conn, Some(user.id))?,
@@ -230,13 +224,11 @@ fn simple_format(text: &str) -> String {
         .join("\n\n")
 }
 mod index;
-pub fn index(conn: &Connection, room: &Room, user: &User, now: Timestamp) -> Result<IndexView> {
-    index::load(conn, room, user, now)
-}
+pub use index::load as listed;
 pub fn show(conn: &Connection, room: &Room, user: &User, e: &CalendarEvent) -> Result<ShowView> {
     Ok(ShowView {
         room_name: room_name(conn, room, user)?,
-        event: page_event(conn, e, user, None)?,
+        event: page_event(conn, e, user)?,
     })
 }
 

@@ -51,18 +51,24 @@ pub async fn relay(c: &mut Ctx) -> Result {
     {
         return Ok(c.head(StatusCode::UNSUPPORTED_MEDIA_TYPE));
     }
-    inbound::accept(
+    let received = inbound::receive(
         &c.app().db,
         c.app().storage.clone(),
+        &c.app().mail.config,
+        &c.app().mail.throttle,
         c.request.raw_post().to_vec(),
     )
     .await
     .map_err(Error::internal)?;
-    Ok(c.head(StatusCode::NO_CONTENT))
+    // The relay sends mail again after an error, so only mail worth another try gets one.
+    Ok(c.head(match received {
+        inbound::Received::Full => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::NO_CONTENT,
+    }))
 }
 /// Send one queued account mail. One to an account that is no longer active is discarded.
 async fn delivery(app: App, job: DeliveryJob, execution: campfire_jobs::Execution) -> JobResult {
-    let Some(settings) = &app.mail.config.smtp else {
+    let Some(settings) = app.mail.config.usable_smtp() else {
         return Ok(Outcome::Done);
     };
     let message = match job.notification {
@@ -278,7 +284,6 @@ async fn routing(app: App, job: RoutingJob, _: campfire_jobs::Execution) -> JobR
         &app.db,
         app.storage.clone(),
         app.mail.config.clone(),
-        app.mail.throttle.clone(),
         renderer,
         job.inbound_email_id,
     )

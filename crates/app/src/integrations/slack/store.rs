@@ -37,6 +37,7 @@ impl Store for SqlStore {
         Ok(self.db.write(move |tx|{
             let Some(fresh)=SlackImport::find(tx.conn(),progress.run.id)?else{return Ok(None);};
             if fresh.status!="running"||lease.as_ref().is_some_and(|token|fresh.state["step_lease_token"]!=*token){return Ok(None);}
+            if SlackImport::cancel_without_permission(tx,&fresh)?{return Ok(None);}
             progress.run=fresh.clone();
             if progress.modal()
                 && users::run_connection(tx.conn(), &fresh)?.is_none_or(|grant| {

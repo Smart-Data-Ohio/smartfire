@@ -19,7 +19,7 @@ review: GithubReview | null,
 checks: GithubChecks | null, githubUpdatedAt: string | null,
 /**
  * The thread discussing it in this room, for "Discuss"; `null` until someone starts one
- * (`POST /rooms/:id/github/pull_request_threads` in the classic app).
+ * (`POST /api/v1/rooms/:roomId/github/pull_requests/:id/discussion`).
  */
 discussionThreadId: number | null,
 /**

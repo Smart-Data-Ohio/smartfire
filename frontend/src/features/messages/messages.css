@@ -1057,6 +1057,16 @@
     white-space: nowrap;
   }
 
+  .forward-more {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    min-height: 32px;
+    color: var(--text-muted);
+    font-size: var(--text-ui);
+  }
+
   .forward-status {
     display: grid;
     place-items: center;

@@ -39,6 +39,7 @@ impl campfire_db::Job for EventWebhook {
     const CLASS: &'static str = "Agent::EventWebhookJob";
 }
 impl JobKind for EventWebhook {
+    const QUEUE: &'static str = crate::queue::AGENT_WEBHOOKS_QUEUE;
     fn retry_policy() -> RetryPolicy {
         RetryPolicy::application_job().retry_on(|_| true)
     }
@@ -309,6 +310,7 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
         &secret,
         committed,
         || app.clock.now(),
+        sync.is_some(),
     )
     .await
     {
@@ -341,18 +343,20 @@ async fn post_committed_webhook<F: FnOnce() -> jiff::Timestamp + Send>(
     secret: &str,
     payload: Committed<Box<RawValue>>,
     now: F,
+    takes_reply: bool,
 ) -> std::result::Result<webhook::Posted, AttemptOutcome> {
     let body = serde_json::to_string(&payload)
         .map_err(|error| AttemptOutcome::Retry(error.to_string(), None))?;
-    webhook::post_payload(net, url, body, |body| {
+    let headers = |body: &[u8]| {
         Ok(rails_compat::webhook::smartfire_headers(
             Some(secret),
             body,
             now(),
         ))
-    })
-    .await
-    .map_err(classify_error)
+    };
+    webhook::post_payload(net, url, body, headers, takes_reply)
+        .await
+        .map_err(classify_error)
 }
 async fn receive_sync_reply(
     app: &App,
@@ -393,7 +397,9 @@ fn classify_error(error: webhook::WebhookError) -> AttemptOutcome {
         }
         WebhookError::InvalidUrl(_) => ("URI::InvalidURIError", true),
         WebhookError::Http(HttpError::OpenTimeout) => ("Net::OpenTimeout", false),
-        WebhookError::Http(HttpError::ReadTimeout) => ("Net::ReadTimeout", false),
+        WebhookError::Http(HttpError::ReadTimeout) | WebhookError::Deadline => {
+            ("Net::ReadTimeout", false)
+        }
         WebhookError::Http(HttpError::Io(e))
             if e.kind() == std::io::ErrorKind::ConnectionRefused =>
         {

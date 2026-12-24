@@ -18,8 +18,9 @@ use hyper::body::{Body as _, Frame, SizeHint};
 use tower::ServiceExt;
 
 use super::cache::{self, CachedResponse, MemoryCache, Variant};
-use super::compression::{Compression, HeaderMerge};
+use super::compression::{Compression, HeaderMerge, NO_COMPRESSION};
 use super::config::FrontConfig;
+use crate::request::{self, IpNet};
 
 /// The connection a request came in on.
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +36,10 @@ pub struct Handler {
     compression: Option<Compression>,
     max_request_body: u64,
     forward_headers: bool,
+    trusted_proxies: Option<Vec<IpNet>>,
+    /// GZIP_COMPRESSION_DISABLE_ON_AUTH: the app leaves compression to `compression`, which knows
+    /// which responses to leave alone.
+    only_front_compresses: bool,
     log_requests: bool,
 }
 
@@ -55,12 +60,16 @@ impl Handler {
             }),
             max_request_body: config.max_request_body.max(0) as u64,
             forward_headers: config.forward_headers,
+            trusted_proxies: config.trusted_proxies.clone(),
+            only_front_compresses: config.gzip_compression_disable_on_auth,
             log_requests: config.log_requests,
         }
     }
 
     pub async fn call(self: Arc<Self>, request: Request<Body>, conn: ConnInfo) -> Response<Body> {
-        let log = self.log_requests.then(|| RequestLog::new(&request, &conn));
+        let log = self
+            .log_requests
+            .then(|| RequestLog::new(&request, &conn, self.names_visitors(&conn)));
         let mut response = self.compress(request, conn).await;
         suppress_bodiless_headers(&mut response);
         match log {
@@ -69,15 +78,37 @@ impl Handler {
         }
     }
 
+    /// Whether the peer may be a proxy: TRUSTED_PROXIES names it, or there is no such list. Its
+    /// word on the host and scheme then counts, which only bears on the request it sends.
+    fn may_be_proxy(&self, conn: &ConnInfo) -> bool {
+        self.trusted_proxies
+            .as_ref()
+            .is_none_or(|nets| request::any_contains(nets, &conn.remote.ip()))
+    }
+
+    /// Whether the peer's word counts for a visitor's address: TRUSTED_PROXIES names it, or it is
+    /// private or loopback when there is no such list. The app has the same rule.
+    fn names_visitors(&self, conn: &ConnInfo) -> bool {
+        let ip = conn.remote.ip();
+        self.forward_headers
+            && match &self.trusted_proxies {
+                Some(nets) => request::any_contains(nets, &ip),
+                None => request::any_contains(&request::default_trusted_proxies(), &ip),
+            }
+    }
+
     async fn compress(&self, mut request: Request<Body>, conn: ConnInfo) -> Response<Body> {
         let negotiation = self.compression.as_ref().map(|c| c.negotiate(&request));
         set_request_start(&mut request);
-        let (response, merge) = self.cached(request, conn).await;
+        let (mut response, merge) = self.cached(request, conn).await;
         match (&self.compression, negotiation) {
             (Some(compression), Some(negotiation)) => {
                 compression.apply(negotiation, response, merge).await
             }
-            _ => response,
+            _ => {
+                response.headers_mut().remove(NO_COMPRESSION);
+                response
+            }
         }
     }
 
@@ -176,8 +207,19 @@ impl Handler {
             return too_large();
         };
         as_proxied_http1(&mut request);
-        set_forwarded_headers(&mut request, &conn, self.forward_headers);
+        let forward_headers = self.forward_headers && self.may_be_proxy(&conn);
+        if !forward_headers {
+            for name in ["x-forwarded-ssl", "x-forwarded-scheme", "client-ip"] {
+                request.headers_mut().remove(name);
+            }
+        }
+        set_forwarded_headers(&mut request, &conn, forward_headers);
         request.extensions_mut().insert(ConnectInfo(conn.remote));
+        if self.only_front_compresses {
+            request
+                .extensions_mut()
+                .insert(crate::deflater::LeaveToFront);
+        }
         match self.app.clone().oneshot(request).await {
             Ok(response) => limit.checked(response),
             Err(infallible) => match infallible {},
@@ -353,7 +395,8 @@ fn as_proxied_http1(request: &mut Request<Body>) {
 /// `setXForwarded` over `ProxyRequest.SetXForwarded`: the client's address is appended to
 /// `X-Forwarded-For`, and `X-Forwarded-Host`/`-Proto` name this request's host and scheme. With
 /// FORWARD_HEADERS the client's own `X-Forwarded-*` are kept (it's trusted to be a proxy);
-/// without it they're replaced. `Forwarded` never reaches the app (`Rewrite` drops it).
+/// without it they're replaced. `Forwarded` never reaches the app (`Rewrite` drops it), so https
+/// that a trusted proxy told in any way but `X-Forwarded-Proto` is told in that one.
 fn set_forwarded_headers(request: &mut Request<Body>, conn: &ConnInfo, forward_headers: bool) {
     let headers = request.headers();
     let join = |name| {
@@ -384,6 +427,10 @@ fn set_forwarded_headers(request: &mut Request<Body>, conn: &ConnInfo, forward_h
             .and_then(|a| HeaderValue::from_str(a.as_str()).ok())
     });
 
+    let https = conn.tls
+        || (forward_headers
+            && request::scheme_is_https(headers, &axum::http::Uri::from_static("/")));
+
     let client = conn.remote.ip().to_canonical().to_string();
     let forwarded_for = if prior_for.is_empty() {
         client
@@ -401,7 +448,7 @@ fn set_forwarded_headers(request: &mut Request<Body>, conn: &ConnInfo, forward_h
     };
     headers.insert(
         "x-forwarded-proto",
-        HeaderValue::from_static(if conn.tls { "https" } else { "http" }),
+        HeaderValue::from_static(if https { "https" } else { "http" }),
     );
     if forward_headers {
         if let Some(host) = incoming_host {
@@ -514,7 +561,7 @@ struct RequestLog {
 }
 
 impl RequestLog {
-    fn new(request: &Request<Body>, conn: &ConnInfo) -> Self {
+    fn new(request: &Request<Body>, conn: &ConnInfo, names_visitors: bool) -> Self {
         let header = |name| {
             request
                 .headers()
@@ -552,7 +599,7 @@ impl RequestLog {
                 },
             ),
             req_content_type: header("content-type"),
-            remote_addr: if forwarded_for.is_empty() {
+            remote_addr: if forwarded_for.is_empty() || !names_visitors {
                 conn.remote.to_string()
             } else {
                 forwarded_for
@@ -687,6 +734,50 @@ mod tests {
         }
     }
 
+    /// Without TRUSTED_PROXIES the log believes the same peers the app does.
+    #[test]
+    fn request_log_takes_a_visitors_address_from_a_proxy_only() {
+        for (setting, peer, believed) in [
+            (None, "127.0.0.1", true),
+            (None, "172.18.0.2", true),
+            (None, "::ffff:172.18.0.2", true),
+            (None, "203.0.113.9", false),
+            (
+                Some(("TRUSTED_PROXIES", "203.0.113.9")),
+                "203.0.113.9",
+                true,
+            ),
+            (
+                Some(("TRUSTED_PROXIES", "203.0.113.9")),
+                "172.18.0.2",
+                false,
+            ),
+            (Some(("FORWARD_HEADERS", "false")), "172.18.0.2", false),
+        ] {
+            let config = FrontConfig::from_lookup(|name| {
+                let (_, value) = setting.filter(|(key, _)| *key == name)?;
+                Some(value.to_string())
+            });
+            let handler = Handler::new(&config, Router::new());
+            let conn = ConnInfo {
+                remote: SocketAddr::new(peer.parse().unwrap(), 12345),
+                tls: false,
+            };
+            let request = Request::builder()
+                .uri("/")
+                .header("x-forwarded-for", "192.0.2.7")
+                .body(Body::empty())
+                .unwrap();
+            let logged = RequestLog::new(&request, &conn, handler.names_visitors(&conn));
+            let expected = if believed {
+                "192.0.2.7".to_string()
+            } else {
+                conn.remote.to_string()
+            };
+            assert_eq!(logged.remote_addr, expected, "{setting:?} {peer}");
+        }
+    }
+
     #[test]
     fn request_log_omits_query_strings_for_oauth_callbacks() {
         for path in [
@@ -703,7 +794,7 @@ mod tests {
                 ))
                 .body(Body::empty())
                 .unwrap();
-            let logged = RequestLog::new(&req, &test_conn());
+            let logged = RequestLog::new(&req, &test_conn(), true);
             assert_eq!(logged.path, path);
             assert!(
                 logged.query.is_empty(),
@@ -715,7 +806,10 @@ mod tests {
             .uri("/rooms/1?filter=open")
             .body(Body::empty())
             .unwrap();
-        assert_eq!(RequestLog::new(&normal, &test_conn()).query, "filter=open");
+        assert_eq!(
+            RequestLog::new(&normal, &test_conn(), true).query,
+            "filter=open"
+        );
         for path in [
             "/google/callbacks",
             "/google/callback./x",

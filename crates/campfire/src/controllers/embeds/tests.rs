@@ -181,6 +181,7 @@ async fn ws15e_image_proxy_has_rails_status_body_and_header_matrix() {
                 response.headers["content-transfer-encoding"],
                 expected["content_transfer_encoding"].as_str().unwrap()
             );
+            assert_eq!(response.headers["no-gzip-compression"], "1");
         } else {
             assert_eq!(response.status, campfire_kit::StatusCode::BAD_GATEWAY);
             assert!(response.body.is_empty());

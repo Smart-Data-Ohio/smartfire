@@ -13,6 +13,7 @@ import { createContext, useContext } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ThreadDetail } from "../../gen/ThreadDetail.ts";
 import type { WorkLink } from "../../gen/WorkLink.ts";
+import type { WorkLinkForm } from "../../gen/WorkLinkForm.ts";
 import { ActionError } from "../../sync/run.ts";
 import { actions } from "../../sync/runtime.ts";
 import { boardDetail } from "../../test/board-fixtures.ts";
@@ -155,7 +156,7 @@ describe("a post's links", () => {
   });
 
   it("opens the form at the links URL and links a pull request, then closes it", async () => {
-    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [] });
+    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [], nextCursor: null });
 
     const add = vi.spyOn(actions.work, "addLink").mockResolvedValue(boardDetail());
     const user = userEvent.setup();
@@ -176,7 +177,7 @@ describe("a post's links", () => {
   });
 
   it("shows the server's message under the field it names and keeps the form open", async () => {
-    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [] });
+    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [], nextCursor: null });
 
     const message = "Enter a GitHub pull request URL, like https://github.com/owner/repo/pull/123.";
 
@@ -218,7 +219,7 @@ describe("a post's links", () => {
   });
 
   it("leaves another post's draft and pending link alone when an earlier removal fails late", async () => {
-    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [] });
+    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [], nextCursor: null });
 
     const removal = deferred<ThreadDetail>();
     const saving = deferred<ThreadDetail>();
@@ -254,7 +255,7 @@ describe("a post's links", () => {
   });
 
   it("ignores a removal that fails after the editor closes", async () => {
-    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [] });
+    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [], nextCursor: null });
 
     const removal = deferred<ThreadDetail>();
 
@@ -280,7 +281,7 @@ describe("a post's links", () => {
   });
 
   it("leaves another post's draft alone when an earlier link answers late", async () => {
-    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [] });
+    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [], nextCursor: null });
 
     const saving = deferred<ThreadDetail>();
 
@@ -312,8 +313,8 @@ describe("a post's links", () => {
   it("offers the events again when the links change, keeping the draft", async () => {
     const form = vi
       .spyOn(actions.work, "linkForm")
-      .mockResolvedValueOnce({ events: [planning] })
-      .mockResolvedValueOnce({ events: [planning, retro] });
+      .mockResolvedValueOnce({ events: [planning], nextCursor: null })
+      .mockResolvedValueOnce({ events: [planning, retro], nextCursor: null });
 
     const user = userEvent.setup();
     const { relink } = await mount("/app/r/4/t/7/links");
@@ -333,12 +334,12 @@ describe("a post's links", () => {
   });
 
   it("keeps the newest events when refreshes answer out of order", async () => {
-    const stale = deferred<{ events: (typeof planning)[] }>();
-    const fresh = deferred<{ events: (typeof planning)[] }>();
+    const stale = deferred<WorkLinkForm>();
+    const fresh = deferred<WorkLinkForm>();
 
     const form = vi
       .spyOn(actions.work, "linkForm")
-      .mockResolvedValueOnce({ events: [planning] })
+      .mockResolvedValueOnce({ events: [planning], nextCursor: null })
       .mockReturnValueOnce(stale.promise)
       .mockReturnValueOnce(fresh.promise);
 
@@ -352,8 +353,8 @@ describe("a post's links", () => {
     relink([]);
     await waitFor(() => expect(form).toHaveBeenCalledTimes(3));
 
-    await act(async () => fresh.resolve({ events: [planning, retro] }));
-    await act(async () => stale.resolve({ events: [planning] }));
+    await act(async () => fresh.resolve({ events: [planning, retro], nextCursor: null }));
+    await act(async () => stale.resolve({ events: [planning], nextCursor: null }));
 
     expect(screen.getByRole("option", { name: /Retro/ })).toBeDefined();
   });
@@ -361,7 +362,7 @@ describe("a post's links", () => {
   it("keeps the events shown when a refresh fails", async () => {
     const form = vi
       .spyOn(actions.work, "linkForm")
-      .mockResolvedValueOnce({ events: [planning, retro] })
+      .mockResolvedValueOnce({ events: [planning, retro], nextCursor: null })
       .mockRejectedValueOnce(new ActionError("NetworkError", "Offline", {}));
 
     const user = userEvent.setup();
@@ -378,11 +379,31 @@ describe("a post's links", () => {
     expect(screen.queryByText("Couldn't load this room's events.")).toBeNull();
   });
 
+  it("offers later events too, on request", async () => {
+    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [planning], nextCursor: "c1" });
+
+    const later = vi
+      .spyOn(actions.work, "moreLinkEvents")
+      // The first one moved to a later time meanwhile, so it's on this page too.
+      .mockResolvedValue({ events: [planning, retro], nextCursor: null });
+
+    const user = userEvent.setup();
+
+    await mount("/app/r/4/t/7/links");
+    await user.click(screen.getByRole("tab", { name: "Event" }));
+    await user.click(await screen.findByRole("button", { name: "Offer later events too" }));
+
+    expect(await screen.findByRole("option", { name: /Retro/ })).toBeDefined();
+    expect(screen.getByRole("option", { name: /Planning/ })).toBeDefined();
+    expect(later).toHaveBeenCalledWith(7, "c1");
+    expect(screen.queryByRole("button", { name: "Offer later events too" })).toBeNull();
+  });
+
   it("keeps the event the reader chose through a refresh", async () => {
     const form = vi
       .spyOn(actions.work, "linkForm")
-      .mockResolvedValueOnce({ events: [planning, retro] })
-      .mockResolvedValueOnce({ events: [planning, retro] });
+      .mockResolvedValueOnce({ events: [planning, retro], nextCursor: null })
+      .mockResolvedValueOnce({ events: [planning, retro], nextCursor: null });
 
     const user = userEvent.setup();
     const { relink } = await mount("/app/r/4/t/7/links");
@@ -405,6 +426,7 @@ describe("a post's links", () => {
         { id: 31, title: "Planning", startsAt: "2026-10-09T15:00:00.000Z", timeZone: "UTC" },
         { id: 32, title: "Retro", startsAt: "2026-10-10T15:00:00.000Z", timeZone: "UTC" },
       ],
+      nextCursor: null,
     });
 
     const add = vi.spyOn(actions.work, "addLink").mockResolvedValue(boardDetail());
@@ -419,7 +441,7 @@ describe("a post's links", () => {
   });
 
   it("says when the room has no upcoming events, with nothing to submit", async () => {
-    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [] });
+    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [], nextCursor: null });
 
     const user = userEvent.setup();
 
@@ -431,7 +453,7 @@ describe("a post's links", () => {
   });
 
   it("links a Drive file", async () => {
-    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [] });
+    vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [], nextCursor: null });
 
     const add = vi.spyOn(actions.work, "addLink").mockResolvedValue(boardDetail());
     const user = userEvent.setup();

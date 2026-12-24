@@ -91,21 +91,15 @@ pub async fn index(c: &mut Ctx) -> Result {
     } else {
         "open".into()
     };
-    let viewer = require_current_user(c)?.clone();
-    let filter = state.clone();
-    let threads = c
-        .app()
-        .db
-        .read(move |conn| ChannelThread::visible_work_threads(conn, &viewer, &filter))
-        .await
-        .map_err(db_error)?;
     c.no_store();
     c.set_header("pragma", "no-cache");
-    let viewer = require_current_user(c)?.clone();
     if *c.respond_to(&[&format::HTML, &format::JSON])? == format::JSON {
+        let viewer = require_current_user(c)?.clone();
+        let before = super::channel_threads::before(c);
         let base = c.url_for("");
         let payload = messages::present(c, move |p| {
-            Ok(json!({"threads": messages::payload::work_threads(p, &threads, &viewer, &base)?}))
+            let page = ChannelThread::visible_work_threads(p.conn, &viewer, &state, before)?;
+            super::channel_threads::page_payload(p, &page, &viewer, &base)
         })
         .await?;
         return super::channel_threads::render_json(c, StatusCode::OK, &payload);

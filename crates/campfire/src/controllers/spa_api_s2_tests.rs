@@ -805,7 +805,13 @@ async fn a_scheduled_send_reaches_the_sync_socket() {
                     send_at: now,
                 },
             )?;
-            assert!(ScheduledMessage::dispatch(tx, row.id, now, true)?);
+            assert!(ScheduledMessage::dispatch(
+                tx,
+                row.id,
+                now,
+                true,
+                &Default::default()
+            )?);
             Ok(())
         })
         .await

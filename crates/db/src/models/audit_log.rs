@@ -412,6 +412,7 @@ pub const ACTIONS: &[&str] = &[
     "slack.import.cancel",
     "slack.import.undo",
     "account.join_code.reset",
+    "account.join_code.limit",
     "account.settings.change",
     "account.custom_styles.change",
     "agent.create",

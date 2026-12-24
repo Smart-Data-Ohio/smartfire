@@ -4,7 +4,7 @@
 //! ([`Renderer`]).
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 #[cfg(feature = "test-support")]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -1070,22 +1070,32 @@ impl SyncSession for Session {
             .collect()
     }
 
-    async fn authorize(&mut self, topic: &str) -> bool {
-        let (Some(app), Some(conversation)) = (self.app.upgrade(), Conversation::parse(topic))
-        else {
-            return false;
-        };
+    async fn authorize(&mut self, topics: &[String]) -> Option<HashSet<String>> {
+        let app = self.app.upgrade()?;
         let user_id = self.user.id;
-        app.db
-            .read(move |conn| conversation.room(conn, user_id))
-            .await
+        let topics = topics.to_vec();
+        let allowed = app
+            .db
+            .read(move |conn| {
+                let mut allowed = HashSet::new();
+                for topic in topics {
+                    if let Some(conversation) = Conversation::parse(&topic)
+                        && conversation.room(conn, user_id)?.is_some()
+                    {
+                        allowed.insert(topic);
+                    }
+                }
+                Ok(allowed)
+            })
+            .await;
+        allowed
+            .inspect_err(|error| tracing::warn!(%error, "sync: topics not checked"))
             .ok()
-            .flatten()
-            .is_some()
     }
 
     async fn typing(&mut self, topic: &str, on: bool) {
-        if !self.authorize(topic).await {
+        let allowed = self.authorize(&[topic.to_string()]).await;
+        if allowed.is_none_or(|allowed| allowed.is_empty()) {
             return;
         }
         let Some(app) = self.app.upgrade() else {

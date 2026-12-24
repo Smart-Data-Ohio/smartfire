@@ -1660,7 +1660,13 @@ async fn scheduled_files_cancel_purges_and_failure_retains_for_retry() {
     }).await.unwrap();
     assert!(
         a.db()
-            .write(move |tx| campfire_db::ScheduledMessage::dispatch(tx, id, tx.now(), true))
+            .write(move |tx| campfire_db::ScheduledMessage::dispatch(
+                tx,
+                id,
+                tx.now(),
+                true,
+                &Default::default()
+            ))
             .await
             .is_err()
     );

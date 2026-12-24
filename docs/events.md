@@ -59,6 +59,7 @@ An organizer can make an event repeat **daily**, **weekly**, **every two weeks**
 - The organizer or an administrator can cancel **This event** or **This and following**; cancelling from the first event cancels every occurrence. One **Event cancelled** item per attendee covers the whole scope, attached to the earliest cancelled occurrence, and each occurrence's calendar entry is removed through the usual sync.
 - Each occurrence is reminded 15 minutes before its own start, as with single events.
 - The event list shows a series once, as its next uncancelled occurrence, with a "Repeats weekly" label and the count of remaining occurrences. Past occurrences appear individually in the past-events view. The event page shows "Part of a series: repeats weekly until \<date\>" with previous/next occurrence links.
+- Each tab of the event list shows its first 100 events and loads more as you scroll. The numbers on the tabs count every event, loaded or not.
 
 ## Venue
 

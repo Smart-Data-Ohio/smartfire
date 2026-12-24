@@ -172,9 +172,9 @@ pub use drive::{
 pub use email_addresses::*;
 pub use error::{ApiError, ApiErrorResponse, ThreadAccessRefusal};
 pub use events::{
-    CancelEvent, ChannelEvent, CreateEvent, EventAttendee, EventCounts, EventDetail, EventForm,
-    EventLimits, EventList, EventRecurrenceRule, EventRepeatOption, EventScope, EventValues,
-    EventVenue, EventVenueOption, EventsChanged, UpdateEvent,
+    CancelEvent, ChannelEvent, CreateEvent, EventAttendee, EventCounts, EventCursors, EventDetail,
+    EventForm, EventLimits, EventList, EventRecurrenceRule, EventRepeatOption, EventScope,
+    EventTotals, EventValues, EventVenue, EventVenueOption, EventsChanged, UpdateEvent,
 };
 pub use fizzy::{CreateFizzyCard, CreatedFizzyCard, FizzyBoard, FizzyMessageCardForm};
 pub use huddle::{

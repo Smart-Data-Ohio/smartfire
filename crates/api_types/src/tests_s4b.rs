@@ -393,6 +393,7 @@ fn work_list_round_trips() {
             updated_at: "2026-10-06T10:00:00.000000Z".into(),
         }],
         users: vec![user()],
+        next_cursor: Some("bmV4dA".into()),
     };
     assert_wire(
         &list,
@@ -404,6 +405,7 @@ fn work_list_round_trips() {
                 "updatedAt": "2026-10-06T10:00:00.000000Z",
             }],
             "users": [serde_json::to_value(user()).unwrap()],
+            "nextCursor": "bmV4dA",
         }),
     );
     for (value, wire) in [

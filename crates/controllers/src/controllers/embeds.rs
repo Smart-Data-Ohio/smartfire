@@ -1,6 +1,6 @@
 //! Signed link-preview images (`app/controllers/embeds/images_controller.rb`).
 use crate::app::AppCtx;
-use crate::concerns::{Before, before_actions};
+use crate::concerns::{Before, before_actions, require_current_user};
 use crate::integrations::{image_proxy, net::Network};
 use campfire_kit::{Ctx, ExpiresIn, Result, SendOptions, StatusCode};
 
@@ -13,11 +13,14 @@ pub async fn show(c: &mut Ctx) -> Result {
     let net = c
         .current::<Network>()
         .cloned()
-        .unwrap_or_else(Network::system);
-    match image_proxy::fetch(&net, &url).await {
-        Ok(image) => {
+        .unwrap_or_else(Network::for_links);
+    let member_id = require_current_user(c)?.id;
+    match image_proxy::fetch_for(member_id, &net, &url).await {
+        Ok((body, content_type)) => {
             c.expires_in(3600, ExpiresIn::default());
-            Ok(c.send_data(image.body, SendOptions::inline(&image.content_type)))
+            // Compressing it would copy the image, and `body` only counts it until it's sent.
+            c.set_header("no-gzip-compression", "1");
+            Ok(c.send_data(body, SendOptions::inline(&content_type)))
         }
         Err(error) => Ok(c.head(if error.denied() {
             StatusCode::NOT_FOUND

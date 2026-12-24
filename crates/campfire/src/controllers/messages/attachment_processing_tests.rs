@@ -312,7 +312,7 @@ async fn seed_job(app: &TestApp, id: i64, blob: i64) {
 fn start(app: &TestApp) -> campfire_jobs::Runner {
     let registry = crate::jobs::registry();
     let mut config = RunnerConfig::new(
-        ["default", "push", "webhooks", "slack_import"]
+        crate::queue::QUEUES
             .map(|name| QueueConfig::new(name, 1))
             .to_vec(),
     );
@@ -1155,4 +1155,90 @@ async fn attachment_processing_agent_root_processes_before_its_create_broadcast(
         assert_eq!(state(&app, blob).await.2, if corrupt { 1 } else { 0 });
         server.abort();
     }
+}
+
+/// Posts a message with a PNG of these bytes and leaves its processing job queued.
+async fn message_with_png(bytes: Vec<u8>) -> (TestApp, i64, Blob) {
+    let app = TestApp::boot_with_clock(Arc::new(FrozenClock::new(SEED_NOW.parse().unwrap())))
+        .await
+        .unwrap()
+        .without_job_runner()
+        .await;
+    let storage = app.booted.app.storage.clone();
+    let (id, blob) = app
+        .db()
+        .write(move |tx| {
+            tx.conn().execute("DELETE FROM background_jobs", [])?;
+            let staged = storage
+                .stage_bytes(
+                    &bytes,
+                    campfire_storage::Filename::new("scan.png"),
+                    Some("image/png"),
+                )
+                .unwrap();
+            let blob = staged.insert(tx.conn(), tx.now().jiff()).unwrap();
+            crate::active_storage::keep_after_commit(tx, staged);
+            let message = Message::create(
+                tx,
+                NewMessage {
+                    room_id: ALL_TALK,
+                    creator_id: DAVID,
+                    client_message_id: Some("attachment-png".into()),
+                    attachment_blob_id: Some(blob.id),
+                    ..Default::default()
+                },
+            )?;
+            campfire_db::models::message_attachment_processing::schedule(tx, message.id, blob.id);
+            Ok((message.id, blob))
+        })
+        .await
+        .unwrap();
+    (app, id, blob)
+}
+
+fn thumb_path(app: &TestApp, blob: &Blob) -> String {
+    campfire_storage::paths::representation_proxy_path(
+        &*app.booted.app.storage.verifier,
+        blob,
+        &campfire_storage::Variation::resize_to_limit(1200, 800, None),
+    )
+}
+
+#[tokio::test]
+async fn an_image_over_the_decoding_budget_is_shown_as_a_file_to_download() {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 20_000, 20_000);
+    encoder.set_color(png::ColorType::Grayscale);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_chunk(png::chunk::IDAT, &[0x78, 0x01]).unwrap();
+    drop(writer);
+    let (app, id, blob) = message_with_png(bytes.clone()).await;
+    let thumb = thumb_path(&app, &blob);
+
+    // Refused by its header before it's analyzed, and by its recorded size after.
+    assert_eq!(app.david().get(&thumb).await.status.as_u16(), 422);
+    perform_queued(&app, 1).await.unwrap();
+    assert_eq!(app.david().get(&thumb).await.status.as_u16(), 422);
+
+    let attachment = render(&app, id).await["attachment"].clone();
+    assert_eq!(attachment["preview"], "file");
+    assert_eq!(attachment["width"], 20_000);
+    assert!(attachment["thumbnailUrl"].is_null());
+    let proxy =
+        campfire_storage::paths::blob_proxy_path(&*app.booted.app.storage.verifier, &blob, None);
+    let download = app.david().get(&proxy).await;
+    assert_eq!(download.status.as_u16(), 200);
+    assert_eq!(download.body, bytes);
+}
+
+#[tokio::test]
+async fn a_thumbnail_that_keeps_failing_is_not_drawn_on_every_view() {
+    let (app, _, blob) = message_with_png(b"\x89PNG\r\n\x1a\nnot an image".to_vec()).await;
+    let thumb = thumb_path(&app, &blob);
+    for _ in 0..3 {
+        assert_eq!(app.david().get(&thumb).await.status.as_u16(), 500);
+    }
+    assert_eq!(app.david().get(&thumb).await.status.as_u16(), 422);
+    // Its processing job has nothing left to do either.
+    perform_queued(&app, 1).await.unwrap();
 }

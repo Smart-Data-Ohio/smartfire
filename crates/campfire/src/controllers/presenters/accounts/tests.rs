@@ -11,7 +11,9 @@ use axum::http::{Method, Request, StatusCode, header};
 use tower::ServiceExt;
 
 use crate::config::Config;
-use crate::controllers::presenters::test_support::{masked_session_token, seed_clock, seed_dir};
+use crate::controllers::presenters::test_support::{
+    SETUP_CODE, masked_session_token, seed_clock, seed_dir,
+};
 use crate::server::Booted;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -97,6 +99,7 @@ async fn boot_seed_with_network(
         "DISABLE_SSL" => Some("true".into()),
         "APP_VERSION" | "GIT_REVISION" => Some("parity".into()),
         "CAMPFIRE_STORAGE_PATH" => Some(root.clone()),
+        "SMARTFIRE_SETUP_CODE" => Some(SETUP_CODE.into()),
         _ => None,
     })
     .unwrap();
@@ -849,7 +852,7 @@ async fn first_run_sets_up_the_account() {
     let set_up = browser
         .json(
             "/api/v1/first_run",
-            serde_json::json!({"name": "Owner", "emailAddress": "owner@example.com", "password": PASSWORD}),
+            serde_json::json!({"name": "Owner", "emailAddress": "owner@example.com", "password": PASSWORD, "setupCode": SETUP_CODE}),
         )
         .await;
     assert_eq!(set_up.status, StatusCode::OK, "{}", set_up.text());
@@ -914,7 +917,7 @@ async fn serves_the_account_logo_and_avatars() {
     );
     assert_eq!(
         avatar.header("cache-control"),
-        Some("max-age=1800, public, stale-while-revalidate=604800")
+        Some("max-age=1800, private, stale-while-revalidate=604800")
     );
     let jason = browser
         .get(&format!(

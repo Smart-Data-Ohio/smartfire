@@ -28,7 +28,7 @@ fn reload(t: &TestDb, row: &ScheduledMessage) -> ScheduledMessage {
 }
 fn send(t: &TestDb, row: &ScheduledMessage, immediate: bool) -> bool {
     let id = row.id;
-    t.write(move |tx| ScheduledMessage::dispatch(tx, id, tx.now(), immediate))
+    t.write(move |tx| ScheduledMessage::dispatch(tx, id, tx.now(), immediate, &Default::default()))
 }
 fn posted(t: &TestDb, row: &ScheduledMessage) -> Message {
     t.read(|c| {
@@ -202,9 +202,23 @@ fn same_size_attachment_corruption_drops_the_entire_scheduled_group() {
         Ok(())
     });
     t.travel(120);
+    let read = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(ScheduledMessage::stored_checksums(&db, retry.id))
+        .unwrap();
     assert_eq!(
-        ScheduledMessage::dispatch_due(&db, t.now()).unwrap(),
-        [retry.id]
+        read,
+        blobs
+            .iter()
+            .map(|blob| (blob.id, blob.checksum.clone().unwrap()))
+            .collect()
+    );
+    // The write goes by what was read before it, and doesn't read the files again.
+    std::fs::write(service.path_for(&blobs[1].key), b"jello").unwrap();
+    let (retry_id, now) = (retry.id, t.now());
+    assert!(
+        db.write_blocking(move |tx| ScheduledMessage::dispatch(tx, retry_id, now, false, &read))
+            .unwrap()
     );
     assert_eq!(count(&t), before + 1);
     let message = posted(&t, &retry);
@@ -686,8 +700,10 @@ fn concurrent_dispatchers_post_once_on_real_sqlite() {
                 let barrier = barrier.clone();
                 scope.spawn(move || {
                     barrier.wait();
-                    db.write_blocking(move |tx| ScheduledMessage::dispatch(tx, row.id, now, false))
-                        .unwrap()
+                    db.write_blocking(move |tx| {
+                        ScheduledMessage::dispatch(tx, row.id, now, false, &Default::default())
+                    })
+                    .unwrap()
                 })
             })
             .collect();
@@ -706,8 +722,14 @@ fn posting_failure_rolls_back_the_claim_and_can_retry() {
     let before = count(&t);
     let from = t.events().len();
     assert!(
-        t.try_write(move |tx| ScheduledMessage::dispatch(tx, row.id, tx.now(), true))
-            .is_err()
+        t.try_write(move |tx| ScheduledMessage::dispatch(
+            tx,
+            row.id,
+            tx.now(),
+            true,
+            &Default::default()
+        ))
+        .is_err()
     );
     assert_eq!(reload(&t, &row).claimed_at, None);
     assert_eq!(count(&t), before);

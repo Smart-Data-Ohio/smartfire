@@ -89,6 +89,17 @@ pub fn join_code_reset(tx: &Tx<'_>, account: &Account, context: &Context) -> Res
     record(tx, account, "account.join_code.reset", json!({}), context)
 }
 
+/// The workspace got `count` wrong join codes in one window, and takes no more for now.
+pub fn join_codes_limited(
+    tx: &Tx<'_>,
+    account: &Account,
+    count: u64,
+    context: &Context,
+) -> Result<()> {
+    let changes = json!({"wrong_codes": count});
+    record(tx, account, "account.join_code.limit", changes, context)
+}
+
 /// Rails AuditLog::DIGEST_PREFIX_LENGTH is 12; sizes count UTF-8 bytes, not characters.
 fn style_summary(styles: Option<&str>) -> Value {
     let styles = styles.unwrap_or_default();

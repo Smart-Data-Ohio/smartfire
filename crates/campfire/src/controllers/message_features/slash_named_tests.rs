@@ -100,12 +100,7 @@ async fn run(index: usize) {
         let result = app
             .db()
             .write(move |tx| {
-                crate::controllers::rooms::slash_commands::dispatch(
-                    tx,
-                    &context,
-                    &text,
-                    runtime.storage.clone(),
-                )
+                campfire_api::composer::dispatch(tx, &context, &text, None, runtime.storage.clone())
             })
             .await
             .unwrap();

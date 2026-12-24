@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ForwardDestination } from "../../gen/ForwardDestination.ts";
 import { fileIcon, fileKind, fitWithin, formatBytes } from "./format.ts";
-import { filterDestinations, targetKey } from "./forward-targets.ts";
+import { filterDestinations, targetKey, withChosenThreads } from "./forward-targets.ts";
 import { reactionLabel, reactorSummary } from "./reaction-summary.ts";
 
 describe("reaction tooltips", () => {
@@ -76,14 +76,16 @@ describe("forward destinations", () => {
         { id: 7, name: "Launch checklist", status: "active" },
         { id: 8, name: "Pricing", status: "active" },
       ],
+      nextCursor: null,
     },
     {
       roomId: 2,
       name: "design",
       direct: false,
       threads: [{ id: 9, name: "Launch visuals", status: "active" }],
+      nextCursor: null,
     },
-    { roomId: 3, name: "Maya Okafor", direct: true, threads: [] },
+    { roomId: 3, name: "Maya Okafor", direct: true, threads: [], nextCursor: null },
   ];
 
   it("keys rooms and threads apart", () => {
@@ -100,5 +102,24 @@ describe("forward destinations", () => {
     expect(launch.map((entry) => entry.roomId)).toEqual([1, 2]);
     expect(launch[0]?.threads.map((thread) => thread.id)).toEqual([7]);
     expect(filterDestinations(destinations, "nothing")).toEqual([]);
+  });
+
+  it("lists a ticked thread under its room, once, however it was found", () => {
+    const found = { id: 5, name: "Old launch", status: "closed" } as const;
+
+    const chosen = [
+      { roomId: 1, thread: found },
+      { roomId: 2, thread: { id: 9, name: "Launch visuals", status: "active" } },
+      { roomId: 3, thread: null },
+      { roomId: 4, thread: { id: 11, name: "Elsewhere", status: "active" } },
+    ] as const;
+
+    const shown = withChosenThreads(destinations, chosen);
+
+    expect(shown.map(({ threads }) => threads.map((thread) => thread.id))).toEqual([
+      [7, 8, 5],
+      [9],
+      [],
+    ]);
   });
 });

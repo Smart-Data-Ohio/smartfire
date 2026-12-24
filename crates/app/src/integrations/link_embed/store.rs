@@ -4,11 +4,17 @@ use jiff::SignedDuration;
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
-use super::{FetchJob, metadata_parser::Metadata};
+use super::{
+    FetchJob,
+    metadata_parser::{IMAGE_URL_LIMIT, Metadata},
+};
 
 pub const SUCCESS_TTL: SignedDuration = SignedDuration::from_hours(24);
 pub const NEGATIVE_TTL: SignedDuration = SignedDuration::from_hours(1);
 pub const FETCH_WINDOW: SignedDuration = SignedDuration::from_mins(10);
+
+/// The most siblings one save asks to refresh. The others refresh when someone views them.
+const MAX_SIBLING_FETCHES: usize = 100;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Embed {
@@ -97,7 +103,30 @@ impl Embed {
         )? == 1)
     }
 
+    /// What a fetch found. `siblings` is whether to refresh the stale links it shares messages
+    /// with: a fetch that was asked for that way doesn't, or they'd keep each other going.
+    pub fn save_fetch(
+        &self,
+        tx: &mut Tx<'_>,
+        result: std::result::Result<&Metadata, &str>,
+        siblings: bool,
+    ) -> Result<()> {
+        match result {
+            Ok(metadata) => self.update_metadata(tx, metadata)?,
+            Err(error) => self.update_negative(tx, error)?,
+        }
+        self.broadcast_after_commit(tx, siblings)
+    }
+
     pub fn save_metadata(&self, tx: &mut Tx<'_>, metadata: &Metadata) -> Result<()> {
+        self.save_fetch(tx, Ok(metadata), true)
+    }
+
+    pub fn save_negative(&self, tx: &mut Tx<'_>, error: &str) -> Result<()> {
+        self.save_fetch(tx, Err(error), true)
+    }
+
+    fn update_metadata(&self, tx: &Tx<'_>, metadata: &Metadata) -> Result<()> {
         let mut errors = Errors::default();
         for (name, value, limit) in [
             ("title", &metadata.title, 300),
@@ -108,36 +137,47 @@ impl Embed {
                 errors.add(name, format!("is too long (maximum is {limit} characters)"));
             }
         }
+        if metadata
+            .image_url
+            .as_ref()
+            .is_some_and(|url| url.len() > IMAGE_URL_LIMIT)
+        {
+            errors.add(
+                "image_url",
+                format!("is too long (maximum is {IMAGE_URL_LIMIT} bytes)"),
+            );
+        }
         errors.into_result()?;
         tx.conn().execute("UPDATE link_embeds SET title=?2, description=?3, site_name=?4, image_url=?5, fetched_at=?6, expires_at=?7, fetch_error=NULL, updated_at=?6 WHERE id=?1", params![self.id, metadata.title, metadata.description, metadata.site_name, metadata.image_url, tx.now(), tx.now().since(SUCCESS_TTL)])?;
-        self.broadcast_after_commit(tx)?;
         Ok(())
     }
 
     /// Negative results retain any previous usable metadata, exactly as update! in Rails.
-    pub fn save_negative(&self, tx: &mut Tx<'_>, error: &str) -> Result<()> {
+    fn update_negative(&self, tx: &Tx<'_>, error: &str) -> Result<()> {
         tx.conn().execute(
             "UPDATE link_embeds SET fetched_at=?2, expires_at=?3, fetch_error=?4, updated_at=?2 WHERE id=?1",
             params![self.id, tx.now(), tx.now().since(NEGATIVE_TTL), error],
         )?;
-        self.broadcast_after_commit(tx)?;
         Ok(())
     }
 
-    fn broadcast_after_commit(&self, tx: &mut Tx<'_>) -> Result<()> {
-        // Rails renders only the references that survive the whole transaction.
-        // Prepare durable sibling claims from that final state, still before COMMIT.
-        let embed = self.clone();
-        tx.before_commit_record_latest("LinkEmbed#stale_siblings", self.id, move |tx| {
-            embed.request_stale_siblings(tx)
-        })?;
+    fn broadcast_after_commit(&self, tx: &mut Tx<'_>, siblings: bool) -> Result<()> {
+        if siblings {
+            // Rails renders only the references that survive the whole transaction.
+            // Prepare durable sibling claims from that final state, still before COMMIT.
+            let embed = self.clone();
+            tx.before_commit_record_latest("LinkEmbed#stale_siblings", self.id, move |tx| {
+                embed.request_stale_siblings(tx)
+            })?;
+        }
         tx.emit_after_commit(Event::broadcast(&CardUpdate { embed_id: self.id }));
         Ok(())
     }
 
     fn request_stale_siblings(&self, tx: &mut Tx<'_>) -> Result<()> {
         use crate::integrations::message_batches::{self, Reference as Source};
-        let mut requested = std::collections::HashSet::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut requested = 0;
         let mut after = None;
         loop {
             let messages = message_batches::next(tx.conn(), Source::LinkEmbed(self.id), after)?;
@@ -150,9 +190,14 @@ impl Embed {
             for message in &messages {
                 for reference in references.remove(&message.id).unwrap_or_default() {
                     if reference.embed.linkedin() == self.linkedin()
-                        && requested.insert(reference.embed.id)
+                        && seen.insert(reference.embed.id)
+                        && claim_due_fetch(tx, &reference.embed)?
                     {
-                        request_fetch(tx, &reference.embed)?;
+                        emit_fetch(tx, &reference.embed, true);
+                        requested += 1;
+                        if requested == MAX_SIBLING_FETCHES {
+                            return Ok(());
+                        }
                     }
                 }
             }
@@ -246,13 +291,23 @@ impl campfire_db::Broadcast for CardUpdate {
 }
 
 pub fn request_fetch(tx: &mut Tx<'_>, embed: &Embed) -> Result<bool> {
-    if embed.needs_fetch(tx.now()) && embed.claim_fetch(tx)? {
-        // EventSink::persist inserts the durable row now; only its wakeup waits for commit.
-        tx.emit_after_commit(Event::job(&FetchJob { embed_id: embed.id }));
-        Ok(true)
-    } else {
-        Ok(false)
+    let claimed = claim_due_fetch(tx, embed)?;
+    if claimed {
+        emit_fetch(tx, embed, false);
     }
+    Ok(claimed)
+}
+
+fn claim_due_fetch(tx: &Tx<'_>, embed: &Embed) -> Result<bool> {
+    Ok(embed.needs_fetch(tx.now()) && embed.claim_fetch(tx)?)
+}
+
+fn emit_fetch(tx: &mut Tx<'_>, embed: &Embed, sibling: bool) {
+    // EventSink::persist inserts the durable row now; only its wakeup waits for commit.
+    tx.emit_after_commit(Event::job(&FetchJob {
+        embed_id: embed.id,
+        sibling,
+    }));
 }
 
 /// Small WS8a seam: call in the creation/edit/finalize transaction after body/source writes.

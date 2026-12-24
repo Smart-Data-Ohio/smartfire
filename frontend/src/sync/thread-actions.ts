@@ -11,11 +11,13 @@ import type { CreateThread } from "../gen/CreateThread.ts";
 import type { ThreadAccessRefusal } from "../gen/ThreadAccessRefusal.ts";
 import type { ThreadFilter } from "../gen/ThreadFilter.ts";
 import type { ThreadInvolvement } from "../gen/ThreadInvolvement.ts";
+import type { ThreadList } from "../gen/ThreadList.ts";
 import type { ThreadVisibility } from "../gen/ThreadVisibility.ts";
 import type { UpdateThread } from "../gen/UpdateThread.ts";
 import { uuid7 } from "../lib/uuid7.ts";
 import { mutations, store } from "../store/store.ts";
 import { setThreadUnread } from "../store/threads.ts";
+import { firstPages } from "./pages.ts";
 import { paneProblem, refetchThread, settled, settledDetail } from "./settle.ts";
 import {
   beginThreadLoad,
@@ -321,16 +323,29 @@ export const markRead = Effect.fn("threads.markRead")(function* (threadId: numbe
   );
 });
 
-/** The room's threads for one filter (the Threads pane). */
+const listedIds = (pages: readonly ThreadList[]) =>
+  pages.flatMap((page) => page.threads.map(({ thread }) => thread.id));
+
+/** The room's threads for one filter (the Threads pane), as many pages of them as are shown. */
 export const list = Effect.fn("threads.list")(function* (roomId: number, filter: ThreadFilter) {
   mutations.setThreadListLoading(roomId, filter);
-  const ask = api.threads(roomId, filter);
+
+  const ask = firstPages(store.getState().roomThreads[roomId]?.pages ?? 1, (before) =>
+    api.threads(roomId, filter, before),
+  );
 
   yield* settled(
     ask,
     () => ask,
-    (list) => list.threads.map(({ thread }) => thread.id),
-    (list, since, read) => mutations.loadThreadList(roomId, filter, list, since, read),
+    listedIds,
+    (pages, since, read) => {
+      let before: string | null = null;
+
+      for (const page of pages) {
+        mutations.loadThreadList(roomId, filter, page, since, read, before);
+        before = page.nextCursor;
+      }
+    },
   ).pipe(
     Effect.tap((reply) =>
       Effect.sync(() => {
@@ -340,6 +355,46 @@ export const list = Effect.fn("threads.list")(function* (roomId: number, filter:
       }),
     ),
     Effect.catch(() => Effect.sync(() => mutations.setThreadListFailed(roomId, filter))),
+  );
+});
+
+/** The next page of the Threads pane's list, if there is one and none is on its way. */
+export const loadMoreThreads = Effect.fn("threads.loadMore")(function* (roomId: number) {
+  const held = store.getState().roomThreads[roomId];
+
+  if (held === undefined || held.status !== "ready" || held.more === "loading") {
+    return;
+  }
+
+  const { filter, nextCursor } = held;
+
+  if (nextCursor === null) {
+    return;
+  }
+
+  mutations.setThreadListMore(roomId, filter, nextCursor, "loading");
+
+  const ask = Effect.map(api.threads(roomId, filter, nextCursor), (page) => [page]);
+  const failed = () => mutations.setThreadListMore(roomId, filter, nextCursor, "failed");
+
+  yield* settled(
+    ask,
+    () => ask,
+    listedIds,
+    ([page], since, read) => {
+      if (page !== undefined) {
+        mutations.loadThreadList(roomId, filter, page, since, read, nextCursor);
+      }
+    },
+  ).pipe(
+    Effect.tap((reply) =>
+      Effect.sync(() => {
+        if (reply.outcome !== "installed") {
+          failed();
+        }
+      }),
+    ),
+    Effect.catch(() => Effect.sync(failed)),
   );
 });
 

@@ -109,6 +109,15 @@ fn signature(secret: &str, body: &str) -> String {
     format!("sha256={:x}", mac.finalize().into_bytes())
 }
 
+/// A body that fails the test if any of it is read.
+fn unread() -> Body {
+    Body::from_stream(futures_util::stream::poll_fn(
+        |_| -> std::task::Poll<Option<Result<&str, std::io::Error>>> {
+            panic!("the body was read")
+        },
+    ))
+}
+
 #[tokio::test]
 async fn webhook_security_missing_or_blank_secret_is_unavailable() {
     for secret in [None, Some(""), Some(" \t")] {
@@ -117,6 +126,12 @@ async fn webhook_security_missing_or_blank_secret_is_unavailable() {
             app.post("{bad", None, None, None).await,
             (StatusCode::SERVICE_UNAVAILABLE, String::new())
         );
+        let request = Request::post("/github/webhooks")
+            .header("Host", "campfire.test")
+            .body(unread())
+            .unwrap();
+        let response = app.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }
 
@@ -321,17 +336,12 @@ async fn webhook_deliveries_without_usable_headers_are_refused_unread() {
             ("sha256=deadbeef", "short"),
             (signed.as_str(), ""),
         ] {
-            let body = futures_util::stream::poll_fn(
-                |_| -> std::task::Poll<Option<Result<&str, std::io::Error>>> {
-                    panic!("the body was read")
-                },
-            );
             let request = Request::post("/github/webhooks")
                 .header("Host", "campfire.test")
                 .header("Content-Type", content_type)
                 .header("X-Hub-Signature-256", signature)
                 .header("X-GitHub-Delivery", guid)
-                .body(Body::from_stream(body))
+                .body(unread())
                 .unwrap();
             let response = app.router.clone().oneshot(request).await.unwrap();
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{guid}");

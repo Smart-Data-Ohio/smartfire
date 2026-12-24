@@ -171,19 +171,24 @@ async fn index_threads(c: &mut Ctx) -> Result {
         "closed" => api::ThreadFilter::Closed,
         "locked" => api::ThreadFilter::Locked,
         "all" => api::ThreadFilter::All,
+        "following" => api::ThreadFilter::Following,
         _ => {
             return Err(fail(
                 c,
-                validation("state", "must be one of active, closed, locked or all"),
+                validation(
+                    "state",
+                    "must be one of active, closed, locked, all or following",
+                ),
             ));
         }
     };
+    let before = crate::cursor::before(c)?;
     let viewer_id = concerns::require_current_user(c)?.id;
     let (secrets, now) = (c.app().secrets.clone(), now(c));
     let list = c
         .app()
         .db
-        .read(move |conn| dto::thread_list(conn, &secrets, viewer_id, &room, filter, now))
+        .read(move |conn| dto::thread_list(conn, &secrets, viewer_id, &room, filter, before, now))
         .await
         .map_err(db_error)?;
     c.json(StatusCode::OK, &list)

@@ -26,7 +26,6 @@ pub mod accounts;
 pub mod activity_items;
 pub mod agent_approvals;
 pub mod agents;
-pub mod autocompletable;
 pub mod channel_thread_messages;
 pub mod channel_threads;
 pub mod csp_reports;
@@ -135,6 +134,8 @@ mod personal_agent_grant_admin_tests;
 mod personal_agent_owner_ceiling_tests;
 #[cfg(test)]
 mod personal_agent_tests;
+#[cfg(test)]
+mod writer_use_tests;
 
 /// Anything that can serve a route: every `async fn(&mut Ctx) -> Result` qualifies.
 pub trait Action: Send + Sync + 'static {
@@ -312,10 +313,6 @@ fn handler(endpoint: &str) -> Arc<dyn Action> {
         "sessions#create" => arc(sessions::create),
         "sessions#destroy" => arc(sessions::destroy),
         "agents/github/pull_request_actions#create" => arc(github::agent_actions::create),
-        "github/pull_request_comments#create" => arc(github::writes::comment),
-        "github/pull_request_reviews#create" => arc(github::writes::review),
-        "github/pull_request_review_requests#create" => arc(github::writes::review_request),
-        "github/pull_request_threads#create" => arc(github::discussions::create),
         "accounts/slack_imports#show" => arc(navigation::page),
         "accounts/slack_imports#update" => arc(slack::setup::update),
         "accounts/slack_imports#destroy" => arc(slack::setup::destroy),
@@ -342,9 +339,6 @@ fn handler(endpoint: &str) -> Arc<dyn Action> {
         "github/app_connections#connect" => arc(github::connections::connect),
         "github/app_connections#callback" => arc(github::connections::callback),
         "github/webhooks#create" => arc(github::webhooks::create),
-        "rooms/github_subscriptions#create" => arc(github::subscriptions::create),
-        "rooms/github_subscriptions#update" => arc(github::subscriptions::update),
-        "rooms/github_subscriptions#destroy" => arc(github::subscriptions::destroy),
         "fizzy/connections#create" => arc(fizzy_connections::create),
         "fizzy/connections#destroy" => arc(fizzy_connections::destroy),
         "rooms/fizzy/message_cards#new" => arc(navigation::page),
@@ -390,14 +384,6 @@ fn handler(endpoint: &str) -> Arc<dyn Action> {
         "users/profiles#show" => arc(navigation::page),
 
         "users/tours#update" => arc(users::tours::update),
-
-        "accounts/users/two_factor_resets#create" => {
-            arc(accounts::users::two_factor_resets::create)
-        }
-
-        "rooms/slash_commands#create" => arc(rooms::slash_commands::create),
-
-        "autocompletable/slash_commands#index" => arc(autocompletable::slash_commands::index),
 
         "rooms/polls#show" => arc(rooms::polls::show),
 
@@ -470,8 +456,6 @@ fn handler(endpoint: &str) -> Arc<dyn Action> {
         "rooms/events#edit" => arc(navigation::page),
 
         "rooms/events/attendances#show" => arc(navigation::page),
-
-        "rooms/inbound_email_addresses#create" => arc(rooms::inbound_email_addresses::create),
 
         // The live router also binds this as an unparsed API webhook (app.rs).
         "google/calendar_notifications#create" => arc(google_calendar::notifications),

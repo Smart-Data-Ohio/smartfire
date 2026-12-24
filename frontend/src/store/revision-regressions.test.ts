@@ -298,6 +298,7 @@ describe("server revisions on S4 records", () => {
           },
         ],
         users: [],
+        nextCursor: null,
       },
       0,
     );
@@ -319,6 +320,7 @@ describe("server revisions on S4 records", () => {
         },
       ],
       users: [],
+      nextCursor: null,
     });
 
     expect(store.getState().threads[THREAD]?.work).toMatchObject({
@@ -478,7 +480,7 @@ describe("server revisions on S4 records", () => {
 
   it("keeps an agent's confirmed badge when an unrelated page carries an older user copy", () => {
     landAgent(agentRow(0));
-    const page = { threads: [], users: [agentFixture(AGENT, "Refreshed name")] };
+    const page = { threads: [], users: [agentFixture(AGENT, "Refreshed name")], nextCursor: null };
 
     observeResponse(page, nextObservation());
     publishAgent(agentStatus(2, { status: "working", suspended: true }));

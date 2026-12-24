@@ -29,6 +29,7 @@ import {
 } from "../http.ts";
 import { booleanField, field, intField, isRecord, type Json, stringField } from "../json.ts";
 import { mentionsUser } from "../markdown.ts";
+import { beforeOf, keysetPage, THREADS_PER_PAGE } from "../s3/model.ts";
 import { workDetail, workUserIds } from "../s4/work-model.ts";
 import { threadPermissions } from "../s6/work.ts";
 import { VIEWER_ID } from "../seed.ts";
@@ -348,17 +349,22 @@ export function createThreads(
           return status === "closed";
         case "locked":
           return thread.locked;
+        case "following":
+          return thread.viewerMembership?.involvement === "everything";
         default:
           return status === "active";
       }
     };
 
-    const threads = [...ctx.world().threads.values()]
-      .filter(
+    const { rows: threads, nextCursor } = keysetPage(
+      [...ctx.world().threads.values()].filter(
         (thread) =>
           thread.roomId === roomId && canAccessThread(ctx.world(), thread) && keep(thread),
-      )
-      .sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt) || b.id - a.id);
+      ),
+      (thread) => ({ at: new Date(thread.lastActivityAt).toISOString(), id: thread.id }),
+      beforeOf(query),
+      THREADS_PER_PAGE,
+    );
 
     return {
       threads: threads.map((thread) => ({
@@ -366,6 +372,7 @@ export function createThreads(
         membership: thread.viewerMembership,
       })),
       users: ctx.usersFor(threads.map((thread) => thread.creatorId)),
+      nextCursor,
     };
   };
 

@@ -118,7 +118,7 @@ async fn setup_at(
     let crypto = encryption.clone();
     db.write(move |tx| {
         tx.conn().execute(
-            "INSERT INTO users (id,name,created_at,updated_at) VALUES (1,'Run owner',?,?)",
+            "INSERT INTO users (id,name,role,created_at,updated_at) VALUES (1,'Run owner',1,?,?)",
             rusqlite::params![tx.now(), tx.now()],
         )?;
         SlackWorkspace::create(tx, &crypto, "fixture-client", "fixture-secret", Some(1))?;
@@ -212,6 +212,56 @@ async fn slack_job_live_lease_and_lost_run_claim_never_execute_callback() {
     }
     assert!(run(&db, second).await.state.get("enqueued_at").is_none());
     assert_eq!(run(&db, second).await.status, "queued");
+}
+#[tokio::test]
+async fn slack_job_stops_an_import_whose_owner_may_no_longer_run_it() {
+    for (kind, change, stops) in [
+        ("workspace", "role=0", true),
+        ("workspace", "status=1", true),
+        ("personal", "role=0", false),
+        ("personal", "status=1", true),
+    ] {
+        for status in ["queued", "running"] {
+            let (db, crypto, _dir) = setup().await;
+            let id = start(&db).await;
+            let waiting = start(&db).await;
+            db.write(move |tx| {
+                tx.conn().execute(
+                    "UPDATE slack_imports SET kind=?, status=? WHERE id=?",
+                    rusqlite::params![kind, status, id],
+                )?;
+                SlackImport::clear_pending_step_job(tx, waiting)?;
+                tx.conn()
+                    .execute(&format!("UPDATE users SET {change} WHERE id=1"), [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let running = ran.clone();
+            perform_import(db.clone(), crypto, id, move |_, _, _| async move {
+                running.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(Outcome::Continue)
+            })
+            .await
+            .unwrap();
+            let case = format!("{kind} {change} {status}");
+            assert_eq!(
+                ran.load(std::sync::atomic::Ordering::SeqCst),
+                !stops,
+                "{case}"
+            );
+            let row = run(&db, id).await;
+            let expected = if stops { "cancelled" } else { "running" };
+            assert_eq!(row.status, expected, "{case}");
+            assert_eq!(row.error.is_some(), stops, "{case}");
+            assert_eq!(
+                run(&db, waiting).await.state.get("enqueued_at").is_some(),
+                stops,
+                "the next import starts: {case}"
+            );
+        }
+    }
 }
 #[tokio::test]
 async fn slack_job_retry_after_commits_heartbeat_and_delayed_job_atomically() {
@@ -412,6 +462,7 @@ async fn slack_registered_serial_worker_imports_undoes_and_registers_30_second_s
                 tx,
                 campfire_db::NewUser {
                     name: "Run owner".into(),
+                    role: campfire_db::Role::Administrator,
                     ..Default::default()
                 },
             )?;

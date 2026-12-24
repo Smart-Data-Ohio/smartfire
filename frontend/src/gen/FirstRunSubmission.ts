@@ -20,4 +20,8 @@ emailAddress?: string,
  * Omitted, null or empty leaves the administrator without a password, as the retained
  * form does.
  */
-password?: string, };
+password?: string,
+/**
+ * The code from the server's log, or `SMARTFIRE_SETUP_CODE`. Refused without the right one.
+ */
+setupCode?: string, };

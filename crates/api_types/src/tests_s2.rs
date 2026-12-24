@@ -353,6 +353,7 @@ fn forwards_round_trip() {
                     name: "Hello there".into(),
                     status: ThreadStatus::Active,
                 }],
+                next_cursor: Some("bmV4dA".into()),
             }],
         },
         json!({"destinations": [{
@@ -360,6 +361,7 @@ fn forwards_round_trip() {
             "name": "engineering",
             "direct": false,
             "threads": [{"id": 88, "name": "Hello there", "status": "active"}],
+            "nextCursor": "bmV4dA",
         }]}),
     );
     assert_wire(
@@ -640,8 +642,9 @@ fn threads_round_trip() {
                 membership: None,
             }],
             users: vec![],
+            next_cursor: None,
         },
-        json!({"threads": [{"thread": thread_wire, "membership": null}], "users": []}),
+        json!({"threads": [{"thread": thread_wire, "membership": null}], "users": [], "nextCursor": null}),
     );
 
     let detail = ThreadDetail {
@@ -756,6 +759,7 @@ fn threads_round_trip() {
         (ThreadFilter::Closed, "closed"),
         (ThreadFilter::Locked, "locked"),
         (ThreadFilter::All, "all"),
+        (ThreadFilter::Following, "following"),
     ] {
         assert_wire(&filter, json!(wire));
     }

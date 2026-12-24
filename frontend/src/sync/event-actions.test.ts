@@ -1,9 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { messageFixture } from "../api/testing.ts";
+import { describe, expect, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { FakeApi, messageFixture } from "../api/testing.ts";
+import type { ChannelEvent } from "../gen/ChannelEvent.ts";
 import type { EventCard } from "../gen/EventCard.ts";
+import type { EventList } from "../gen/EventList.ts";
 import type { MessageCard } from "../gen/MessageCard.ts";
 import type { SyncEvent } from "../gen/SyncEvent.ts";
-import { changesRoomEvents, resyncsRoom } from "./event-actions.ts";
+import { changesRoomEvents, list, resyncsRoom, withMoreEvents } from "./event-actions.ts";
 
 const ROOM = 4;
 
@@ -81,4 +84,65 @@ describe("resyncsRoom", () => {
     expect(resyncsRoom(["user", "room:13", "thread:12"], 12)).toBe(false);
     expect(resyncsRoom(["user"], 12)).toBe(false);
   });
+});
+
+describe("event pages", () => {
+  // SAFETY: every case reads only the ids.
+  const event = (id: number) => ({ id }) as ChannelEvent;
+
+  const events = (change: Partial<EventList>): EventList => ({
+    roomId: ROOM,
+    roomName: "general",
+    roomKind: "open",
+    mayCreate: true,
+    upcoming: [],
+    past: [],
+    cancelled: [],
+    totals: { upcoming: 0, past: 3, cancelled: 0 },
+    nextCursors: { upcoming: null, past: null, cancelled: null },
+    ...change,
+  });
+
+  const first = events({
+    past: [event(3)],
+    nextCursors: { upcoming: null, past: "p1", cancelled: null },
+  });
+
+  it("puts a section's next page at its end, each event once", () => {
+    const page = events({
+      past: [event(3), event(2)],
+      totals: { upcoming: 1, past: 4, cancelled: 0 },
+    });
+
+    const both = withMoreEvents(first, "past", page);
+
+    expect(both.past.map(({ id }) => id)).toEqual([3, 2]);
+    expect(both.totals.past).toBe(4);
+    expect(both.nextCursors.past).toBeNull();
+  });
+
+  it.effect("reads as many pages of a section as hold the rows shown", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+
+      yield* fake.route(`GET /rooms/${ROOM}/events`, (request) =>
+        Effect.succeed(
+          request.query?.before === "p1"
+            ? events({
+                past: [event(2)],
+                nextCursors: { upcoming: null, past: "p2", cancelled: null },
+              })
+            : first,
+        ),
+      );
+
+      const shown = yield* list(ROOM, { upcoming: 0, past: 2, cancelled: 0 });
+
+      expect(shown.past.map(({ id }) => id)).toEqual([3, 2]);
+      expect(shown.nextCursors.past).toBe("p2");
+      expect((yield* fake.requests).slice(1).map((request) => request.query)).toEqual([
+        { section: "past", before: "p1" },
+      ]);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
 });

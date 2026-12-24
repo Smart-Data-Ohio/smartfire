@@ -1767,10 +1767,12 @@ async fn spa_api_board_agent_and_mcp_creation_publish_created_once() {
         let post = a
             .db()
             .read(move |conn| {
-                Ok(ChannelThread::for_room(conn, BOARD)?
-                    .into_iter()
-                    .find(|post| post.name == wanted)
-                    .expect("created post"))
+                let id = conn.query_row(
+                    "SELECT id FROM channel_threads WHERE room_id=? AND name=?",
+                    (BOARD, wanted),
+                    |row| row.get(0),
+                )?;
+                ChannelThread::find(conn, id)
             })
             .await
             .unwrap();

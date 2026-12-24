@@ -32,8 +32,8 @@ interface WorkPageProps {
 
 /**
  * `/app/work`: every work thread the viewer can see, by tab (open, completed, all, owned by
- * agents, boards only), most recently updated first, all at once. A snapshot, as on the classic
- * page: it loads whenever it's shown (or the tab changes), and again when this browser tab
+ * agents, boards only), most recently updated first, a page at a time. A snapshot, as on the
+ * classic page: it loads whenever it's shown (or the tab changes), and again when this browser tab
  * comes back into view, with no live updates.
  */
 export function WorkPage({ filter, onFilterChange }: WorkPageProps) {
@@ -45,6 +45,7 @@ export function WorkPage({ filter, onFilterChange }: WorkPageProps) {
   const panelId = `${ids}-panel`;
 
   const load = useCallback(() => void actions.work.loadList(filter), [filter]);
+  const loadMore = () => void actions.work.loadMore(filter);
 
   // Shown, or a new tab: load it (the rows already held stay up meanwhile).
   useListReload(snapshotReloadSignal(list.status), load, true);
@@ -71,12 +72,12 @@ export function WorkPage({ filter, onFilterChange }: WorkPageProps) {
 
   const state: PagedState = {
     status: list.status,
-    loadingMore: false,
-    hasMore: false,
-    error: null,
-    loadMore: () => undefined,
+    loadingMore: list.loadingMore,
+    hasMore: list.nextCursor !== null,
+    error: list.moreError,
+    loadMore,
     reload: load,
-    retry: load,
+    retry: loadMore,
   };
 
   const open = (row: WorkListRow) => {

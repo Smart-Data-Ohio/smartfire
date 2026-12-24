@@ -1,5 +1,5 @@
 use crate::controllers::presenters::test_support::*;
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use serde_json::{Value, json};
 #[test]
 fn builder_calendar_inputs_match_actual_rails_including_exception_and_nil_results() {
@@ -70,18 +70,13 @@ fn broader_calendar_inputs_match_actual_rails() {
 }
 
 #[test]
-fn request_string_and_presence_coercions_match_actual_rails() {
+fn request_presence_coercions_match_actual_rails() {
     let oracle: Value = serde_json::from_str(include_str!(
         "../../../../../vectors/messaging/date_coercions.json"
     ))
     .unwrap();
     for row in oracle["coercions"].as_array().unwrap() {
         let param = campfire_kit::Param::from_json(row["input"].clone());
-        assert_eq!(
-            super::param_string(&param),
-            row["string"].as_str().unwrap(),
-            "{row}"
-        );
         assert_eq!(
             param.is_present(),
             row["present"].as_bool().unwrap(),
@@ -91,24 +86,10 @@ fn request_string_and_presence_coercions_match_actual_rails() {
 }
 
 #[tokio::test]
-async fn array_search_queries_and_slash_text_keep_their_ruby_strings() {
+async fn array_search_queries_are_accepted() {
     let app = super::quote_integration_tests::app_rows(json!({})).await;
     let response = app.david().get("/searches?q%5B%5D=coercionword").await;
     assert_eq!(response.status, StatusCode::FOUND);
-
-    let response = app
-        .david()
-        .write(
-            Req::new(Method::POST, &format!("/rooms/{ALL_TALK}/slash_commands"))
-                .header("content-type", "application/json")
-                .body(serde_json::to_vec(&json!({"text":["/shrug"]})).unwrap()),
-        )
-        .await;
-    assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(
-        serde_json::from_slice::<Value>(&response.body).unwrap()["status"],
-        "error"
-    );
 }
 
 #[test]

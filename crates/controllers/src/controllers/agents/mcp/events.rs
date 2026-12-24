@@ -199,10 +199,17 @@ pub async fn dispatch(
         verified_at: verified_at.expect("cached or challenged verification"),
     };
     let encryption = c.app().ar_encryption.clone();
-    let result = c
-        .app()
-        .db
-        .write(move |tx| domain::subscribe(tx, grant, &encryption))
+    let db = &c.app().db;
+    let now = db.env().now();
+    let (grant, replay) = db
+        .read_snapshot(move |conn| {
+            let replay = domain::replay(conn, &grant, now)?;
+            Ok((grant, replay))
+        })
+        .await
+        .map_err(db_error)?;
+    let result = db
+        .write(move |tx| domain::subscribe(tx, grant, replay, &encryption))
         .await
         .map_err(db_error)?;
     match result {

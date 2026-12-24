@@ -47,6 +47,21 @@ pub fn default_trusted_proxies() -> Vec<IpNet> {
     .collect()
 }
 
+/// `TRUSTED_PROXIES`: the addresses and networks that may say who a request is for, separated by
+/// commas or spaces. `None` when it names nothing, so the default applies.
+pub fn parse_trusted_proxies(value: &str) -> std::result::Result<Option<Vec<IpNet>>, String> {
+    let nets = split_header(value)
+        .map(str::parse)
+        .collect::<std::result::Result<Vec<IpNet>, _>>()?;
+    Ok((!nets.is_empty()).then_some(nets))
+}
+
+/// Whether `ip` is in one of `nets`. An IPv4 peer of an IPv6 socket counts as its IPv4 address.
+pub fn any_contains(nets: &[IpNet], ip: &IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    nets.iter().any(|net| net.contains(&ip))
+}
+
 /// An IP network (`IPAddr.new("10.0.0.0/8")`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IpNet {
@@ -370,13 +385,18 @@ pub(crate) fn peer(extensions: &Extensions) -> Option<IpAddr> {
         .map(|connection| connection.0.ip())
 }
 
-/// `ActionDispatch::RemoteIp::GetIp#calculate_ip`.
+/// `ActionDispatch::RemoteIp::GetIp#calculate_ip`, except that only a trusted proxy's word is
+/// taken for who sent a request: any other peer is the client itself.
 pub(crate) fn calculate_remote_ip(
     headers: &HeaderMap,
     peer: Option<IpAddr>,
     proxy: &ProxyConfig,
 ) -> std::result::Result<String, ()> {
-    let remote_addr = peer;
+    let trusted = |ip: &IpAddr| any_contains(&proxy.trusted_proxies, ip);
+    let remote_addr = peer.map(|ip| ip.to_canonical());
+    if let Some(peer) = remote_addr.filter(|ip| !trusted(ip)) {
+        return Ok(peer.to_string());
+    }
     let client_ip_header = headers.get("client-ip").and_then(|v| v.to_str().ok());
     let mut client_ips = sanitize_ips(
         client_ip_header
@@ -397,7 +417,6 @@ pub(crate) fn calculate_remote_ip(
     }
 
     let ips: Vec<IpAddr> = forwarded_ips.into_iter().chain(client_ips).collect();
-    let trusted = |ip: &IpAddr| proxy.trusted_proxies.iter().any(|net| net.contains(ip));
     let chosen = ips
         .iter()
         .chain(remote_addr.iter())
@@ -441,14 +460,24 @@ mod tests {
         assert_eq!(r.remote_ip().unwrap(), "203.0.113.9");
         let r = request(&[], "198.51.100.7", &proxy);
         assert_eq!(r.remote_ip().unwrap(), "198.51.100.7");
-        // As in Rails, a forwarded address is believed even from a public peer: `remote_ip` is
-        // only as trustworthy as the proxy in front.
+        // Unlike Rails, a peer that isn't a trusted proxy can't name another address.
         let r = request(
             &[("x-forwarded-for", "203.0.113.9")],
             "198.51.100.7",
             &proxy,
         );
-        assert_eq!(r.remote_ip().unwrap(), "203.0.113.9");
+        assert_eq!(r.remote_ip().unwrap(), "198.51.100.7");
+        let r = request(
+            &[("client-ip", "203.0.113.9")],
+            "::ffff:198.51.100.7",
+            &proxy,
+        );
+        assert_eq!(r.remote_ip().unwrap(), "198.51.100.7");
+        // A proxy on a private network is one, also over an IPv6 socket.
+        for peer in ["172.18.0.2", "::ffff:172.18.0.2"] {
+            let r = request(&[("x-forwarded-for", "203.0.113.9")], peer, &proxy);
+            assert_eq!(r.remote_ip().unwrap(), "203.0.113.9");
+        }
         let r = request(&[("x-forwarded-for", "10.0.0.3")], "127.0.0.1", &proxy);
         assert_eq!(r.remote_ip().unwrap(), "10.0.0.3");
         let r = request(
@@ -457,6 +486,30 @@ mod tests {
             &proxy,
         );
         assert_eq!(r.remote_ip().unwrap(), "2001:db8::1");
+    }
+
+    #[test]
+    fn named_proxies_replace_the_private_networks() {
+        let proxy = ProxyConfig {
+            trusted_proxies: parse_trusted_proxies("172.18.0.2, 203.0.113.0/28 2001:db8::1")
+                .unwrap()
+                .unwrap(),
+            ..ProxyConfig::default()
+        };
+        for peer in ["172.18.0.2", "203.0.113.4", "2001:db8::1"] {
+            let r = request(&[("x-forwarded-for", "192.168.1.7")], peer, &proxy);
+            assert_eq!(r.remote_ip().unwrap(), "192.168.1.7", "{peer}");
+        }
+        for peer in ["172.18.0.3", "192.168.1.50", "127.0.0.1"] {
+            let r = request(&[("x-forwarded-for", "198.51.100.1")], peer, &proxy);
+            assert_eq!(r.remote_ip().unwrap(), peer);
+        }
+        for blank in ["", " , "] {
+            assert_eq!(parse_trusted_proxies(blank), Ok(None));
+        }
+        for bad in ["proxy", "10.0.0.0/33", "10.0.0.1, proxy"] {
+            assert!(parse_trusted_proxies(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

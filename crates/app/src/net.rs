@@ -6,6 +6,7 @@
 pub mod guard;
 pub mod http;
 pub mod redirect;
+mod resolver;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -17,6 +18,8 @@ use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
 use tokio::net::TcpStream;
+
+pub use resolver::SystemResolver;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -30,17 +33,6 @@ pub trait Resolver: Send + Sync {
 /// server; everything else connects for real.
 pub trait Dialer: Send + Sync {
     fn connect(&self, addr: SocketAddr) -> BoxFuture<'_, io::Result<TcpStream>>;
-}
-
-pub struct SystemResolver;
-
-impl Resolver for SystemResolver {
-    fn lookup<'a>(&'a self, host: &'a str) -> BoxFuture<'a, io::Result<Vec<IpAddr>>> {
-        Box::pin(async move {
-            let addresses = tokio::net::lookup_host((host, 0)).await?;
-            Ok(addresses.map(|a| a.ip()).collect())
-        })
-    }
 }
 
 pub struct TcpDialer;
@@ -63,6 +55,26 @@ impl Network {
     /// The system resolver, real connections, and the system's CA certificates (OpenSSL's
     /// default store, which `Net::HTTP` verifies peers against).
     pub fn system() -> Self {
+        static RESOLVER: OnceLock<Arc<SystemResolver>> = OnceLock::new();
+        Self::with_resolver(
+            RESOLVER
+                .get_or_init(|| Arc::new(SystemResolver::new(resolver::LOOKUPS)))
+                .clone(),
+        )
+    }
+
+    /// [`Network::system`] for what messages link to: previews and their images. Its lookups have
+    /// slots of their own, so slow links leave the ones deliveries and sign-ins use free.
+    pub fn for_links() -> Self {
+        static RESOLVER: OnceLock<Arc<SystemResolver>> = OnceLock::new();
+        Self::with_resolver(
+            RESOLVER
+                .get_or_init(|| Arc::new(SystemResolver::new(resolver::LINK_LOOKUPS)))
+                .clone(),
+        )
+    }
+
+    fn with_resolver(resolver: Arc<dyn Resolver>) -> Self {
         static TLS: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
         let tls = TLS.get_or_init(|| {
             let mut roots = rustls::RootCertStore::empty();
@@ -74,7 +86,7 @@ impl Network {
             tls_config(roots)
         });
         Self {
-            resolver: Arc::new(SystemResolver),
+            resolver,
             dialer: Arc::new(TcpDialer),
             tls: tls.clone(),
         }

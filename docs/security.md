@@ -35,6 +35,23 @@ Production serves HSTS (`max-age=31556952; includeSubDomains`) with its
 HTTPS redirect, unless `DISABLE_SSL` is set (`KitConfig::production` in
 `crates/kit/src/app.rs`).
 
+Cookies carry the `Secure` flag whenever the request came over HTTPS, told by
+the server's own TLS or by a trusted proxy's headers, with or without
+`DISABLE_SSL`. A browser neither sends such a cookie over plain HTTP nor lets a
+plain HTTP page replace it, so someone signed in over HTTPS can't also sign in
+over HTTP on the same host name in that browser. Give the plain HTTP address a
+name of its own if you use both. See
+[behind a proxy](self-hosting.md#behind-a-proxy) for whose headers count.
+
+## Pictures
+
+Profile pictures, initials, bot and agent pictures, profile banners and webhook
+pictures need a signed-in session, at their addresses and at the storage
+addresses those lead to. The storage addresses also take a bot's or agent's own
+key. Browsers keep them for themselves; the shared response cache doesn't hold
+them. The workspace logo, the invite picture and the app's own icons stay
+public, because the signed-out pages, email and push notifications show them.
+
 ## Sudo mode
 
 Sensitive actions require the member to have confirmed their identity
@@ -119,8 +136,10 @@ all end the member's other sessions, push subscriptions, and open sign-in links
 in the same change. The browser making the change names its own push endpoint
 (`push_subscription_endpoint`) and keeps its session and notifications; other
 devices sign in again and turn notifications on again. A push subscription
-doesn't record its session, so signing out one session removes the ones made
-while that session was in use. Notifications and account mail go only to active
+records the session that last enrolled it, so signing out one session removes
+exactly its own. One saved before sessions were recorded, or whose session has
+already ended, goes when it was made while the session being signed out was in
+use. Notifications and account mail go only to active
 members.
 
 Administrator sessions expire after 7 days idle (members never
@@ -129,6 +148,26 @@ unparseable values fall back to 7). Expired sessions are hidden from
 the sessions page, destroyed on their next request or cable connect,
 and rejected on the next presence heartbeat, so already-open cables
 close within seconds of the timeout.
+
+## Password sign-in limits
+
+An address gets 10 password tries in 3 minutes. An account also takes 100 wrong
+passwords in 15 minutes from all addresses together; after that a password
+sign-in answers 429 until the window ends, even with the right password. One
+address gets about 50 tries in that time, so it can't use the account's limit up
+alone, and 100 guesses don't find a password of any quality. A correct password
+isn't counted. A browser the member has signed in from before (the device cookie
+below) has its own count of 100, so strangers' tries don't keep it out. A new
+password starts a new count, and Google sign-in and sign-in links stay open. An
+address without an account is refused the same way. Counts are kept in memory and end with a
+restart.
+
+## First run
+
+While no account exists, creating the first one takes the setup code from the
+server's log or from `SMARTFIRE_SETUP_CODE`, compared in constant time. An
+address gets 10 tries in 3 minutes. See
+[self-hosting](self-hosting.md#first-run).
 
 ## Sign-in links
 
@@ -145,7 +184,12 @@ An address gets 400 tries at join codes in 15 minutes, and a wrong code counts
 as 10, so 40 wrong codes use them up. A form over 2 MiB, such as one with a large
 avatar, has its code checked before the rest is read, and that counts as a try
 too. After that the join page answers 429 until the window ends, and larger forms
-answer 413. Workspace invites carry long random tokens and have no limit.
+answer 413.
+
+All addresses together get 1,000 wrong codes in 15 minutes. When those run out, the
+custom join link answers 429 until the window ends, because a short code can be
+guessed. The generated join link keeps working. The audit log gets one
+`account.join_code.limit` row each time. Workspace invites carry long random tokens and have no limit.
 
 ## New-device sign-in alerts
 
@@ -166,12 +210,17 @@ absolute links); optional `SMTP_PORT` (default 25), `SMTP_DOMAIN`,
 `SMTP_ENABLE_STARTTLS` (`"false"` disables; on by default). Without
 them the inbox item is the whole alert and nothing is sent.
 
+`SMTP_USER_NAME` needs `SMTP_PASSWORD`, and `SMTP_AUTHENTICATION` must
+then be `plain` (the default), `login`, or `cram_md5`. With any other
+combination no mail can be delivered, so outbound mail counts as not
+configured and the server logs a warning when it starts.
+
 ## Password reset
 
 "Forgot password?" on the sign-in page emails a one-time link to choose a
 new password. It appears only when outbound mail can send a working link:
 `SMTP_ADDRESS`, `MAILER_FROM`, and a valid `APP_URL` (the same settings as
-the alert mail above). Without them the link is hidden and the reset
+the alert mail above, including its rules for the SMTP credentials). Without them the link is hidden and the reset
 endpoints answer 404; an administrator resets passwords instead.
 
 The link is a signed token that expires after 15 minutes. It names the

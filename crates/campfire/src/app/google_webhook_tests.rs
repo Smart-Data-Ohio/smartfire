@@ -63,6 +63,52 @@ async fn security_wrong_token_missing_channel_and_sync_do_not_enqueue() {
     assert!(jobs(&a).await.is_empty());
 }
 #[tokio::test]
+async fn notifications_without_a_channel_are_refused_while_the_writer_is_busy() {
+    let a = app().await;
+    let (entered, ready) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let db = a.db().clone();
+    let busy = tokio::spawn(async move {
+        db.write(move |_| {
+            entered.send(()).unwrap();
+            wait.recv().unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+    });
+    ready.await.unwrap();
+    let mut b = a.anonymous();
+    let unknown = Req::new(Method::POST, "/google/calendar/notifications.json");
+    for (request, status) in [
+        (unknown, StatusCode::NOT_FOUND),
+        (req("wrong", "exists", "1"), StatusCode::FORBIDDEN),
+    ] {
+        let reply = tokio::time::timeout(crate::test_support::WAIT, b.send(request))
+            .await
+            .expect("a refusal doesn't wait for the writer");
+        assert_eq!(reply.status, status);
+    }
+    release.send(()).unwrap();
+    busy.await.unwrap();
+}
+#[tokio::test]
+async fn notifications_keep_the_default_body_limit() {
+    let a = app().await;
+    for (bytes, status) in [
+        (campfire_kit::body::DEFAULT_BODY_LIMIT, StatusCode::OK),
+        (
+            campfire_kit::body::DEFAULT_BODY_LIMIT + 1,
+            StatusCode::PAYLOAD_TOO_LARGE,
+        ),
+    ] {
+        let request = req("fixture-token", "sync", "1")
+            .header("content-type", "application/json")
+            .body(vec![b'x'; bytes]);
+        assert_eq!(a.anonymous().send(request).await.status, status, "{bytes}");
+    }
+}
+#[tokio::test]
 async fn security_replay_and_concurrent_duplicate_only_enqueue_once() {
     let a = app().await;
     let mut one = a.anonymous();

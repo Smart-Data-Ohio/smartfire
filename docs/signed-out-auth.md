@@ -116,7 +116,8 @@ Successful responses use HTTP 200 and the discriminated `AuthResponse` union:
   rejection text. Invalid transfer IDs add a `base` error because the retained handler
   returns an empty 400. Empty access-gate refusals have an empty field-error map.
 
-Password refusals keep HTTP 401, rate limits keep 429, invalid codes keep 422, and invalid
+Password refusals keep HTTP 401, rate limits keep 429 (10 tries per address in 3 minutes, and 100
+wrong passwords per account in 15), invalid codes keep 422, and invalid
 transfer IDs keep 400 (with a `base` error). An invalid or expired password reset link is a 400
 `token` error, so the page can tell it from a retryable `base` error. A blank or over-72-byte
 new password is a 422 `password` error. Invalid JSON bodies use 422. CSRF rejection keeps the kit's 422.
@@ -125,6 +126,14 @@ Return destinations come from `return_to_after_authenticating` in the cookie ses
 use the same SPA mapping and redirect checks as the retained flow. A `return_to` query on
 the sign-in page does not override that state. Neither endpoint introduces a body field
 for an arbitrary redirect destination.
+
+## First run
+
+`GET /api/v1/first_run` returns `pending` with the CSRF token while no account exists, and `navigate`
+home afterwards. `POST` takes `FirstRunSubmission` (`name`, `emailAddress`, `password`, `setupCode`)
+as JSON, or as multipart with an `avatar` file part. A missing or wrong `setupCode` is a 422
+`setupCode` error and nothing is created. After 10 tries from an address in 3 minutes the
+answer is a 429 `base` error. See [first run](self-hosting.md#first-run) for where the code comes from.
 
 ## Joining the workspace
 

@@ -1,6 +1,4 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { ForwardDestination } from "../../gen/ForwardDestination.ts";
-import type { ForwardTarget } from "../../gen/ForwardTarget.ts";
 import { SuccessCheck } from "../../motion/success-check.tsx";
 import type { MessageDTO } from "../../store/model.ts";
 import { store } from "../../store/store.ts";
@@ -14,8 +12,15 @@ import { toast } from "../../ui/toast-store.ts";
 import { useNoteToSelfRoomId } from "../directs/note-to-self.ts";
 import { YouLabel } from "../directs/you-label.tsx";
 import { plainText } from "./commands.ts";
-import { filterDestinations, MAX_FORWARDS, targetKey } from "./forward-targets.ts";
+import {
+  choiceTarget,
+  type ForwardChoice,
+  MAX_FORWARDS,
+  targetKey,
+  withChosenThreads,
+} from "./forward-targets.ts";
 import { fileSummary, messageFiles, wordlessSummary } from "./message-files.ts";
+import { useForwardDestinations } from "./use-forward-destinations.ts";
 import { displayedAuthor } from "./webhook-attribution.ts";
 
 interface ForwardDialogProps {
@@ -23,11 +28,6 @@ interface ForwardDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }
-
-type Load =
-  | { readonly status: "loading" }
-  | { readonly status: "error"; readonly message: string }
-  | { readonly status: "ready"; readonly destinations: readonly ForwardDestination[] };
 
 /** How long the "Forwarded" check shows before the dialog closes. */
 const DONE_DWELL_MS = 900;
@@ -58,41 +58,30 @@ function Preview({ message }: { readonly message: MessageDTO }) {
  * five, add an optional note, send. The button turns into a drawn check before the dialog closes.
  */
 export default function ForwardDialog({ message, open, onOpenChange }: ForwardDialogProps) {
-  const [load, setLoad] = useState<Load>({ status: "loading" });
   const [query, setQuery] = useState("");
+
+  const { shown, loading, error, retry, loadThreads, loadingThreads } =
+    useForwardDestinations(query);
+
   const selfRoomId = useNoteToSelfRoomId();
-  const [selected, setSelected] = useState<readonly ForwardTarget[]>([]);
+  const [selected, setSelected] = useState<readonly ForwardChoice[]>([]);
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState(false);
   const closeTimer = useRef(0);
 
-  useEffect(() => {
-    let live = true;
+  useEffect(() => () => window.clearTimeout(closeTimer.current), []);
 
-    actions.messages.forwardDestinations().then(
-      (list) => {
-        if (live) setLoad({ status: "ready", destinations: list.destinations });
-      },
-      (error: ActionError) => {
-        if (live) setLoad({ status: "error", message: error.message });
-      },
-    );
+  const same = (one: ForwardChoice, other: ForwardChoice) =>
+    targetKey(choiceTarget(one)) === targetKey(choiceTarget(other));
 
-    return () => {
-      live = false;
-      window.clearTimeout(closeTimer.current);
-    };
-  }, []);
+  const isSelected = (choice: ForwardChoice) => selected.some((entry) => same(entry, choice));
 
-  const isSelected = (target: ForwardTarget) =>
-    selected.some((entry) => targetKey(entry) === targetKey(target));
-
-  const toggle = (target: ForwardTarget, on: boolean) => {
+  const toggle = (choice: ForwardChoice, on: boolean) => {
     setSelected((current) =>
       on
-        ? [...current, target].slice(0, MAX_FORWARDS)
-        : current.filter((entry) => targetKey(entry) !== targetKey(target)),
+        ? [...current, choice].slice(0, MAX_FORWARDS)
+        : current.filter((entry) => !same(entry, choice)),
     );
   };
 
@@ -103,7 +92,9 @@ export default function ForwardDialog({ message, open, onOpenChange }: ForwardDi
 
     setSending(true);
 
-    actions.messages.forward(message.id, note.trim() === "" ? null : note.trim(), selected).then(
+    const targets = selected.map(choiceTarget);
+
+    actions.messages.forward(message.id, note.trim() === "" ? null : note.trim(), targets).then(
       () => {
         setSending(false);
         setDone(true);
@@ -121,25 +112,31 @@ export default function ForwardDialog({ message, open, onOpenChange }: ForwardDi
   };
 
   const full = selected.length >= MAX_FORWARDS;
-  const shown = load.status === "ready" ? filterDestinations(load.destinations, query) : [];
 
   let list: ReactNode;
 
-  if (load.status === "loading") {
+  if (shown.length === 0 && loading) {
     list = (
       <div className="forward-status" role="status">
         <Spinner label="Loading conversations" />
       </div>
     );
-  } else if (load.status === "error") {
-    list = <p className="forward-status">Couldn't load conversations: {load.message}</p>;
+  } else if (shown.length === 0 && error !== null) {
+    list = (
+      <div className="forward-status" role="alert">
+        <span>Couldn't load conversations: {error}</span>
+        <Button variant="ghost" size="sm" icon="rotate-ccw" onClick={retry}>
+          Try again
+        </Button>
+      </div>
+    );
   } else if (shown.length === 0) {
     list = <p className="forward-status">No conversations match “{query.trim()}”.</p>;
   } else {
     list = (
       <ul className="forward-list" aria-label="Conversations">
-        {shown.map((destination) => {
-          const room = { roomId: destination.roomId, threadId: null };
+        {withChosenThreads(shown, selected).map((destination) => {
+          const room = { roomId: destination.roomId, thread: null };
 
           return (
             <li key={destination.roomId} className="forward-room">
@@ -169,14 +166,14 @@ export default function ForwardDialog({ message, open, onOpenChange }: ForwardDi
               {destination.threads.length > 0 ? (
                 <ul className="forward-threads" aria-label={`Threads in ${destination.name}`}>
                   {destination.threads.map((thread) => {
-                    const target = { roomId: destination.roomId, threadId: thread.id };
+                    const choice = { roomId: destination.roomId, thread };
 
                     return (
                       <li key={thread.id} className="forward-option forward-option-thread">
                         <Checkbox
-                          checked={isSelected(target)}
-                          disabled={full && !isSelected(target)}
-                          onCheckedChange={(on) => toggle(target, on)}
+                          checked={isSelected(choice)}
+                          disabled={full && !isSelected(choice)}
+                          onCheckedChange={(on) => toggle(choice, on)}
                           label={
                             <span className="forward-option-label">
                               <Icon name="thread" size={14} className="forward-option-icon" />
@@ -187,11 +184,37 @@ export default function ForwardDialog({ message, open, onOpenChange }: ForwardDi
                       </li>
                     );
                   })}
+                  {destination.nextCursor === null || loadThreads === null ? null : (
+                    <li className="forward-option">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        loading={loadingThreads.has(destination.roomId)}
+                        aria-label={`Show more threads in ${destination.name}`}
+                        onClick={() => loadThreads(destination)}
+                      >
+                        Show more threads
+                      </Button>
+                    </li>
+                  )}
                 </ul>
               ) : null}
             </li>
           );
         })}
+        {loading ? (
+          <li className="forward-more" role="status">
+            <Spinner label="Searching all conversations" />
+          </li>
+        ) : null}
+        {error === null ? null : (
+          <li className="forward-more" role="alert">
+            <span>Couldn't load more: {error}</span>
+            <Button variant="ghost" size="sm" icon="rotate-ccw" onClick={retry}>
+              Try again
+            </Button>
+          </li>
+        )}
       </ul>
     );
   }

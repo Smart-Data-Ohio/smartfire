@@ -8,8 +8,15 @@ import type { WorkList } from "../gen/WorkList.ts";
 import { call, get, wire } from "./call.ts";
 
 /** `GET /work?state=`: tracked threads in the viewer's rooms, most recently updated first. */
-export const workList = Effect.fn("api.workList")(function* (state: WorkFilter) {
-  return yield* call(get("/work", { state }), wire<WorkList>());
+/** `GET /work?state=&before=`: a page of the work list, most recently updated first. */
+export const workList = Effect.fn("api.workList")(function* (
+  state: WorkFilter,
+  before: string | null = null,
+) {
+  return yield* call(
+    get("/work", before === null ? { state } : { state, before }),
+    wire<WorkList>(),
+  );
 });
 
 /** `PATCH /threads/:id/work`: track, move, assign or stop tracking, or edit the result. */

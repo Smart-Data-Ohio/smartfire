@@ -7,7 +7,6 @@ pub mod controllers {
     pub mod activity_items;
     pub mod agent_approvals;
     pub mod agents;
-    pub mod autocompletable;
     pub mod channel_thread_messages;
     pub mod channel_threads;
     pub mod csp_reports;
@@ -35,7 +34,6 @@ pub mod controllers {
     // The layers below, under the paths this code names them by.
     pub(crate) use campfire_messages::controllers::{message_features, messages};
     pub(crate) use campfire_people::controllers::{accounts, sessions, sudos, two_factor};
-    pub(crate) use campfire_rooms::controllers::rooms;
     pub(crate) use campfire_runtime::presenters;
 }
 

@@ -20,7 +20,7 @@
 
 mod acme;
 mod cache;
-mod compression;
+pub(crate) mod compression;
 mod config;
 mod conn;
 mod handler;
@@ -214,7 +214,11 @@ fn limited_app_service(app: Router, max_request_body: u64) -> Service {
         let app = app.clone();
         Box::pin(async move {
             match handler::within_limit(request, max_request_body) {
-                Ok((request, limit)) => limit.checked(app(request, conn).await),
+                Ok((request, limit)) => {
+                    let mut response = limit.checked(app(request, conn).await);
+                    response.headers_mut().remove(compression::NO_COMPRESSION);
+                    response
+                }
                 Err(()) => handler::too_large(),
             }
         })

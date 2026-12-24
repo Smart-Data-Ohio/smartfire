@@ -2,8 +2,9 @@
 
 use axum::http::{Method, StatusCode};
 use campfire_api_types as api;
+use campfire_db::models::calendar_event::EventSection;
 use campfire_db::{CalendarEvent, Connection, Room, User};
-use campfire_presentation::events::pages::PageEvent;
+use campfire_presentation::events::pages::ListedEvent;
 use serde_json::{Value, json};
 
 use super::api_tests::{ALL_PETS, Sync, get, json_body, parse, serve, tag};
@@ -261,7 +262,7 @@ async fn spa_api_events_create_update_cancel_and_respond_side_effects() {
     );
 }
 
-fn classic_row(conn: &Connection, row: &PageEvent) -> campfire_db::Result<Value> {
+fn classic_row(conn: &Connection, row: &ListedEvent) -> campfire_db::Result<Value> {
     let event = CalendarEvent::find(conn, row.card.id)?;
     Ok(json!({
         "id": row.card.id, "roomId": row.card.room_id, "title": row.card.title,
@@ -287,7 +288,7 @@ fn classic_detail(
     let show = campfire_runtime::presenters::events::show(conn, room, user, event)?;
     let row = &show.event;
     Ok(json!({
-        "roomId":room.id,"roomName":show.room_name,"event":classic_row(conn,row)?,
+        "roomId":room.id,"roomName":show.room_name,"event":classic_row(conn,&row.listed())?,
         "descriptionHtml":row.description_html,"manageable":row.manageable,"respondable":row.respondable,
         "currentResponse":row.current_response,"head":row.head,
         "canApplyToFuture":row.head || (row.card.series && row.next.is_some()),
@@ -327,12 +328,30 @@ async fn spa_api_events_list_and_details_match_every_classic_presenter_fact() {
         let expected = a.db().read(move |conn| {
             let room = Room::find(conn, DESIGNERS)?;
             let user = User::find(conn, user_id)?;
-            let view = campfire_runtime::presenters::events::index(conn,&room,&user,now)?;
+            // The event page's facts, built one event at a time.
+            let rows = |section| -> campfire_db::Result<Vec<Value>> {
+                CalendarEvent::page_for_room(conn, DESIGNERS, section, now, None)?
+                    .events
+                    .iter()
+                    .map(|event| {
+                        let show = campfire_runtime::presenters::events::show(conn, &room, &user, event)?;
+                        let mut row = show.event.listed();
+                        row.remaining = (event.id == HEAD).then_some(3);
+                        classic_row(conn, &row)
+                    })
+                    .collect()
+            };
+            let (upcoming, past, cancelled) = (
+                rows(EventSection::Upcoming)?,
+                rows(EventSection::Past)?,
+                rows(EventSection::Cancelled)?,
+            );
             Ok(json!({
-                "roomId":DESIGNERS,"roomName":view.room_name,"roomKind":"closed","mayCreate":true,
-                "upcoming":view.upcoming.iter().map(|row|classic_row(conn,row)).collect::<campfire_db::Result<Vec<_>>>()?,
-                "past":view.past.iter().map(|row|classic_row(conn,row)).collect::<campfire_db::Result<Vec<_>>>()?,
-                "cancelled":view.cancelled.iter().map(|row|classic_row(conn,row)).collect::<campfire_db::Result<Vec<_>>>()?,
+                "roomId":DESIGNERS,"roomName":campfire_runtime::presenters::events::room_name(conn,&room,&user)?,
+                "roomKind":"closed","mayCreate":true,
+                "totals":{"upcoming":upcoming.len(),"past":past.len(),"cancelled":cancelled.len()},
+                "nextCursors":{"upcoming":null,"past":null,"cancelled":null},
+                "upcoming":upcoming,"past":past,"cancelled":cancelled,
             }))
         }).await.unwrap();
         assert_eq!(list, expected, "list for viewer {user_id}");

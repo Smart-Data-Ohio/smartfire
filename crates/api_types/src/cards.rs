@@ -514,7 +514,7 @@ pub struct GithubPullRequest {
     pub checks: Option<GithubChecks>,
     pub github_updated_at: Option<Timestamp>,
     /// The thread discussing it in this room, for "Discuss"; `null` until someone starts one
-    /// (`POST /rooms/:id/github/pull_request_threads` in the classic app).
+    /// (`POST /api/v1/rooms/:roomId/github/pull_requests/:id/discussion`).
     pub discussion_thread_id: Option<i64>,
     /// The thread-header variant only (`?threadId=`, `card_with_files`): the changed files
     /// GitHub reported. `null` for the card under a message.

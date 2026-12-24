@@ -1395,7 +1395,13 @@ async fn a_database_unread_carries_its_message_and_mention() {
                     send_at: now,
                 },
             )?;
-            assert!(ScheduledMessage::dispatch(tx, row.id, now, true)?);
+            assert!(ScheduledMessage::dispatch(
+                tx,
+                row.id,
+                now,
+                true,
+                &Default::default()
+            )?);
             Ok(tx
                 .conn()
                 .query_row("SELECT MAX(id) FROM messages", [], |row| {

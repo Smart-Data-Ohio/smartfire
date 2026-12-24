@@ -392,6 +392,32 @@ impl ActivityItem {
         errors.into_result()
     }
 
+    /// Settles what is overdue in a person's inbox before it's listed: huddle invitations nobody
+    /// answered and agent approvals past their deadline. Writes only when there is something to.
+    pub async fn settle_overdue(db: &crate::Database, viewer: i64) -> Result<()> {
+        let env = db.env().clone();
+        let (invitations, approvals) = db
+            .read(move |conn| {
+                let now = env.now();
+                Ok((
+                    super::huddle_invitations::overdue_for(conn, &env, viewer, now)?,
+                    crate::AgentApproval::overdue(conn, now, Some(viewer), None)?,
+                ))
+            })
+            .await?;
+        if invitations || !approvals.is_empty() {
+            db.write(move |tx| {
+                if invitations {
+                    super::huddle_invitations::resolve_overdue(tx, Some(viewer))?;
+                }
+                let ids: Vec<i64> = approvals.iter().map(|(_, id)| *id).collect();
+                crate::AgentApproval::settle_overdue(tx, &ids)
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
     /// Approval settlement preserves an earlier read timestamp and broadcasts once
     /// for each newly handled item. The event sink runs only after commit.
     pub(crate) fn handle_for_source(

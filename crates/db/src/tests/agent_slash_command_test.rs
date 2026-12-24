@@ -459,15 +459,10 @@ fn slash_malformed_schema_reads_and_listing_isolate_commands() {
             "broken"
         );
         assert!(command.payload().get("option_schema").is_none());
-        let suggestions = crate::command_suggestions::for_room(tx.conn(), room, false, None)?;
+        let suggestions = crate::command_suggestions::for_room(tx.conn(), room, false)?;
         let broken = suggestions.iter().find(|c| c.name == "broken").unwrap();
         assert_eq!(broken.description, "Custom command");
-        assert!(
-            serde_json::to_value(broken)
-                .unwrap()
-                .get("option_schema")
-                .is_none()
-        );
+        assert!(broken.option_schema.is_none());
         let typed = suggestions.iter().find(|c| c.name == "typed").unwrap();
         assert_eq!(json!(typed.option_schema), typed_schema());
         Ok(())
@@ -574,7 +569,7 @@ fn slash_typed_schema_management_keeps_canonical_json_and_authorization() {
                 .unwrap()["option_schema"],
             schema
         );
-        let suggestion = crate::command_suggestions::for_room(tx.conn(), room, false, None)?
+        let suggestion = crate::command_suggestions::for_room(tx.conn(), room, false)?
             .into_iter()
             .find(|c| c.name == "typed")
             .unwrap();

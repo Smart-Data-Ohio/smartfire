@@ -3,6 +3,7 @@ use super::{attribute_string, field, id, integer, render_result, text};
 use crate::app::AppCtx;
 use crate::concerns::{CurrentAgent, agent_api};
 use campfire_db::models::{agent_approvals, agent_service::ServiceResult};
+use campfire_db::{AgentApproval, Connection, Timestamp};
 use campfire_kit::{Ctx, Result};
 use serde_json::{Value, json};
 
@@ -15,15 +16,12 @@ async fn before(c: &mut Ctx, limit: u64, action: &str) -> Result<CurrentAgent> {
 pub async fn index(c: &mut Ctx) -> Result {
     let identity = before(c, 120, "index").await?;
     let status = text(field(c, "status").as_ref());
-    let result = c
-        .app()
-        .db
-        .write(move |tx| agent_approvals::list(tx, identity.agent_id, status.as_deref()))
-        .await;
-    render_result(
-        c,
-        super::commit_operation(c, identity.agent_id, result).await?,
-    )
+    let agent_id = identity.agent_id;
+    let result = read_operation(c, agent_id, move |conn, now, overdue| {
+        agent_approvals::list(conn, now, agent_id, status.as_deref(), overdue)
+    })
+    .await?;
+    render_result(c, result)
 }
 pub async fn show(c: &mut Ctx) -> Result {
     let identity = before(c, 120, "show").await?;
@@ -33,11 +31,42 @@ pub async fn show(c: &mut Ctx) -> Result {
 }
 
 pub(super) async fn show_operation(c: &Ctx, agent_id: i64, id: i64) -> Result<ServiceResult> {
-    let result = c
-        .app()
-        .db
-        .write(move |tx| agent_approvals::show(tx, agent_id, id))
-        .await;
+    read_operation(c, agent_id, move |conn, now, overdue| {
+        agent_approvals::show(conn, now, agent_id, id, overdue)
+    })
+    .await
+}
+
+/// Answers from a reader. Only the overdue requests it came across need the writer. The answer is
+/// read again after that: a decision may have reached one of them just in time.
+async fn read_operation(
+    c: &Ctx,
+    agent_id: i64,
+    read: impl Fn(&Connection, Timestamp, &mut Vec<i64>) -> agent_approvals::ReadResult
+    + Clone
+    + Send
+    + 'static,
+) -> Result<ServiceResult> {
+    let db = &c.app().db;
+    let now = db.env().now();
+    let snapshot = async || {
+        let read = read.clone();
+        db.read_snapshot(move |conn| {
+            let mut overdue = Vec::new();
+            Ok((read(conn, now, &mut overdue)?, overdue))
+        })
+        .await
+    };
+    let result: agent_approvals::ReadResult = async {
+        let (answer, overdue) = snapshot().await?;
+        if overdue.is_empty() {
+            return Ok(answer);
+        }
+        db.write(move |tx| AgentApproval::settle_overdue(tx, &overdue))
+            .await?;
+        Ok(snapshot().await?.0)
+    }
+    .await;
     super::commit_operation(c, agent_id, result).await
 }
 

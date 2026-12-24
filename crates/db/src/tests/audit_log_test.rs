@@ -55,6 +55,12 @@ fn action_vocabulary_keeps_rails_actions_and_includes_smartfire_additions() {
         .unwrap()
         + 1;
     expected.insert(at, json!("user.sign_in_link.create"));
+    let at = expected
+        .iter()
+        .position(|a| a == "account.join_code.reset")
+        .unwrap()
+        + 1;
+    expected.insert(at, json!("account.join_code.limit"));
     assert_eq!(json!(audit::actions()), json!(expected));
 }
 #[test]

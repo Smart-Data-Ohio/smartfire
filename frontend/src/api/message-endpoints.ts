@@ -92,9 +92,30 @@ export const unsave = Effect.fn("api.unsave")(function* (savedItemId: number) {
   return yield* call({ method: "DELETE", path: `/saved/${savedItemId}` }, noContent);
 });
 
+/** What the forward picker asks for beyond its first answer. */
+export interface ForwardSearch {
+  /** Only rooms and threads whose name contains it (a matching room keeps all its threads). */
+  readonly query?: string;
+  /** Only this room, with its threads after `before`. */
+  readonly roomId?: number;
+  readonly before?: string;
+}
+
 /** `GET /forward_destinations`: rooms (and their open threads) the viewer may forward to. */
-export const forwardDestinations = Effect.fn("api.forwardDestinations")(function* () {
-  return yield* call(get("/forward_destinations"), wire<ForwardDestinationList>());
+export const forwardDestinations = Effect.fn("api.forwardDestinations")(function* ({
+  query = "",
+  roomId,
+  before,
+}: ForwardSearch) {
+  const search: Record<string, string> = {};
+
+  if (query !== "") search.query = query;
+
+  if (roomId !== undefined) search.roomId = `${roomId}`;
+
+  if (before !== undefined) search.before = before;
+
+  return yield* call(get("/forward_destinations", search), wire<ForwardDestinationList>());
 });
 
 /** `POST /messages/:id/forwards`: one copy per destination, in order. */

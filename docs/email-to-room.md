@@ -48,13 +48,13 @@ everything that arrives posts as the **Email** bot.
   attachment posts nothing.
 - Each room accepts at most 30 emailed messages per hour (an in-process
   hour bucket, like the agent API throttle); over-limit mail is
-  dropped silently.
+  dropped silently and not stored.
 - Unknown tokens post nothing and bounce nothing, so the address reveals
   nothing to probers. Only room addresses on `INBOUND_EMAIL_DOMAIN`
-  count, with a case-insensitive domain match. Mail with no room token
-  on that domain is marked bounced instead of raising a routing error.
-  No reply is sent, since the app has no outbound mail and answering
-  misaddressed mail would backscatter.
+  count, with a case-insensitive domain match. Mail that names no room
+  this way isn't stored, and the relay still gets a success answer, so it
+  doesn't send the mail again. No reply is sent, since answering misaddressed
+  mail would backscatter.
 
 ## Ingress setup (relay provider)
 
@@ -139,6 +139,14 @@ post separately even when they share a message id. A message Cc'd to the room
 and also forwarded from an inbox therefore posts twice. Processing runs
 through the normal job backend, so a failed run retries like any other job.
 
+Smartfire keeps the raw copy of posted mail for 30 days, and all copies
+together up to 1 GiB. When new mail needs the space, the copies of the oldest
+processed mail go first; the posted messages and their attachments stay. The
+copy of mail that posts nothing is removed as soon as it is processed. The
+endpoint answers 204 for mail it accepts and for mail it drops. It answers 503
+only when mail that still waits to be processed fills the 1 GiB, so the relay
+must send that mail again later.
+
 ## Forwarding an inbox (Gmail / Google Workspace)
 
 1. Create an address in the room's **Email to room** settings. In the
@@ -169,7 +177,7 @@ the signature, or the author's domain does not DKIM-sign, mail posts as the
 **Email** bot naming the sender. SPF and DMARC passes do not establish member
 identity, including for Gmail forwarding and Google Groups delivery.
 
-Mail over 30 messages per hour per room is dropped silently. The relay
+Mail over 30 messages per hour per room is dropped silently and not stored. The relay
 and Gmail see success, so forwarding a busy inbox can lose mail.
 
 Mail uses normal room unread state and notifications, including

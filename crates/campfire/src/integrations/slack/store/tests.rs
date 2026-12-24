@@ -432,6 +432,48 @@ async fn slack_sql_store_rejects_cancelled_or_replaced_lease_before_domain_write
         0
     );
 }
+#[tokio::test]
+async fn slack_sql_store_stops_before_domain_writes_once_the_owner_is_not_an_administrator() {
+    let (db, _, _dir) = setup().await;
+    let id = start(&db).await;
+    let lease = db
+        .write(move |tx| {
+            SlackImport::claim_running(tx, id)?;
+            let status = campfire_db::models::slack_import::StepStatus::Running;
+            Ok(SlackImport::acquire_step_lease(tx, id, status)?.unwrap())
+        })
+        .await
+        .unwrap();
+    let progress = Progress::new(run(&db, id).await);
+    let store = SqlStore {
+        db: db.clone(),
+        lease: Some(lease),
+        allowed_domains: HashSet::new(),
+    };
+    let page = |id: &str| Operation::Users(json!([{"id":id,"is_bot":true}]));
+    let progress = store.commit(progress, page("UFIRST")).await.unwrap();
+    db.write(|tx| {
+        Ok(tx
+            .conn()
+            .execute("UPDATE users SET role=0 WHERE id=1", [])?)
+    })
+    .await
+    .unwrap();
+    let stopped = store.commit(progress.unwrap(), page("USECOND")).await;
+    assert!(stopped.unwrap().is_none());
+    let stopped = run(&db, id).await;
+    assert_eq!(stopped.status, "cancelled");
+    assert!(stopped.undo_eligible());
+    let imported: Vec<String> = db
+        .read(|c| {
+            Ok(c.prepare("SELECT slack_key FROM slack_import_records")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(imported, ["UFIRST"]);
+}
 
 async fn selected_run(db: &Database, options: Value) -> i64 {
     let id = start(db).await;

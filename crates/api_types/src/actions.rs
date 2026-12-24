@@ -111,7 +111,15 @@ pub struct SavedChanged {
 
 /// `GET /api/v1/forward_destinations`: where the viewer may forward to
 /// (`message_forwards#destinations`): their rooms except boards, sorted by name, each with its
-/// open threads. Locked threads are left out.
+/// most recently active threads (up to 50; fewer for someone in more than 40 rooms). Locked
+/// threads are left out.
+///
+/// `?query=…` searches every thread: a room whose name contains it is listed as without a query,
+/// any other only with its threads whose names contain it. Case is ignored.
+///
+/// `?roomId=…&before=…` (with the same `query`) answers that room alone, with its next threads.
+/// `before` is the room's [`ForwardDestination::next_cursor`]; anything else is a 422
+/// `Validation`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -128,6 +136,8 @@ pub struct ForwardDestination {
     pub name: String,
     pub direct: bool,
     pub threads: Vec<ForwardThread>,
+    /// Where this room's next threads start; `null` when `threads` has the last of them.
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

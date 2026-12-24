@@ -5,11 +5,25 @@ import type { CreateEvent } from "../gen/CreateEvent.ts";
 import type { EventDetail } from "../gen/EventDetail.ts";
 import type { EventForm } from "../gen/EventForm.ts";
 import type { EventList } from "../gen/EventList.ts";
+import type { EventTotals } from "../gen/EventTotals.ts";
 import type { UpdateEvent } from "../gen/UpdateEvent.ts";
 import { call, get, wire } from "./call.ts";
 
+/** One of the event list's sections. */
+export type EventSection = keyof EventTotals;
+
+/** `GET /rooms/:id/events`: the first page of every section. */
 export const events = Effect.fn("api.events")(function* (roomId: number) {
   return yield* call(get(`/rooms/${roomId}/events`), wire<EventList>());
+});
+
+/** The page of one section after `before`; the reply's other sections are empty. */
+export const moreEvents = Effect.fn("api.moreEvents")(function* (
+  roomId: number,
+  section: EventSection,
+  before: string,
+) {
+  return yield* call(get(`/rooms/${roomId}/events`, { section, before }), wire<EventList>());
 });
 
 /**

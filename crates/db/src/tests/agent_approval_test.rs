@@ -447,14 +447,18 @@ fn ws11_approval_inbox_replay_preserves_read_time_and_overdue_filter() {
         let count:i64=tx.conn().query_row("SELECT COUNT(*) FROM activity_items WHERE source_type='AgentApproval' AND source_id=?",[first.id],|r|r.get(0))?;assert_eq!(count,3);
         tx.conn().execute("DELETE FROM activity_items WHERE source_type='AgentApproval' AND source_id=? AND user_id!=?",params![second.id,id("david")])?;
         tx.conn().execute("UPDATE agent_approvals SET expires_at=? WHERE id IN (?,?)",params![tx.now(),first.id,second.id])?;
-        AgentApproval::resolve_overdue(tx,Some(id("kevin")))?;
+        let kevins=AgentApproval::overdue(tx.conn(),tx.now(),Some(id("kevin")),None)?;
+        assert_eq!(kevins,[(tx.now(),first.id)]);
+        AgentApproval::settle_overdue(tx,&[first.id])?;
         assert_eq!(AgentApproval::find(tx.conn(),first.id)?.unwrap().status,"expired");
         assert_eq!(AgentApproval::find(tx.conn(),second.id)?.unwrap().status,"pending");
         let actual:Timestamp=tx.conn().query_row("SELECT read_at FROM activity_items WHERE source_type='AgentApproval' AND source_id=? AND user_id=?",params![first.id,id("kevin")],|r|r.get(0))?;assert_eq!(actual,read);
         Ok((first.id,second.id))
     });
     t.write(move |tx| {
-        AgentApproval::resolve_overdue(tx, None)?;
+        let rest = AgentApproval::overdue(tx.conn(), tx.now(), None, None)?;
+        assert_eq!(rest, [(tx.now(), second)]);
+        AgentApproval::settle_overdue(tx, &[second])?;
         assert_eq!(
             AgentApproval::find(tx.conn(), second)?.unwrap().status,
             "expired"
@@ -611,7 +615,7 @@ fn ws11_approvals_service_replay_grants_budgets_and_payloads_match_rails() {
                 None,
             )?,
         );
-        reads.push(("show_missing", service::show(tx, agent, 0)?));
+        reads.push(("show_missing", show_settling(tx, agent, 0)?));
         let mut grant = AgentGrant::create(
             tx,
             NewGrant {
@@ -669,7 +673,7 @@ fn ws11_approvals_service_replay_grants_budgets_and_payloads_match_rails() {
                 None,
             )?,
         );
-        reads.push(("show", service::show(tx, agent, approval_id)?));
+        reads.push(("show", show_settling(tx, agent, approval_id)?));
         check("cancel", service::cancel(tx, agent, approval_id)?);
         check("cancel_again", service::cancel(tx, agent, approval_id)?);
         tx.conn().execute(
@@ -701,12 +705,12 @@ fn ws11_approvals_service_replay_grants_budgets_and_payloads_match_rails() {
         for status in ["pending", "expired", "unknown"] {
             reads.push((
                 if status == "unknown" { "all" } else { status },
-                service::list(tx, agent, Some(status))?,
+                list_settling(tx, agent, Some(status))?,
             ));
         }
         grant.revoke(tx)?;
-        reads.push(("revoked_show", service::show(tx, agent, approval_id)?));
-        reads.push(("revoked_list", service::list(tx, agent, None)?));
+        reads.push(("revoked_show", show_settling(tx, agent, approval_id)?));
+        reads.push(("revoked_list", list_settling(tx, agent, None)?));
         writes.extend(reads);
         Ok(writes)
     });
@@ -722,7 +726,6 @@ fn ws11_approvals_service_replay_grants_budgets_and_payloads_match_rails() {
 
 #[test]
 fn ws11_approvals_effective_filter_precedes_limit_and_scoped_grant_show() {
-    use crate::models::agent_approvals as service;
     use crate::{AgentGrant, NewGrant, Room};
     let t = setup();
     let (fresh, pending, expired, shown, unscoped, archived) = t.write(|tx| {
@@ -753,16 +756,16 @@ fn ws11_approvals_effective_filter_precedes_limit_and_scoped_grant_show() {
                 params![tx.now(), expired.id],
             )?;
         }
-        let pending = service::list(tx, agent, Some("pending"))?;
-        let expired = service::list(tx, agent, Some("expired"))?;
-        let shown = service::show(tx, agent, fresh.id)?;
+        let pending = list_settling(tx, agent, Some("pending"))?;
+        let expired = list_settling(tx, agent, Some("expired"))?;
+        let shown = show_settling(tx, agent, fresh.id)?;
         let workspace = AgentApproval::create(tx, base())?;
-        let unscoped = service::show(tx, agent, workspace.id)?;
+        let unscoped = show_settling(tx, agent, workspace.id)?;
         tx.conn().execute(
             "UPDATE rooms SET deleted_at=? WHERE id=?",
             params![tx.now(), room],
         )?;
-        let archived = service::show(tx, agent, fresh.id)?;
+        let archived = show_settling(tx, agent, fresh.id)?;
         Ok((fresh.id, pending, expired, shown, unscoped, archived))
     });
     let pending = admitted_approval_read(&t.db, pending).payload.unwrap();
@@ -773,4 +776,229 @@ fn ws11_approvals_effective_filter_precedes_limit_and_scoped_grant_show() {
     assert_eq!(admitted_approval_read(&t.db, shown).status, 200);
     assert_eq!(admitted_approval_read(&t.db, unscoped).status, 403);
     assert_eq!(admitted_approval_read(&t.db, archived).status, 403);
+}
+
+/// The reads as the agent API runs them: the overdue requests they saw are settled afterwards.
+fn list_settling(
+    tx: &mut crate::Tx<'_>,
+    agent: i64,
+    status: Option<&str>,
+) -> crate::models::agent_approvals::ReadResult {
+    let mut overdue = Vec::new();
+    let result =
+        crate::models::agent_approvals::list(tx.conn(), tx.now(), agent, status, &mut overdue);
+    AgentApproval::settle_overdue(tx, &overdue)?;
+    result
+}
+fn show_settling(
+    tx: &mut crate::Tx<'_>,
+    agent: i64,
+    approval: i64,
+) -> crate::models::agent_approvals::ReadResult {
+    let mut overdue = Vec::new();
+    let result =
+        crate::models::agent_approvals::show(tx.conn(), tx.now(), agent, approval, &mut overdue);
+    AgentApproval::settle_overdue(tx, &overdue)?;
+    result
+}
+
+/// The id and status of each request the agent's list answers with, and the overdue ids it saw.
+fn listed(t: &TestDb, status: Option<&'static str>) -> (Vec<(i64, String)>, Vec<i64>) {
+    t.write(move |tx| {
+        let mut overdue = Vec::new();
+        let (exposed, code) = crate::models::agent_approvals::list(
+            tx.conn(),
+            tx.now(),
+            id("bender_agent"),
+            status,
+            &mut overdue,
+        )?
+        .unwrap_or_else(|failure| panic!("{failure:?}"));
+        assert_eq!(code, 200);
+        let rows = exposed.into_undisclosed().as_array().unwrap().clone();
+        Ok((
+            rows.iter()
+                .map(|row| {
+                    (
+                        row["id"].as_i64().unwrap(),
+                        row["status"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect(),
+            overdue,
+        ))
+    })
+}
+
+fn allow_external_actions(t: &TestDb) {
+    t.write(|tx| {
+        crate::AgentGrant::create(
+            tx,
+            crate::NewGrant {
+                agent_id: id("bender_agent"),
+                capability: "external_action".into(),
+                granted_by_id: id("david"),
+                ..Default::default()
+            },
+        )?;
+        Ok(())
+    });
+}
+
+/// `count` requests, the last one newest; every one of them past its deadline when `overdue`.
+fn requests(t: &TestDb, count: usize, overdue: bool) -> Vec<i64> {
+    t.write(move |tx| {
+        let mut ids = Vec::new();
+        for _ in 0..count {
+            let approval = AgentApproval::create(tx, base())?;
+            if overdue {
+                tx.conn().execute(
+                    "UPDATE agent_approvals SET expires_at=? WHERE id=?",
+                    params![tx.now(), approval.id],
+                )?;
+            }
+            ids.push(approval.id);
+        }
+        Ok(ids)
+    })
+}
+
+fn stored(t: &TestDb, approval: i64) -> String {
+    t.write(move |tx| Ok(AgentApproval::find(tx.conn(), approval)?.unwrap().status))
+}
+
+#[test]
+fn an_agents_list_reads_newest_first_and_leaves_overdue_requests_to_the_caller() {
+    let t = setup();
+    allow_external_actions(&t);
+    let late = requests(&t, 2, true);
+    let open = requests(&t, 2, false);
+    let row = |id: i64, status: &str| (id, status.to_owned());
+    let overdue = vec![late[1], late[0]];
+    assert_eq!(
+        listed(&t, None),
+        (
+            vec![
+                row(open[1], "pending"),
+                row(open[0], "pending"),
+                row(late[1], "expired"),
+                row(late[0], "expired"),
+            ],
+            overdue.clone()
+        )
+    );
+    assert_eq!(
+        listed(&t, Some("pending")),
+        (
+            vec![row(open[1], "pending"), row(open[0], "pending")],
+            vec![]
+        )
+    );
+    assert_eq!(stored(&t, late[0]), "pending", "listing stores nothing");
+
+    let settled = late[1];
+    t.write(move |tx| AgentApproval::settle_overdue(tx, &[settled]));
+    assert_eq!(
+        listed(&t, Some("expired")),
+        (
+            vec![row(late[1], "expired"), row(late[0], "expired")],
+            vec![late[0]]
+        )
+    );
+    assert_eq!(listed(&t, Some("denied")), (vec![], vec![]));
+}
+
+/// Requests the agent may not see don't use up the list's 100 places.
+#[test]
+fn an_agents_list_counts_only_the_requests_it_shows() {
+    let t = setup();
+    allow_external_actions(&t);
+    let shown = requests(&t, 101, false);
+    let review = requests(&t, 120, false);
+    let first = review[0];
+    t.write(move |tx| {
+        // A task review with no task behind it belongs to nobody.
+        tx.conn().execute(
+            "UPDATE agent_approvals SET action='swarm.review_report' WHERE id>=?",
+            [first],
+        )?;
+        Ok(())
+    });
+    let (rows, _) = listed(&t, Some("pending"));
+    let ids: Vec<i64> = rows.into_iter().map(|(id, _)| id).collect();
+    let mut newest = shown[1..].to_vec();
+    newest.reverse();
+    assert_eq!(ids, newest);
+}
+
+#[test]
+fn the_sweep_settles_every_overdue_request_past_one_it_cannot_save() {
+    let t = setup();
+    let late = requests(
+        &t,
+        2 * crate::models::agent_approval::SETTLE_BATCH + 5,
+        true,
+    );
+    let open = requests(&t, 1, false)[0];
+    let broken = late[3];
+    t.write(move |tx| {
+        tx.conn()
+            .execute("UPDATE agent_approvals SET summary='' WHERE id=?", [broken])?;
+        Ok(())
+    });
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(AgentApproval::sweep_overdue(&t.db))
+        .unwrap();
+    let (left, items): (Vec<i64>, i64) = t.write(|tx| {
+        Ok((
+            crate::sql::query_all(
+                tx.conn(),
+                "SELECT id FROM agent_approvals WHERE status='pending' ORDER BY id",
+                [],
+                |row| row.get(0),
+            )?,
+            tx.conn().query_row(
+                "SELECT COUNT(DISTINCT source_id) FROM activity_items WHERE source_type='AgentApproval' AND handled_at IS NULL",
+                [],
+                |row| row.get(0),
+            )?,
+        ))
+    });
+    assert_eq!(left, [broken, open]);
+    assert_eq!(items, 2, "the settled ones left the inbox");
+}
+
+/// The lists and the sweep read their index in order, whatever the size of the history.
+#[test]
+fn approval_queries_use_their_indexes_without_sorting() {
+    let t = setup();
+    let plan = |sql: &'static str| {
+        t.write(move |tx| {
+            crate::sql::query_all(tx.conn(), &format!("EXPLAIN QUERY PLAN {sql}"), [], |row| {
+                row.get::<_, String>(3)
+            })
+        })
+        .join("\n")
+    };
+    for (sql, index) in [
+        (
+            "SELECT * FROM agent_approvals WHERE agent_id=1 ORDER BY id DESC",
+            "index_agent_approvals_on_agent_id_and_id",
+        ),
+        (
+            "SELECT expires_at,id FROM agent_approvals WHERE status='pending' AND expires_at<='x' ORDER BY expires_at,id",
+            "index_agent_approvals_on_pending_expires_at",
+        ),
+        (
+            "SELECT id FROM agent_events WHERE agent_id=1 AND event_type='mention' AND id>1 AND outcome IN ('pending','delivered') ORDER BY id DESC",
+            "index_agent_events_on_agent_id_event_type_and_id",
+        ),
+    ] {
+        let plan = plan(sql);
+        assert!(plan.contains(index), "{sql}: {plan}");
+        assert!(!plan.contains("TEMP B-TREE"), "{sql}: {plan}");
+    }
 }

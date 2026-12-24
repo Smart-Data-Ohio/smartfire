@@ -18,12 +18,14 @@ import { dropSavedForMessage, markSavedStale } from "./saved-list.ts";
 import { forgetScheduledThread, markScheduledStale } from "./scheduled.ts";
 import type { State } from "./state.ts";
 
-function matches(filter: ThreadFilter, thread: Thread): boolean {
-  return filter === "all" || thread.status === filter;
+function matches(state: State, filter: ThreadFilter, thread: Thread): boolean {
+  return filter === "following"
+    ? state.threadMemberships[thread.id]?.involvement === "everything"
+    : filter === "all" || thread.status === filter;
 }
 
 /** Most recently active first, then newest. */
-function byActivity(threads: State["threads"]) {
+export function byActivity(threads: State["threads"]) {
   return (left: number, right: number): number => {
     const a = threads[left];
     const b = threads[right];
@@ -56,7 +58,7 @@ export function upsertThread(state: State, thread: Thread): State {
 
   const others = list.ids.filter((id) => id !== thread.id);
 
-  const ids = matches(list.filter, thread)
+  const ids = matches(state, list.filter, thread)
     ? [...others, thread.id].sort(byActivity(threads))
     : others;
 
@@ -482,6 +484,7 @@ export function loadThreadDetail(
 
 export function setThreadListLoading(state: State, roomId: number, filter: ThreadFilter): State {
   const list = state.roomThreads[roomId];
+  const held = list?.filter === filter ? list : { ids: [], pages: 0, nextCursor: null };
 
   return {
     ...state,
@@ -489,11 +492,31 @@ export function setThreadListLoading(state: State, roomId: number, filter: Threa
       ...state.roomThreads,
       [roomId]: {
         filter,
-        ids: list?.filter === filter ? list.ids : [],
+        ids: held.ids,
         status: "loading",
+        pages: held.pages,
+        nextCursor: held.nextCursor,
+        more: "idle",
       },
     },
   };
+}
+
+/** The page after `before` is on its way, or failed; not if the list has moved on meanwhile. */
+export function setThreadListMore(
+  state: State,
+  roomId: number,
+  filter: ThreadFilter,
+  before: string,
+  more: "loading" | "failed",
+): State {
+  const list = state.roomThreads[roomId];
+
+  if (list === undefined || list.filter !== filter || list.nextCursor !== before) {
+    return state;
+  }
+
+  return { ...state, roomThreads: { ...state.roomThreads, [roomId]: { ...list, more } } };
 }
 
 export function setThreadListFailed(state: State, roomId: number, filter: ThreadFilter): State {
@@ -513,7 +536,8 @@ export function setThreadListFailed(state: State, roomId: number, filter: Thread
 /**
  * `GET /rooms/:id/threads` landed for `filter`. `since` is the `removalCount` when it was sent: a
  * thread removed after that stays out, and one it shows that was removed before is back. The
- * memberships go in as `installMemberships` says for `read`, when the request was sent.
+ * memberships go in as `installMemberships` says for `read`, when the request was sent. With
+ * `before`, it's the page after that cursor, and joins the list if that's still its next one.
  */
 export function loadThreadList(
   state: State,
@@ -522,6 +546,7 @@ export function loadThreadList(
   page: ThreadList,
   since: number,
   read?: MembershipRead,
+  before: string | null = null,
 ): State {
   const list = {
     ...page,
@@ -530,9 +555,20 @@ export function loadThreadList(
 
   state = list.threads.reduce((revived, { thread }) => revive(revived, thread.id, since), state);
   const current = state.roomThreads[roomId];
+
   // A response for a filter the pane has since left (an earlier tab answering late) still
-  // teaches us its threads, but mustn't replace the current tab's list.
-  const stale = current !== undefined && current.filter !== filter;
+  // teaches us its threads, but mustn't replace the current tab's list. Nor does a next page
+  // join a list that is being read again: the reload would drop it.
+  const stale =
+    (current !== undefined && current.filter !== filter) ||
+    (before !== null && (current?.status !== "ready" || current.nextCursor !== before));
+
+  const threads = {
+    ...state.threads,
+    ...Object.fromEntries(list.threads.map((summary) => [summary.thread.id, summary.thread])),
+  };
+
+  const ids = list.threads.map((summary) => summary.thread.id);
 
   return {
     ...installMemberships(
@@ -541,18 +577,21 @@ export function loadThreadList(
       read,
     ),
     users: mergeUserList(state.users, list.users),
-    threads: {
-      ...state.threads,
-      ...Object.fromEntries(list.threads.map((summary) => [summary.thread.id, summary.thread])),
-    },
+    threads,
     roomThreads: stale
       ? state.roomThreads
       : {
           ...state.roomThreads,
           [roomId]: {
             filter,
-            ids: list.threads.map((summary) => summary.thread.id),
+            ids:
+              before === null
+                ? ids
+                : [...new Set([...(current?.ids ?? []), ...ids])].sort(byActivity(threads)),
             status: "ready",
+            pages: before === null ? 1 : (current?.pages ?? 0) + 1,
+            nextCursor: list.nextCursor,
+            more: "idle",
           },
         },
   };
