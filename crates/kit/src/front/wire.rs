@@ -294,7 +294,8 @@ mod tests {
             tokio::time::sleep(TIMEOUT - Duration::from_secs(1)).await;
             client.read_u8().await.unwrap();
         }
-        let error = writing.await.unwrap().unwrap_err();
+        let written = tokio::time::timeout(TIMEOUT * 2, writing).await;
+        let error = written.expect("an end").unwrap().unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert_eq!(started.elapsed().as_secs(), 4 * 29 + 30);
         assert_eq!(state.written(), 64 + 4);
@@ -327,7 +328,9 @@ mod tests {
                 std::future::pending::<()>().await;
             }
         };
-        until_stalled(stream, progress, TIMEOUT).await;
+        tokio::time::timeout(TIMEOUT * 20, until_stalled(stream, progress, TIMEOUT))
+            .await
+            .expect("an end");
         assert_eq!(started.elapsed().as_secs(), 10 * 30 + 4 * 29 + 30);
     }
 
