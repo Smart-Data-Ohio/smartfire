@@ -13,10 +13,12 @@
 //! the job's row commits or rolls back with the write, and becomes visible to the runner only
 //! when it commits.
 //!
-//! The queues: `push` (`Room::PushMessageJob`) and `webhooks` (`Bot::WebhookJob`) each have
-//! their own workers, so a slow bot's webhooks can't hold up notifications, nor either of them
-//! the rest (`default`); `slack_import` runs one job at a time across every process
-//! (`config/resque-pool.yml`). Each has `JOB_CONCURRENCY` workers but `slack_import`.
+//! The queues: `push` (`Room::PushMessageJob`), `webhooks` (`Bot::WebhookJob`), `agent_webhooks`
+//! (`Agent::EventWebhookJob`), `mcp_events` (`Agent::McpEventDeliveryJob`) and `links` (link
+//! previews, X posts and Fizzy cards) each have their own workers, so a slow endpoint or site
+//! can't hold up notifications, nor any of them the rest (`default`); `slack_import` runs one job
+//! at a time across every process (`config/resque-pool.yml`). Each has `JOB_CONCURRENCY` workers
+//! but `slack_import`, and `links`, which has at least four.
 //!
 //! `DisconnectUser` and `Broadcast` are not jobs in Rails (it's a synchronous Action Cable broadcast), so it goes
 //! straight to the cable server. `Jobs::perform_later` remains test-only for best-effort ad hoc work;

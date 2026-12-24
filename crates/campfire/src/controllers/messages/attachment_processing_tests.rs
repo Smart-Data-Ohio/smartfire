@@ -312,7 +312,7 @@ async fn seed_job(app: &TestApp, id: i64, blob: i64) {
 fn start(app: &TestApp) -> campfire_jobs::Runner {
     let registry = crate::jobs::registry();
     let mut config = RunnerConfig::new(
-        ["default", "push", "webhooks", "slack_import"]
+        crate::queue::QUEUES
             .map(|name| QueueConfig::new(name, 1))
             .to_vec(),
     );

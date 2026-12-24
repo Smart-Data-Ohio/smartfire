@@ -27,7 +27,25 @@ pub type Registry = campfire_jobs::Registry<App>;
 pub const DEFAULT_QUEUE: &str = "default";
 pub const PUSH_QUEUE: &str = "push";
 pub const WEBHOOKS_QUEUE: &str = "webhooks";
+pub const AGENT_WEBHOOKS_QUEUE: &str = "agent_webhooks";
+pub const MCP_EVENTS_QUEUE: &str = "mcp_events";
+pub const LINKS_QUEUE: &str = "links";
 pub const SLACK_IMPORT_QUEUE: &str = "slack_import";
+
+/// Every queue. A job queued under a name stays there when its class moves to another queue, so a
+/// queue may only go once nothing that was ever queued on it can be left.
+pub const QUEUES: [&str; 7] = [
+    DEFAULT_QUEUE,
+    PUSH_QUEUE,
+    WEBHOOKS_QUEUE,
+    AGENT_WEBHOOKS_QUEUE,
+    MCP_EVENTS_QUEUE,
+    LINKS_QUEUE,
+    SLACK_IMPORT_QUEUE,
+];
+
+/// The fewest link previews fetched at once: they mostly wait for other sites.
+const MIN_LINK_WORKERS: usize = 4;
 
 /// How many ad hoc jobs may wait before new ones are dropped (and logged).
 pub const AD_HOC_CAPACITY: usize = 1024;
@@ -161,12 +179,15 @@ pub fn discard_missing(error: campfire_db::Error) -> JobError {
 /// The queues and their workers.
 pub fn runner_config(config: &Config) -> RunnerConfig {
     let workers = config.job_concurrency.max(1);
-    RunnerConfig::new(vec![
-        QueueConfig::new(DEFAULT_QUEUE, workers),
-        QueueConfig::new(PUSH_QUEUE, workers),
-        QueueConfig::new(WEBHOOKS_QUEUE, workers),
-        QueueConfig::new(SLACK_IMPORT_QUEUE, 1),
-    ])
+    let queue = |name| {
+        let workers = match name {
+            LINKS_QUEUE => workers.max(MIN_LINK_WORKERS),
+            SLACK_IMPORT_QUEUE => 1,
+            _ => workers,
+        };
+        QueueConfig::new(name, workers)
+    };
+    RunnerConfig::new(QUEUES.map(queue).to_vec())
 }
 
 /// Where the sink hands what goes out over the cable (disconnects, broadcasts, board digest

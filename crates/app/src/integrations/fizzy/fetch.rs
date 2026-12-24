@@ -19,6 +19,7 @@ impl Job for FetchJob {
     const CLASS: &'static str = "Fizzy::FetchCardJob";
 }
 impl JobKind for FetchJob {
+    const QUEUE: &'static str = crate::queue::LINKS_QUEUE;
     fn retry_policy() -> RetryPolicy {
         RetryPolicy::no_retries()
     }

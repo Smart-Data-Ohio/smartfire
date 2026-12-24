@@ -79,7 +79,7 @@ async fn twitter_backfill_matches_actual_rake_output_rows_and_jobs_across_batche
         oracle()["repeated_output"].as_str().unwrap()
     );
     assert_eq!(state(&conn), before);
-    let invalid: i64 = conn.query_row("SELECT count(*) FROM background_jobs WHERE job_class='Twitter::FetchPostJob' AND (queue_name<>'default' OR status<>'ready' OR payload_version<>1)",[],|r|r.get(0)).unwrap();
+    let invalid: i64 = conn.query_row("SELECT count(*) FROM background_jobs WHERE job_class='Twitter::FetchPostJob' AND (queue_name<>'links' OR status<>'ready' OR payload_version<>1)",[],|r|r.get(0)).unwrap();
     assert_eq!(invalid, 0);
     let dangling: i64 = conn.query_row("SELECT count(*) FROM background_jobs j WHERE j.job_class='Twitter::FetchPostJob' AND NOT EXISTS (SELECT 1 FROM twitter_posts p WHERE p.id=json_extract(j.arguments,'$.post_id'))",[],|r|r.get(0)).unwrap();
     assert_eq!(dangling, 0);

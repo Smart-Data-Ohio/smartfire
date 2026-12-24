@@ -33,6 +33,11 @@ Fetches follow the same rules as the unfurl fetcher
   before reading, and the body is also read in chunks with the same cap
   in case the header lies. Timeouts, connection failures, and upstream
   errors answer 502. Every failure body is empty.
+- An image has 10 seconds from its first name lookup to the end of its
+  body, redirects included. A member can have 8 images under way at once,
+  and everyone together 32; an image counts until its response has been
+  sent. Further requests wait their turn for up to 15 seconds, then
+  answer 502.
 
 Successful responses carry `Cache-Control: private, max-age=3600` and
 `Content-Disposition: inline`. Private keeps shared caches (proxies and

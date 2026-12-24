@@ -104,14 +104,9 @@ fn twitter_backfill(database: &Path) -> anyhow::Result<String> {
     conn.pragma_update(None, "foreign_keys", true)?;
     let registry = crate::jobs::registry();
     let config = campfire_jobs::RunnerConfig::new(
-        [
-            crate::queue::DEFAULT_QUEUE,
-            crate::queue::PUSH_QUEUE,
-            crate::queue::WEBHOOKS_QUEUE,
-            crate::queue::SLACK_IMPORT_QUEUE,
-        ]
-        .map(|queue| campfire_jobs::QueueConfig::new(queue, 1))
-        .to_vec(),
+        crate::queue::QUEUES
+            .map(|queue| campfire_jobs::QueueConfig::new(queue, 1))
+            .to_vec(),
     );
     let (jobs, _ad_hoc) = crate::queue::Jobs::new(&registry, &config)?;
     // Selection needs the real Action Text renderer (including attachables). Its
