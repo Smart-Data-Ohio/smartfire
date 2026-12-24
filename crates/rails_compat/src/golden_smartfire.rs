@@ -911,7 +911,8 @@ fn github_webhook_signatures_are_checked_like_rails() {
             secret,
             str(&case["body"]).as_bytes(),
             case["signature"].as_str(),
-        );
+        )
+        .unwrap();
         assert_eq!(verified, case["expected"] == true, "{}", label(case));
     }
 }
