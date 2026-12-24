@@ -4,37 +4,47 @@ use campfire_db::Errors;
 use serde_json::{Value, json};
 
 pub const INVALID_REVIEWERS: &str = "Enter GitHub usernames separated by commas.";
+const MAX_REVIEWERS: usize = 15;
 /// Ruby's /[\s,]+/ uses ASCII whitespace, unlike String#blank?.
 pub fn normalize_reviewers(submitted: &Value) -> Option<Vec<String>> {
     let items = match submitted {
-        Value::Array(items) => items.clone(),
-        value => vec![value.clone()],
+        Value::Array(items) => items.as_slice(),
+        value => std::slice::from_ref(value),
     };
-    let mut logins = Vec::new();
-    for item in items {
-        let text = ruby_string(&item);
-        for token in text
+    distinct_logins(items.iter().flat_map(|item| {
+        ruby_string(item)
             .split([' ', '\t', '\r', '\n', '\u{b}', '\u{c}', ','])
             .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    }))
+}
+
+/// `None` at the first token that isn't a login or is one too many, so the comparison with the
+/// logins kept so far stays bounded however long the list is.
+fn distinct_logins(tokens: impl Iterator<Item = String>) -> Option<Vec<String>> {
+    let mut logins = Vec::new();
+    for token in tokens {
+        let login = token.strip_prefix('@').unwrap_or(&token).to_lowercase();
+        // After downcase, Ruby's case-insensitive [a-z] also admits the long s.
+        let letter = |c: char| c.is_ascii_alphanumeric() || c == '\u{17f}';
+        if login.is_empty()
+            || login.chars().count() > 39
+            || !login.chars().next().is_some_and(letter)
+            || !login.chars().next_back().is_some_and(letter)
+            || login.contains("--")
+            || login.chars().any(|c| !letter(c) && c != '-')
         {
-            let login = token.strip_prefix('@').unwrap_or(token).to_lowercase();
-            // After downcase, Ruby's case-insensitive [a-z] also admits the long s.
-            let letter = |c: char| c.is_ascii_alphanumeric() || c == '\u{17f}';
-            if login.is_empty()
-                || login.chars().count() > 39
-                || !login.chars().next().is_some_and(letter)
-                || !login.chars().next_back().is_some_and(letter)
-                || login.contains("--")
-                || login.chars().any(|c| !letter(c) && c != '-')
-            {
+            return None;
+        }
+        if !logins.contains(&login) {
+            if logins.len() == MAX_REVIEWERS {
                 return None;
             }
-            if !logins.contains(&login) {
-                logins.push(login);
-            }
+            logins.push(login);
         }
     }
-    (logins.len() <= 15).then_some(logins)
+    Some(logins)
 }
 #[derive(Clone)]
 pub struct Action {
@@ -164,5 +174,28 @@ impl Action {
             }
             _ => unreachable!("the caller validates the action before execution"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reviewer_list_is_read_only_up_to_the_first_login_too_many() {
+        let read = std::cell::Cell::new(0);
+        let tokens = (0..1_000).map(|n| {
+            read.set(read.get() + 1);
+            format!("login-{n}")
+        });
+        assert_eq!(distinct_logins(tokens), None);
+        assert_eq!(read.get(), MAX_REVIEWERS + 1);
+    }
+
+    #[test]
+    fn repeated_reviewers_count_once() {
+        let logins: Vec<String> = (0..MAX_REVIEWERS).map(|n| format!("login-{n}")).collect();
+        let submitted = json!([logins.join(","), format!("@{}", logins[0].to_uppercase())]);
+        assert_eq!(normalize_reviewers(&submitted), Some(logins));
     }
 }
