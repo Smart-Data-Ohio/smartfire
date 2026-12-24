@@ -146,6 +146,19 @@ the sessions page, destroyed on their next request or cable connect,
 and rejected on the next presence heartbeat, so already-open cables
 close within seconds of the timeout.
 
+## Password sign-in limits
+
+An address gets 10 password tries in 3 minutes. An account also takes 100 wrong
+passwords in 15 minutes from all addresses together; after that a password
+sign-in answers 429 until the window ends, even with the right password. One
+address gets about 50 tries in that time, so it can't use the account's limit up
+alone, and 100 guesses don't find a password of any quality. A correct password
+isn't counted. A browser the member has signed in from before (the device cookie
+below) has its own count of 100, so strangers' tries don't keep it out. A new
+password starts a new count, and Google sign-in and sign-in links stay open. An
+address without an account is refused the same way. Counts are kept in memory and end with a
+restart.
+
 ## Sign-in links
 
 "Sign in on another device" shows a link and QR code that last four hours. A

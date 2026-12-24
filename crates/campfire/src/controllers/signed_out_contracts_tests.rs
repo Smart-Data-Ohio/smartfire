@@ -1,7 +1,9 @@
 //! Retained forms and signed-out JSON contracts over the same frozen SQLite seed.
 use crate::controllers::presenters::test_support::{Browser, DAVID, Reply, Req, TestApp};
 use axum::http::{Method, StatusCode};
-use campfire_db::{Session, TwoFactorBackupCode, TwoFactorCredential, User};
+use campfire_db::{
+    PasswordDigest, Session, TwoFactorBackupCode, TwoFactorCredential, User, UserChanges,
+};
 use campfire_kit::Crypto;
 use rails_compat::{ar_encryption::ArEncryption, totp};
 use serde_json::{Value, json};
@@ -800,6 +802,83 @@ async fn password_wrong_unknown_and_rate_limited_match_retained_errors_and_audit
                 .all(|audit| audit[0] == "session.sign_in.failure"),
             "{audits}"
         );
+    }
+}
+
+/// Gives David `password`, hashed at the lowest cost so a hundred sign-ins stay quick.
+async fn set_password(app: &TestApp, password: &str) {
+    let changes = UserChanges {
+        password_digest: Some(PasswordDigest::create(password, 4).unwrap()),
+        ..Default::default()
+    };
+    app.db()
+        .write(move |tx| User::find(tx.conn(), DAVID)?.update(tx, changes))
+        .await
+        .unwrap();
+}
+
+/// One password sign-in from the address `203.0.x.y` that `n` names.
+async fn password_from(browser: &mut Browser<'_>, n: usize, email: &str, password: &str) -> Reply {
+    let body = json!({"emailAddress": email, "password": password});
+    let address = format!("203.0.{}.{}", n / 250, n % 250 + 1);
+    browser
+        .write(
+            json_request(Method::POST, "/api/v1/session", body).header("x-forwarded-for", &address),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn an_account_takes_a_limited_number_of_wrong_passwords_from_all_addresses() {
+    let app = app().await;
+    reset_factor(&app, false).await;
+    set_password(&app, "secret123456").await;
+    const DAVID_ADDRESS: &str = "david@37signals.com";
+    // A browser David has signed in from before.
+    let mut known = app.anonymous();
+    let signed_in = password_from(&mut known, 0, DAVID_ADDRESS, "secret123456").await;
+    assert_eq!(signed_in.json()["kind"], "signedIn");
+
+    // An empty password counts too, and an unknown address with one is refused without hashing.
+    for (address, wrong) in [(DAVID_ADDRESS, "wrong"), ("unknown@example.com", "")] {
+        let mut others = app.anonymous();
+        for n in 1..=100 {
+            let reply = password_from(&mut others, n, address, wrong).await;
+            assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{address} {n}");
+        }
+        let limited = password_from(&mut others, 101, address, wrong).await;
+        assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS, "{address}");
+        assert_eq!(
+            limited.json(),
+            json!({"kind":"error","fieldErrors":{"base":["Too many requests or unauthorized."]}})
+        );
+    }
+    let spelled = " David@37signals.com";
+    let mut stranger = app.anonymous();
+    let limited = password_from(&mut stranger, 102, spelled, "secret123456").await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+
+    // The known browser and other accounts are counted on their own.
+    let again = password_from(&mut known, 103, DAVID_ADDRESS, "secret123456").await;
+    assert_eq!(again.json()["kind"], "signedIn");
+    let other = password_from(&mut stranger, 104, "jason@37signals.com", "wrong").await;
+    assert_eq!(other.status, StatusCode::UNAUTHORIZED);
+
+    // Someone who resets the password to get in can use it.
+    set_password(&app, "another-secret").await;
+    let reset = password_from(&mut stranger, 105, DAVID_ADDRESS, "another-secret").await;
+    assert_eq!(reset.json()["kind"], "signedIn");
+}
+
+#[tokio::test]
+async fn signing_in_does_not_count_against_the_account() {
+    let app = app().await;
+    reset_factor(&app, false).await;
+    set_password(&app, "secret123456").await;
+    for n in 0..105 {
+        let mut browser = app.anonymous();
+        let reply = password_from(&mut browser, n, "david@37signals.com", "secret123456").await;
+        assert_eq!(reply.json()["kind"], "signedIn", "{n}");
     }
 }
 

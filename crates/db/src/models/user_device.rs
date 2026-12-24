@@ -43,6 +43,17 @@ impl UserDevice {
         )
     }
 
+    /// Whether `user_id` has signed in from the browser with this device cookie.
+    pub fn known(conn: &Connection, user_id: i64, device_id: &str) -> Result<bool> {
+        Ok(query_one(
+            conn,
+            "SELECT 1 FROM user_devices WHERE user_id = ? AND device_id = ?",
+            params![user_id, device_id],
+            |_| Ok(()),
+        )?
+        .is_some())
+    }
+
     pub fn record_sign_in(
         tx: &mut Tx<'_>,
         user_id: i64,
