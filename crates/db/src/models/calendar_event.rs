@@ -18,6 +18,9 @@ pub mod pusher;
 pub mod references;
 pub mod reminders;
 
+/// The longest description an event may be given.
+pub const DESCRIPTION_LIMIT: usize = 10_000;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct CalendarEvent {
     pub id: i64,
@@ -259,8 +262,22 @@ impl CalendarEvent {
     /// All create validations from app/models/event.rb. Series ids cannot be supplied by
     /// callers; only materialization can construct a follower.
     pub fn validate(conn: &Connection, a: &NewCalendarEvent) -> Result<Errors> {
-        Self::validate_fields(conn, a, true, true)
+        let mut errors = Self::validate_fields(conn, a, true, true)?;
+        Self::validate_description(&mut errors, None, a.description.as_deref());
+        Ok(errors)
     }
+
+    /// Refuses a description over `DESCRIPTION_LIMIT`, unless the event already holds one as long.
+    fn validate_description(errors: &mut Errors, old: Option<&str>, new: Option<&str>) {
+        let length = |text: Option<&str>| text.unwrap_or_default().chars().count();
+        if length(new) > DESCRIPTION_LIMIT.max(length(old)) {
+            errors.add(
+                "description",
+                format!("is too long (maximum is {DESCRIPTION_LIMIT} characters)"),
+            );
+        }
+    }
+
     fn validate_fields(
         conn: &Connection,
         a: &NewCalendarEvent,

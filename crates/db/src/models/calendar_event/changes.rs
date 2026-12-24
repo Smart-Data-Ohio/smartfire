@@ -148,6 +148,11 @@ impl CalendarEvent {
             self.venue_room_id != a.venue_room_id,
             !self.series() || self.series_head(),
         )?;
+        Self::validate_description(
+            &mut errors,
+            self.description.as_deref(),
+            a.description.as_deref(),
+        );
         if self.series_head() && a.recurrence_rule.is_none() {
             errors.add("recurrence_rule", "can't be removed from a repeating event");
         }

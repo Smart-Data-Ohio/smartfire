@@ -5,7 +5,7 @@ Members can schedule an event inside a channel or DM. The other members are invi
 ## Scheduling an event
 
 1. Open a channel or DM and choose **Events** in the header.
-2. Choose **New event** and fill in a title, an optional description, and a start and optional end time.
+2. Choose **New event** and fill in a title, an optional description (up to 10,000 characters), and a start and optional end time.
 3. Choose **Schedule event**.
 
 The start and end times are interpreted in the organizer's browser time zone and stored with that zone. Attendees see the times converted to their own zone; the event page also shows the zone abbreviation. Any active human room member can schedule an event. Bots cannot create events.
