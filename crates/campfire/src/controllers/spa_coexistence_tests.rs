@@ -725,10 +725,11 @@ async fn a_pending_flash_follows_the_redirect_into_the_spa_shell() {
 }
 
 async fn leave_notice(b: &mut Browser<'_>) {
+    b.grant_sudo().await;
     let saved = b
         .write(Req::new(
             Method::POST,
-            &format!("/rooms/{WATERCOOLER}/inbound_email_address"),
+            &format!("/account/users/{KEVIN}/google_link"),
         ))
         .await;
     assert_eq!(saved.status, StatusCode::FOUND, "{}", saved.text());
@@ -752,7 +753,7 @@ async fn assert_shell_flash(b: &mut Browser<'_>, spa: &str) {
     );
     assert_eq!(
         boot_json(&shell.text())["flash"],
-        serde_json::json!({"kind": "notice", "message": "Room email address rotated."}),
+        serde_json::json!({"kind": "notice", "message": "Kevin can now link Google sign-in for kevin@37signals.com."}),
         "{spa}"
     );
     let again = b.get(spa).await;

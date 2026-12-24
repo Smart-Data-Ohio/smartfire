@@ -252,6 +252,21 @@ async fn index_icons(c: &mut Ctx) -> Result {
 
 // --- Slash commands -------------------------------------------------------------------------------
 
+/// A thread of the room the person can read, or a 404.
+fn readable_thread(
+    conn: &campfire_db::Connection,
+    room_id: i64,
+    viewer_id: i64,
+    id: i64,
+) -> campfire_db::Result<ChannelThread> {
+    match ChannelThread::find_by_id(conn, id)? {
+        Some(thread) if thread.room_id == room_id && thread.readable_by(conn, viewer_id)? => {
+            Ok(thread)
+        }
+        _ => Err(campfire_db::Error::RecordNotFound("ChannelThread")),
+    }
+}
+
 /// `rooms/slash_commands#thread_id`: a thread of `room`, or a 404.
 async fn room_thread(c: &Ctx, room: &Room, thread_id: Option<i64>) -> Result<Option<i64>> {
     let Some(id) = thread_id else {
@@ -261,12 +276,7 @@ async fn room_thread(c: &Ctx, room: &Room, thread_id: Option<i64>) -> Result<Opt
     let viewer_id = concerns::require_current_user(c)?.id;
     c.app()
         .db
-        .read(move |conn| match ChannelThread::find_by_id(conn, id)? {
-            Some(thread) if thread.room_id == room_id && thread.readable_by(conn, viewer_id)? => {
-                Ok(Some(thread.id))
-            }
-            _ => Err(campfire_db::Error::RecordNotFound("ChannelThread")),
-        })
+        .read(move |conn| Ok(Some(readable_thread(conn, room_id, viewer_id, id)?.id)))
         .await
         .map_err(db_error)
 }
@@ -280,7 +290,7 @@ async fn index_slash_commands(c: &mut Ctx) -> Result {
     let found = c
         .app()
         .db
-        .read(move |conn| command_suggestions::for_room(conn, room_id, in_thread, None))
+        .read(move |conn| command_suggestions::for_room(conn, room_id, in_thread))
         .await
         .map_err(db_error)?;
     let commands = found
@@ -297,8 +307,27 @@ async fn index_slash_commands(c: &mut Ctx) -> Result {
     c.json(StatusCode::OK, &api::SlashCommandList { commands })
 }
 
-/// `rooms/slash_commands#create`: the same dispatch in the same writer, with the posted message's
-/// webhooks released after it.
+/// Runs a command, and stores the files of the message it posts, in one write.
+pub fn dispatch(
+    tx: &mut campfire_db::Tx<'_>,
+    context: &slash_commands::Context,
+    text: &str,
+    options: Option<&api::CommandValues>,
+    storage: std::sync::Arc<campfire_storage::Storage>,
+) -> campfire_db::Result<slash_commands::CommandResult> {
+    if let Some(id) = context.thread_id {
+        // The person may have lost the thread since the request looked it up.
+        readable_thread(tx.conn(), context.room_id, context.user_id, id)?;
+    }
+    let result = slash_commands::dispatch_with_options(tx, context, text, options)?;
+    if let Some(id) = result.message_id {
+        let message = Message::find(tx.conn(), id)?;
+        campfire_runtime::messaging::process_message_attachment(tx, storage, &message)?;
+    }
+    Ok(result)
+}
+
+/// `rooms/slash_commands#create`, with the posted message's webhooks released after the write.
 async fn create_slash_command(c: &mut Ctx) -> Result {
     before_actions(c).await?;
     let (_, room) = set_room(c).await?;
@@ -319,19 +348,7 @@ async fn create_slash_command(c: &mut Ctx) -> Result {
         .db
         .write_scoped(
             move || page::enter_time_zone(zone),
-            move |tx| {
-                let result = slash_commands::dispatch_with_options(
-                    tx,
-                    &context,
-                    &text,
-                    input.options.as_ref(),
-                )?;
-                if let Some(id) = result.message_id {
-                    let message = Message::find(tx.conn(), id)?;
-                    campfire_runtime::messaging::process_message_attachment(tx, storage, &message)?;
-                }
-                Ok(result)
-            },
+            move |tx| dispatch(tx, &context, &text, input.options.as_ref(), storage),
         )
         .await
         .map_err(db_error)?;

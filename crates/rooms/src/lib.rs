@@ -9,10 +9,10 @@ pub mod controllers {
     pub mod rooms;
 
     // The layers below, under the paths this code names them by.
-    pub(crate) use campfire_messages::controllers::{message_features, messages};
+    pub(crate) use campfire_messages::controllers::message_features;
     pub(crate) use campfire_runtime::presenters;
 }
 
 // The app, web and channels layers, under the paths this code used inside the campfire crate.
 use campfire_app::app;
-use campfire_runtime::{concerns, messaging, rich_text};
+use campfire_runtime::{concerns, rich_text};

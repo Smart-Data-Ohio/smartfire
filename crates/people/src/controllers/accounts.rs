@@ -7,7 +7,6 @@ pub mod bots;
 pub mod icons;
 
 pub mod logos;
-pub mod users;
 
 use campfire_db::Account;
 use campfire_kit::{Ctx, Error, Result};

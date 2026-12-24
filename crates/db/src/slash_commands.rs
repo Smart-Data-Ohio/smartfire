@@ -152,13 +152,6 @@ pub fn dispatch(tx: &mut Tx<'_>, context: &Context, text: &str) -> Result<Comman
 }
 /// Rails requests run after ApplicationController's user-zone callback. Direct
 /// service calls keep Time.current's ambient UTC zone for duration shortcuts.
-pub fn dispatch_in_user_time_zone(
-    tx: &mut Tx<'_>,
-    context: &Context,
-    text: &str,
-) -> Result<CommandResult> {
-    dispatch_with_time_zone(tx, context, text, true, None)
-}
 pub fn dispatch_with_options(
     tx: &mut Tx<'_>,
     context: &Context,

@@ -935,34 +935,22 @@ async fn yourself_and_bots_change_through_the_api() {
 
 #[tokio::test]
 async fn a_two_step_reset_through_the_api() {
-    let Some(spa_side) = assert_parity(
-        nothing,
-        async |b, _| {
-            classic(
-                b,
-                Method::POST,
-                &format!("/account/users/{KEVIN}/two_factor_reset"),
-                &[],
-            )
-            .await
-        },
-        async |b, _| {
-            let change: api::PersonChange = spa(
-                b,
-                Method::POST,
-                &format!("/api/v1/admin/people/{KEVIN}/two_factor_reset"),
-                Value::Null,
-            )
-            .await;
-            assert!(!change.person.two_factor_enabled);
-            assert!(
-                change
-                    .notice
-                    .unwrap()
-                    .starts_with("Two-step sign-in reset for ")
-            );
-        },
-    )
+    let Some(spa_side) = admin_outcome(nothing, async |b, _| {
+        let change: api::PersonChange = spa(
+            b,
+            Method::POST,
+            &format!("/api/v1/admin/people/{KEVIN}/two_factor_reset"),
+            Value::Null,
+        )
+        .await;
+        assert!(!change.person.two_factor_enabled);
+        assert!(
+            change
+                .notice
+                .unwrap()
+                .starts_with("Two-step sign-in reset for ")
+        );
+    })
     .await
     else {
         return;
@@ -1017,15 +1005,6 @@ async fn a_two_step_reset_refuses_through_the_api() {
             error(&reply),
             json!({"_tag": "Validation", "message": alert, "fields": {}})
         );
-        // The classic page says the same.
-        let classic = b
-            .write(Req::new(
-                Method::POST,
-                &format!("/account/users/{id}/two_factor_reset"),
-            ))
-            .await;
-        assert!(classic.status.is_redirection(), "{}", classic.status);
-        assert_eq!(b.flash()["alert"], alert);
     }
     for id in [BENDER, RITA] {
         let reply = write(

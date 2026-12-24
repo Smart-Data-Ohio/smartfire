@@ -1,7 +1,6 @@
 //! Pull-request writes on `/api/v1`: the actions the viewer can take, and commenting, reviewing
 //! and requesting reviewers. The GitHub call, its errors and the "no local message" record are
-//! [`campfire_app::integrations::github::writes::perform`], the same service the classic
-//! controllers use. A success does not refresh the card; GitHub's webhook does, through the
+//! [`campfire_app::integrations::github::writes::perform`]. A success does not refresh the card; GitHub's webhook does, through the
 //! `github_cards` channel and its `message.cards` twin.
 
 use std::collections::BTreeMap;

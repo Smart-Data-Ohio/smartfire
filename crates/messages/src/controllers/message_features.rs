@@ -3,9 +3,8 @@
 use crate::app::AppCtx;
 use crate::concerns::{self, require_current_user};
 use crate::controllers::presenters::page::db_error;
-pub use crate::controllers::presenters::params::param_string;
 use campfire_db::{CachedStatements, Role, Room, Timestamp};
-use campfire_kit::{Ctx, Error, Param, Redirect, Result, StatusCode, halt};
+use campfire_kit::{Ctx, Error, Param, Result, StatusCode, halt};
 
 pub async fn room(c: &mut Ctx) -> Result<Room> {
     c.rescue_not_found();
@@ -22,32 +21,6 @@ pub fn active_human(c: &Ctx) -> Result<()> {
         return halt(concerns::head(StatusCode::FORBIDDEN));
     }
     Ok(())
-}
-
-pub fn redirect(
-    c: &mut Ctx,
-    path: &str,
-    notice: Option<String>,
-    alert: Option<String>,
-    back: bool,
-) -> Result {
-    if back {
-        if let Some(notice) = notice {
-            c.flash().set_notice(notice);
-        }
-        if let Some(alert) = alert {
-            c.flash().set_alert(alert);
-        }
-        return c.redirect_back_or_to(path);
-    }
-    c.redirect_to_with(
-        path,
-        Redirect {
-            notice,
-            alert,
-            ..Default::default()
-        },
-    )
 }
 
 pub fn sentence(errors: &campfire_db::Errors) -> String {

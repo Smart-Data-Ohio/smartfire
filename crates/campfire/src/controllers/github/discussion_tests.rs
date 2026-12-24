@@ -1,7 +1,5 @@
-use super::{
-    card_tests::Fresh,
-    test_support::{request, sudo},
-};
+use super::card_tests::Fresh;
+use super::spa_write_tests::{DISCUSS, call};
 use serde_json::{Value, json};
 #[tokio::test]
 async fn github_discuss_security_requires_membership_root_parent_and_exact_reference() {
@@ -25,15 +23,9 @@ async fn github_discuss_security_requires_membership_root_parent_and_exact_refer
                 .unwrap();
         }
         assert_eq!(
-            request(
-                &fresh,
-                "POST",
-                "/rooms/815/github/pull_request_threads",
-                json!({"pull_request_id":816,"message_id":818}),
-                sudo()
-            )
-            .await
-            .0,
+            call(&fresh, "POST", DISCUSS, json!({"messageId":818}))
+                .await
+                .0,
             404,
             "{input}"
         );
@@ -41,7 +33,7 @@ async fn github_discuss_security_requires_membership_root_parent_and_exact_refer
     }
 }
 #[tokio::test]
-async fn github_discuss_http_redirect_persistence_membership_and_fetch_match_rails() {
+async fn github_discuss_http_persistence_membership_and_fetch_match_rails() {
     let cases: Value = serde_json::from_str(include_str!(
         "../../../../../vectors/github_discussions_http.json"
     ))
@@ -71,21 +63,22 @@ async fn github_discuss_http_redirect_persistence_membership_and_fetch_match_rai
             })
             .await
             .unwrap();
-        let (status, headers, body) = request(
+        let submitted = &case["request_body"];
+        let (status, body) = call(
             &fresh,
             "POST",
-            "/rooms/815/github/pull_request_threads",
-            case["request_body"].clone(),
-            sudo(),
+            &DISCUSS.replace("816", &submitted["pull_request_id"].to_string()),
+            json!({"messageId":submitted["message_id"]}),
         )
         .await;
-        assert_eq!(status, case["status"], "{} {body}", case["name"]);
-        assert_eq!(
-            headers.get("location").and_then(|h| h.to_str().ok()),
-            case["location"].as_str(),
-            "{}",
-            case["name"]
-        );
+        // The recorded form redirected to the thread; `/api/v1` answers its id.
+        let expected = match case["status"].as_u64().unwrap() {
+            303 if case["mapping"] == true => 200,
+            303 => 201,
+            status => status,
+        };
+        assert_eq!(u64::from(status), expected, "{} {body}", case["name"]);
+        assert_eq!(body["threadId"], case["mapping_thread"], "{}", case["name"]);
         let result=fresh.app.db.read(|conn|{
    let count=|sql:&str|conn.query_row(sql,[],|r|r.get::<_,i64>(0));
    let mapping=crate::integrations::github::threads::PullRequestThread::for_room_pr(conn,815,816)?;
@@ -114,34 +107,23 @@ async fn github_discuss_concurrent_duplicates_create_one_joined_thread_and_job_a
         .unwrap();
     let mut requests = Vec::new();
     for _ in 0..12 {
-        requests.push(request(
-            &fresh,
-            "POST",
-            "/rooms/815/github/pull_request_threads",
-            json!({"pull_request_id":816,"message_id":818}),
-            sudo(),
-        ));
+        requests.push(call(&fresh, "POST", DISCUSS, json!({"messageId":818})));
     }
     let results = futures_util::future::join_all(requests).await;
-    assert!(results.iter().all(|r| r.0 == 303));
+    assert_eq!(results.iter().filter(|r| r.0 == 201).count(), 1);
+    assert_eq!(results.iter().filter(|r| r.0 == 200).count(), 11);
     assert!(
         results
             .windows(2)
-            .all(|r| r[0].1["location"] == r[1].1["location"])
+            .all(|r| r[0].1["threadId"] == r[1].1["threadId"])
     );
     fresh.app.db.read(|conn|{for sql in ["SELECT COUNT(*) FROM github_pull_request_threads WHERE room_id=815","SELECT COUNT(*) FROM channel_threads WHERE room_id=815","SELECT COUNT(*) FROM thread_memberships WHERE user_id=811 AND thread_id IN (SELECT id FROM channel_threads WHERE room_id=815)","SELECT COUNT(*) FROM background_jobs WHERE job_class='Github::FetchPullRequestJob'"]{assert_eq!(conn.query_row(sql,[],|r|r.get::<_,i64>(0))?,1);}Ok(())}).await.unwrap();
     let fresh = Fresh::new(&json!({"mapping":false})).await;
     fresh.app.db.write(|tx|{tx.conn().execute_batch("DELETE FROM channel_threads WHERE id=817; CREATE TRIGGER reject_discuss_fetch BEFORE INSERT ON background_jobs WHEN NEW.job_class='Github::FetchPullRequestJob' BEGIN SELECT RAISE(ABORT,'queue rejected'); END;")?;Ok(())}).await.unwrap();
     assert_eq!(
-        request(
-            &fresh,
-            "POST",
-            "/rooms/815/github/pull_request_threads",
-            json!({"pull_request_id":816,"message_id":818}),
-            sudo()
-        )
-        .await
-        .0,
+        call(&fresh, "POST", DISCUSS, json!({"messageId":818}))
+            .await
+            .0,
         500
     );
     fresh

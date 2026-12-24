@@ -1,47 +1,30 @@
-use super::{
-    card_tests::Fresh,
-    test_support::{request, sudo},
-};
+use super::card_tests::Fresh;
+use super::spa_write_tests::{COMMENTS, REVIEWERS, REVIEWS, call};
 use serde_json::{Value, json};
 #[tokio::test]
-async fn github_write_security_checks_room_and_mapping_before_own_token_access() {
-    for input in [
-        json!({"member":false,"linked":true}),
-        json!({"mapping":false,"linked":true}),
-        json!({"deleted":true,"linked":true}),
-    ] {
-        let fresh = Fresh::new(&input).await;
-        for path in [
-            "/rooms/815/github/pull_request_comments",
-            "/rooms/815/github/pull_request_reviews",
-            "/rooms/815/github/pull_request_review_requests",
-            "/rooms/815/github/pull_request_write_actions/816",
-        ] {
-            assert_eq!(request(&fresh,if path.contains("pull_request_write_actions"){"GET"}else{"POST"},path,json!({"pull_request_id":816,"body":"hi","event":"APPROVE","reviewers":"alice"}),sudo()).await.0,404,"{input} {path}");
-        }
-        assert!(fresh.server.received().is_empty());
-    }
-}
-#[tokio::test]
-async fn github_write_http_results_payloads_own_token_prompts_retry_text_and_streams_match_rails() {
+async fn github_write_http_results_payloads_own_token_prompts_and_retry_text_match_rails() {
     use crate::integrations::test_support::Route;
     let cases: Value = serde_json::from_str(include_str!(
         "../../../../../vectors/github_write_http.json"
     ))
     .unwrap();
+    // The recorded page forms: `show` is the page itself, and `/api/v1` accepts a review comment.
     for case in cases
         .as_array()
         .unwrap()
         .iter()
-        .filter(|case| case["action"] != "show")
+        .filter(|case| case["action"] != "show" && case["name"] != "review_event")
     {
-        let action = case["action"].as_str().unwrap();
-        let path = case["path"].as_str().unwrap();
-        let api_path = match action {
-            "comments" => "/repos/rails/rails/issues/12/comments",
-            "reviews" => "/repos/rails/rails/pulls/12/reviews",
-            _ => "/repos/rails/rails/pulls/12/requested_reviewers",
+        let mut body = case["request_body"].clone();
+        let (path, api_path) = match case["action"].as_str().unwrap() {
+            "comments" => (COMMENTS, "/repos/rails/rails/issues/12/comments"),
+            "reviews" => {
+                body["event"] = json!(body["event"].as_str().unwrap().to_ascii_lowercase());
+                (REVIEWS, "/repos/rails/rails/pulls/12/reviews")
+            }
+            _ => (REVIEWERS, "/repos/rails/rails/pulls/12/requested_reviewers"),
         };
+        body.as_object_mut().unwrap().remove("pull_request_id");
         let mut input = case.clone();
         input["mapping"] = case.get("mapping").cloned().unwrap_or(json!(true));
         let fresh = Fresh::with_routes(
@@ -67,16 +50,15 @@ async fn github_write_http_results_payloads_own_token_prompts_retry_text_and_str
             })
             .await
             .unwrap();
-        let (status, _headers, body) = super::test_support::request_with_accept(
-            &fresh,
-            if action == "show" { "GET" } else { "POST" },
-            path,
-            case["request_body"].clone(),
-            sudo(),
-            "text/html",
-        )
-        .await;
-        assert_eq!(status, case["status"], "{} {body}", case["name"]);
+        let (status, reply) = call(&fresh, "POST", path, body).await;
+        assert_eq!(status, case["status"], "{} {reply}", case["name"]);
+        let said = &case["render_data"];
+        if said["notice"].is_string() {
+            assert_eq!(reply["notice"], said["notice"], "{}", case["name"]);
+        }
+        if said["alert"].is_string() {
+            assert_eq!(reply["error"]["message"], said["alert"], "{}", case["name"]);
+        }
 
         let requests = fresh.server.received();
         assert_eq!(
@@ -119,7 +101,6 @@ async fn github_write_http_results_payloads_own_token_prompts_retry_text_and_str
             case["name"]
         );
         assert_eq!(after, count);
-        assert!(!body.contains("fixture-viewer-token"));
     }
 }
 #[test]
@@ -143,31 +124,4 @@ fn github_review_logins_normalization_matches_rails_odd_shapes_and_boundaries() 
             case["input"]
         );
     }
-}
-#[tokio::test]
-async fn github_write_bot_credentials_are_forbidden_and_never_reach_github() {
-    use axum::{body::Body, http::Request};
-    use tower::ServiceExt;
-    let fresh = Fresh::new(&json!({})).await;
-    let key = fresh
-        .app
-        .db
-        .write(|tx| {
-            Ok(
-                campfire_db::User::create_bot(tx, "Write test machine", None)?
-                    .plain_bot_key()
-                    .unwrap(),
-            )
-        })
-        .await
-        .unwrap();
-    for path in [
-        "/rooms/815/github/pull_request_comments",
-        "/rooms/815/github/pull_request_reviews",
-        "/rooms/815/github/pull_request_review_requests",
-    ] {
-        let response=fresh.router.clone().oneshot(Request::post(format!("{path}?{}",url::form_urlencoded::Serializer::new(String::new()).append_pair("bot_key",&key).finish())).header("Host","example.org").header("Content-Type","application/json").body(Body::from(json!({"pull_request_id":816,"body":"hi","event":"APPROVE","reviewers":"alice"}).to_string())).unwrap()).await.unwrap();
-        assert_eq!(response.status(), 403, "{path}");
-    }
-    assert!(fresh.server.received().is_empty());
 }

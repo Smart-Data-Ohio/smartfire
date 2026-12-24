@@ -215,7 +215,11 @@ async fn review_required_github_routes_reach_authenticated_handlers() {
             "/rooms/815/github/pull_request_write_actions/816?message_id=818",
             302,
         ),
-        ("POST", "/rooms/815/github/pull_request_comments", 422),
+        (
+            "POST",
+            "/api/v1/rooms/815/github/pull_requests/816/comments",
+            422,
+        ),
         ("POST", "/rooms/815/agents/github/pull_request_actions", 403),
     ] {
         let request = Request::builder()
