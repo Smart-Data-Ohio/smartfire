@@ -305,8 +305,8 @@ to the triggering message: inside its thread when it has one (board
 posts included), otherwise a root message referencing it. A reply
 that cannot be stored (a locked thread, a deleted parent) is logged
 for agent deliveries and the POST still counts as delivered; legacy
-deliveries raise. A text reply may take up to 800,000 bytes and an
-attachment reply up to 100 MiB; a longer one is logged and dropped, and
+deliveries raise. A text reply may have up to 200,000 characters and
+an attachment reply up to 100 MiB; a longer one is logged and dropped, and
 the POST still counts as delivered. A webhook that does not answer within 7 seconds
 records a timeout in the agent's ledger row and retries like any
 transport failure, with no timeout message; legacy bots keep the

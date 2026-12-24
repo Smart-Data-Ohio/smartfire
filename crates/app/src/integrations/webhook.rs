@@ -129,6 +129,7 @@ pub struct Posted {
 }
 
 /// The most a text reply may take: a message body's limit, in the longest UTF-8 characters.
+/// `reply` counts the characters.
 const TEXT_REPLY_LIMIT: usize = 4 * campfire_db::message::BODY_LIMIT;
 
 /// The most a reply that becomes an attachment may take: an upload's usual limit.
@@ -146,9 +147,12 @@ pub async fn post_payload<F>(
 where
     F: FnOnce(&[u8]) -> Result<Vec<(&'static str, String)>, WebhookError> + Send,
 {
-    let limit = |content_type: Option<&str>| match content_type {
-        Some("text/html" | "text/plain") => TEXT_REPLY_LIMIT,
-        _ => ATTACHMENT_REPLY_LIMIT,
+    let limit = |status, content_type: Option<&str>| {
+        if content_type.is_some_and(|content_type| text_reply(status, content_type)) {
+            TEXT_REPLY_LIMIT
+        } else {
+            ATTACHMENT_REPLY_LIMIT
+        }
     };
     let (posted, complete) = exchange_payload(net, url, payload, headers, limit).await?;
     if complete {
@@ -172,7 +176,7 @@ where
     F: FnOnce(&[u8]) -> Result<Vec<(&'static str, String)>, WebhookError> + Send,
 {
     let (posted, complete) =
-        exchange_payload(net, url, payload, headers, |_| response_limit).await?;
+        exchange_payload(net, url, payload, headers, |_, _| response_limit).await?;
     if !complete {
         return Err(WebhookError::Http(HttpError::Http(
             "response body too large".into(),
@@ -181,14 +185,14 @@ where
     Ok(posted)
 }
 
-/// The response, and whether its body was within the limit for its content type. The body is empty
-/// when it wasn't.
+/// The response, and whether its body was within the limit for its status and content type. The
+/// body is empty when it wasn't.
 async fn exchange_payload<F>(
     net: &Network,
     url: &str,
     payload: String,
     headers: F,
-    response_limit: impl FnOnce(Option<&str>) -> usize + Send,
+    response_limit: impl FnOnce(u16, Option<&str>) -> usize + Send,
 ) -> Result<(Posted, bool), WebhookError>
 where
     F: FnOnce(&[u8]) -> Result<Vec<(&'static str, String)>, WebhookError> + Send,
@@ -252,7 +256,7 @@ where
     let (status, content_type) = (response.status, response.content_type());
     let headers = response.headers.clone();
     let (body, complete) = match response
-        .read_body(response_limit(content_type.as_deref()))
+        .read_body(response_limit(status, content_type.as_deref()))
         .await
         .map_err(WebhookError::Http)?
     {
@@ -268,6 +272,11 @@ where
     Ok((posted, complete))
 }
 
+/// Whether a reply is posted as a message body, rather than as an attachment.
+fn text_reply(status: u16, content_type: &str) -> bool {
+    status == 200 && (content_type == "text/html" || content_type == "text/plain")
+}
+
 /// `extract_text_from`, else `extract_attachment_from`.
 pub fn reply(
     status: u16,
@@ -280,10 +289,13 @@ pub fn reply(
     let Some(content_type) = content_type else {
         return Ok(WebhookReply::None);
     };
-    if status == 200 && (content_type == "text/html" || content_type == "text/plain") {
-        return Ok(WebhookReply::Text(
-            String::from_utf8_lossy(&body).into_owned(),
-        ));
+    if text_reply(status, &content_type) {
+        let text = String::from_utf8_lossy(&body).into_owned();
+        if campfire_db::Message::check_body_length(&text).is_err() {
+            tracing::warn!(status, "Webhook reply is too long to post");
+            return Ok(WebhookReply::None);
+        }
+        return Ok(WebhookReply::Text(text));
     }
     let (symbol, registered) = mime_lookup(&content_type)?;
     Ok(WebhookReply::Attachment(Attachment {
@@ -650,6 +662,33 @@ mod tests {
                 reply(status, Some("text/html".into()), b"Error".to_vec()).unwrap(),
                 WebhookReply::None
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_text_reply_that_becomes_an_attachment_takes_the_attachment_limit() {
+        let body = vec![b'a'; TEXT_REPLY_LIMIT + 1];
+        for (status, kept) in [(200, None), (201, Some("text/plain"))] {
+            let server = FakeServer::start(vec![
+                Route::new("POST", "*", "/hook", status)
+                    .header("Content-Type", "text/plain")
+                    .body(body.clone()),
+            ])
+            .await;
+            let resolver = Arc::new(FakeResolver::new([("bots.example", vec!["93.184.216.34"])]));
+            let dialer = Arc::new(MappingDialer {
+                public: HashSet::from(["93.184.216.34".parse().unwrap()]),
+                to: server.addr,
+                dialed: Mutex::new(Vec::new()),
+            });
+            let net = network(resolver, dialer);
+            let posted = post_payload(&net, "http://bots.example:8080/hook", "{}".into(), |_| {
+                Ok(Vec::new())
+            })
+            .await
+            .unwrap();
+            assert_eq!(posted.content_type.as_deref(), kept);
+            assert_eq!(posted.body.len(), kept.map_or(0, |_| body.len()));
         }
     }
 

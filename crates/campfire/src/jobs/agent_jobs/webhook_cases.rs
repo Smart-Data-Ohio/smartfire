@@ -454,10 +454,12 @@ async fn long_reply(content_type: &str, length: usize, is_legacy: bool) {
 }
 #[tokio::test]
 async fn a_text_reply_over_the_limit_posts_nothing() {
-    let over = 4 * campfire_db::message::BODY_LIMIT + 1;
+    let limit = campfire_db::message::BODY_LIMIT;
     for is_legacy in [true, false] {
-        long_reply("text/plain", over, is_legacy).await;
-        long_reply("text/html", over, is_legacy).await;
+        for over in [limit + 1, 4 * limit + 1] {
+            long_reply("text/plain", over, is_legacy).await;
+            long_reply("text/html", over, is_legacy).await;
+        }
     }
 }
 #[tokio::test]
