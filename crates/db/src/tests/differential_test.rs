@@ -162,6 +162,10 @@ fn normalized_dump(conn: &Connection, table: &str, order: &str) -> Vec<String> {
                 assert_eq!(row.get::<_, Option<String>>(i).unwrap(), None);
                 continue;
             }
+            if table == "push_subscriptions" && name == "session_id" {
+                assert_eq!(row.get::<_, Option<i64>>(i).unwrap(), None);
+                continue;
+            }
             if table == "messages"
                 && matches!(
                     name.as_str(),

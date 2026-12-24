@@ -429,7 +429,7 @@ FOREIGN KEY ("message_id")
   REFERENCES "messages" ("id")
 );
 CREATE UNIQUE INDEX "index_polls_on_message_id" ON "polls" ("message_id");
-CREATE TABLE "push_subscriptions" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "auth_key" varchar, "created_at" datetime(6) NOT NULL, "endpoint" varchar, "p256dh_key" varchar, "updated_at" datetime(6) NOT NULL, "user_agent" varchar, "user_id" integer NOT NULL, device_class TEXT, CONSTRAINT "fk_rails_43d43720fc"
+CREATE TABLE "push_subscriptions" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "auth_key" varchar, "created_at" datetime(6) NOT NULL, "endpoint" varchar, "p256dh_key" varchar, "updated_at" datetime(6) NOT NULL, "user_agent" varchar, "user_id" integer NOT NULL, device_class TEXT, session_id INTEGER, CONSTRAINT "fk_rails_43d43720fc"
 FOREIGN KEY ("user_id")
   REFERENCES "users" ("id")
 );
@@ -1733,3 +1733,6 @@ CREATE TABLE message_group_mentions (
   PRIMARY KEY (message_id, kind, user_id)
 );
 CREATE INDEX index_message_group_mentions_on_user_id ON message_group_mentions(user_id);
+CREATE INDEX index_agent_approvals_on_agent_id_and_id ON agent_approvals (agent_id, id);
+CREATE INDEX index_agent_approvals_on_pending_expires_at ON agent_approvals (expires_at, id) WHERE status = 'pending';
+CREATE INDEX index_agent_events_on_agent_id_event_type_and_id ON agent_events (agent_id, event_type, id);
