@@ -60,11 +60,11 @@ If another member's import is running, your import queues automatically and star
 A channel import gives a Slack person's history to an existing member only when Smartfire knows that the member owns the Slack email address, or the member has connected that Slack account. Smartfire knows a member owns an address when any of these is true:
 
 - They sign in with Google using that address.
-- They confirmed it by email under **Profile > Email addresses**.
+- They added it under **Profile > Email addresses** and confirmed it by email. This works only for an additional address, not for the one on their account.
 - An administrator chose **Allow Google sign-in to link** for it, and the member hasn't changed it since.
 - An earlier Slack import created their account with it.
 
-An address typed at sign-up or on the profile page isn't enough. The import then creates a separate placeholder without an email address and adds a warning to the run. The member can connect Slack from their profile to claim the placeholder and its history. To match them during the import instead, confirm the address in one of these ways before you start it.
+An address typed at sign-up or on the profile page isn't enough. The import then creates a separate placeholder without an email address and adds a warning to the run. The member can connect Slack from their profile to claim the placeholder and its history. To match them during the import instead, ask them to connect Slack before you start it, or, if you know the address is theirs, choose **Allow Google sign-in to link** for it.
 
 In workspace channel imports, active Slack humans without a Smartfire account become claimable placeholders with their Slack email address. They claim the account by signing in with Google using the same email address (when the domain is allowlisted for Google sign-in), or an administrator can send them the transfer link from their profile. Deleted Slack users, guests, and bots become deactivated authors whose names stay on the history but who cannot sign in.
 
