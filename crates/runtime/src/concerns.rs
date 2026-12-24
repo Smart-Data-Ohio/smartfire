@@ -55,6 +55,7 @@ pub struct CurrentAgent {
     pub paused: bool,
 }
 
+use campfire_db::models::agent_access;
 use campfire_db::{Ban, Membership, NewSession, PasswordDigest, Room, Session, User};
 use campfire_kit::{Cookie, Ctx, Error, Result, SameSite, StatusCode, halt};
 
@@ -846,15 +847,24 @@ pub async fn agent_authentication(c: &mut Ctx) -> Result<bool> {
         return Ok(false);
     };
     let ip = c.request.remote_ip()?.to_string();
-    let identity = c
-        .app()
-        .db
-        .write(move |tx| campfire_db::models::agent_access::authenticate_identity(tx, &secret, &ip))
+    let db = &c.app().db;
+    let now = db.env().now();
+    let origin = db.env().default_url_origin.clone();
+    let identity = db
+        .read_snapshot(move |conn| agent_access::verify_identity(conn, &secret, now, &origin))
         .await
         .map_err(Error::internal)?;
     let Some(identity) = identity else {
         return halt(head(StatusCode::UNAUTHORIZED));
     };
+    // Only a credential that works needs the writer, which records its use.
+    let identity = db
+        .write(move |tx| {
+            agent_access::record_identity_use(tx, &identity, &ip)?;
+            Ok(identity)
+        })
+        .await
+        .map_err(Error::internal)?;
     if identity.oauth && c.request.path() != "/agents/mcp" {
         return halt(head(StatusCode::UNAUTHORIZED));
     }

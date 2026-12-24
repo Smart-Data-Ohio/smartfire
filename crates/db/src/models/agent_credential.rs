@@ -315,9 +315,17 @@ impl AgentCredential {
         Ok(())
     }
     pub fn record_use(&mut self, tx: &Tx<'_>, ip: Option<&str>) -> Result<()> {
+        if Self::stamp_use(tx, self.id, ip)? {
+            self.last_used_at = Some(tx.now());
+            self.last_used_ip = ip.map(str::to_owned);
+            self.updated_at = tx.now();
+        }
+        Ok(())
+    }
+    /// The write of [`Self::record_use`]; at most one a minute changes the row.
+    pub(crate) fn stamp_use(tx: &Tx<'_>, id: i64, ip: Option<&str>) -> Result<bool> {
         let now = tx.now();
         let cutoff = now.ago(jiff::SignedDuration::from_mins(1));
-        if tx.conn().execute("UPDATE agent_credentials SET last_used_at=?,last_used_ip=?,updated_at=? WHERE id=? AND (last_used_at IS NULL OR last_used_at<=?)",params![now,ip,now,self.id,cutoff])?>0 {self.last_used_at=Some(now);self.last_used_ip=ip.map(str::to_owned);self.updated_at=now;}
-        Ok(())
+        Ok(tx.conn().execute("UPDATE agent_credentials SET last_used_at=?,last_used_ip=?,updated_at=? WHERE id=? AND (last_used_at IS NULL OR last_used_at<=?)",params![now,ip,now,id,cutoff])?>0)
     }
 }

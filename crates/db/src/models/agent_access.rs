@@ -325,27 +325,27 @@ pub fn authenticate_identity(
     secret: &str,
     ip: &str,
 ) -> Result<Option<AuthenticatedAgent>> {
-    let Some((mut credential, oauth)) =
-        credential_for_secret(tx.conn(), secret, tx.now(), &tx.env().default_url_origin)?
-    else {
-        return Ok(None);
-    };
-    let Some(identity) = identity_for_credential(tx.conn(), &credential, oauth)? else {
-        return Ok(None);
-    };
-    let agent_id = identity.agent_id;
-    credential.record_use(tx, Some(ip))?;
+    let identity = verify_identity(tx.conn(), secret, tx.now(), &tx.env().default_url_origin)?;
+    if let Some(identity) = &identity {
+        record_identity_use(tx, identity, ip)?;
+    }
+    Ok(identity)
+}
+
+/// The activity stamps of one authenticated request, for an identity [`verify_identity`] found.
+pub fn record_identity_use(tx: &Tx<'_>, identity: &AuthenticatedAgent, ip: &str) -> Result<()> {
+    super::agent_credential::AgentCredential::stamp_use(tx, identity.credential_id, Some(ip))?;
     let now = tx.now();
     let cutoff = now.ago(SignedDuration::from_mins(1));
     tx.conn().execute_cached(
         "UPDATE agents SET last_seen_at=? WHERE id=? AND (last_seen_at IS NULL OR last_seen_at<=?)",
-        params![now, agent_id, cutoff],
+        params![now, identity.agent_id, cutoff],
     )?;
-    Ok(Some(identity))
+    Ok(())
 }
 
-/// Recheck a credential's current policy inside a later write without recording another
-/// authentication. The request's original activity timestamps and IP belong to its before-action.
+/// The identity behind a credential, without recording its use: for the request's before-action,
+/// which records it once, and to recheck the current policy inside a later write.
 pub fn verify_identity(
     conn: &Connection,
     secret: &str,
