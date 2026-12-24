@@ -12,6 +12,8 @@
     width: min(360px, calc(100vw - var(--space-8)));
     margin: 0;
     overflow: visible;
+    /* The dialog it's in turns taps off while it closes. */
+    pointer-events: auto;
   }
 
   .toaster-list {

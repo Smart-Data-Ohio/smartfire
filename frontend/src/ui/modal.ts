@@ -14,10 +14,24 @@ function emit(next: readonly HTMLDialogElement[]): void {
   }
 }
 
+function forget(dialog: HTMLDialogElement): void {
+  if (modals.includes(dialog)) {
+    emit(modals.filter((open) => open !== dialog));
+  }
+}
+
+/** The browser can close a dialog by itself. `close` comes late: it may be open again by then. */
+function onClose({ currentTarget }: Event): void {
+  if (currentTarget instanceof HTMLDialogElement && !currentTarget.open) {
+    forget(currentTarget);
+  }
+}
+
 /** Opens `dialog` as a modal, or just open where `showModal()` is missing. */
 export function openModal(dialog: HTMLDialogElement): void {
   if ("showModal" in dialog && !dialog.open) {
     dialog.showModal();
+    dialog.addEventListener("close", onClose);
     emit([...modals, dialog]);
   } else {
     dialog.setAttribute("open", "");
@@ -29,9 +43,7 @@ export function closeModal(dialog: HTMLDialogElement): void {
     dialog.close();
   }
 
-  if (modals.includes(dialog)) {
-    emit(modals.filter((open) => open !== dialog));
-  }
+  forget(dialog);
 }
 
 export function topModal(): HTMLDialogElement | null {

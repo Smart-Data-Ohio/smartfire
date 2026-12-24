@@ -244,11 +244,13 @@ describe("saving a file", () => {
 
       fetched.mockReturnValue(answer.promise);
       saveUrl(URL_PATH, "notes.md");
-      saveUrl(URL_PATH, "notes.md");
-      expect(titles()).toEqual(["Getting notes.md"]);
-      vi.advanceTimersByTime(600);
+      vi.advanceTimersByTime(599);
+      expect(titles()).toEqual([]);
+      vi.advanceTimersByTime(1);
       expect(titles()).toEqual(["Getting notes.md"]);
       expect(toastSnapshot()[0]?.persist).toBe(true);
+      saveUrl(URL_PATH, "notes.md");
+      expect(titles()).toEqual(["Getting notes.md"]);
 
       // Dismissed, then tapped again: it's still coming.
       removeToast(toastSnapshot()[0]?.id ?? 0);

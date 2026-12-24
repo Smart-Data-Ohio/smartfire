@@ -55,7 +55,7 @@ const FOCUSABLE = [
 
 function focusables(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    (element) => element.closest("[hidden], [inert], [popover]") === null,
+    (element) => element.closest("[hidden], [inert], [popover]:not(.toaster)") === null,
   );
 }
 

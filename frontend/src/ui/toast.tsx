@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import { hidePopover, showPopover, supportsPopover } from "../lib/popover.ts";
 import { readDurationMs } from "../motion/durations.ts";
@@ -45,6 +52,7 @@ export function Toaster() {
   const [expanded, setExpanded] = useState(false);
   const [heights, setHeights] = useState<ReadonlyMap<number, number>>(new Map());
 
+  const newest = records.at(-1)?.id;
   const dialog = records.some((record) => record.action !== undefined) ? modal : null;
 
   useLayoutEffect(() => {
@@ -53,18 +61,25 @@ export function Toaster() {
     return () => host.remove();
   }, [dialog, host]);
 
-  // Re-show the region on each new toast so it sits above any dialog opened since, and wherever it
-  // moved, which hid it.
+  // What had the focus or the pointer on it can go without a `blur` or `pointerleave`.
+  useLayoutEffect(() => {
+    if (regionRef.current?.matches(":hover, :focus-within") !== true) {
+      setExpanded(false);
+    }
+  }, [records.length, dialog]);
+
+  // Re-show the region on each new toast and over each dialog that opens, so it sits on top, and
+  // wherever it moved, which hid it.
   useLayoutEffect(() => {
     const region = regionRef.current;
 
-    if (region === null || !supportsPopover(region) || records.length === 0) {
+    if (region === null || !supportsPopover(region) || newest === undefined) {
       return;
     }
 
     hidePopover(region);
     showPopover(region);
-  }, [records.length, dialog]);
+  }, [newest, modal, dialog]);
 
   const newestFirst = [...records].reverse();
   const live = newestFirst.filter((record) => !record.closing);
@@ -83,6 +98,19 @@ export function Toaster() {
     });
   };
 
+  // React takes a key pressed here to the app, past the dialog the region is in, whose own Escape
+  // and Tab then wouldn't work.
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (dialog === null || !(event.key === "Escape" || event.key === "Tab")) {
+      return;
+    }
+
+    if (!dialog.dispatchEvent(new KeyboardEvent("keydown", event.nativeEvent))) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
   const region = (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- expand the stack when its controls gain focus or the pointer enters
     <section
@@ -93,6 +121,7 @@ export function Toaster() {
       data-expanded={expanded || undefined}
       onPointerEnter={() => setExpanded(true)}
       onPointerLeave={() => setExpanded(false)}
+      onKeyDown={onKeyDown}
       onFocus={() => setExpanded(true)}
       onBlur={(event) => {
         if (!(

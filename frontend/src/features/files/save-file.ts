@@ -121,6 +121,8 @@ async function fetchAndShare(url: string, filename: string): Promise<void> {
   let waiting: number | null = null;
 
   const sayItsComing = () => {
+    clearTimeout(slow);
+
     if (!toastSnapshot().some((record) => record.id === waiting && !record.closing)) {
       waiting = toast({ title: `Getting ${label}`, persist: true });
     }
