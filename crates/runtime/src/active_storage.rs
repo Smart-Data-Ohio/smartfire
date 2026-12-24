@@ -531,7 +531,7 @@ impl DerivativeFailures {
         }
     }
 
-    /// Only what the file itself caused counts, so a full disk doesn't.
+    /// Only errors from reading the file's image or video count, not ones from the storage.
     fn record(&self, key: DerivativeKey, error: &campfire_storage::Error, now: std::time::Instant) {
         use campfire_storage::Error::{ImageTooLarge, Preview, Vips};
         if !matches!(error, ImageTooLarge(..) | Preview(_) | Vips(_)) {
