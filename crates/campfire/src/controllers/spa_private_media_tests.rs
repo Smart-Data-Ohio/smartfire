@@ -461,3 +461,100 @@ async fn private_poll_media_cannot_be_reattached_after_deletion_or_while_purge_i
         StatusCode::NOT_FOUND
     );
 }
+
+/// The links to a profile picture's stored file: the original's and its resized copy's.
+#[tokio::test]
+async fn profile_picture_files_answer_signed_in_requests_only() {
+    use crate::controllers::presenters::attachments::{Record, attach, attached_blob};
+    let a = app(true).await.expect("restored default seed");
+    let png: &[u8] = include_bytes!("../../../../fixtures/files/workspace_icons/square_64.png");
+    let staged = a
+        .booted
+        .app
+        .storage
+        .stage_bytes(
+            png,
+            campfire_storage::Filename::new("me.png"),
+            Some("image/png"),
+        )
+        .unwrap();
+    a.db()
+        .write(move |tx| {
+            attach(tx, Record::user(KEVIN), "avatar", staged)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let blob = a
+        .db()
+        .read(|conn| attached_blob(conn, "User", KEVIN, "avatar"))
+        .await
+        .unwrap()
+        .unwrap();
+    let verifier = &*a.booted.app.storage.verifier;
+    let expires_at = a.booted.app.clock.now() + jiff::SignedDuration::from_secs(300);
+    let variation = campfire_storage::Variation::resize_to_limit(32, 32, Some("png"));
+    let redirects = [
+        campfire_storage::paths::blob_redirect_path(verifier, &blob, None),
+        campfire_storage::paths::representation_redirect_path(verifier, &blob, &variation),
+    ];
+    let mut files = vec![
+        campfire_storage::paths::blob_proxy_path(verifier, &blob, None),
+        campfire_storage::paths::representation_proxy_path(verifier, &blob, &variation),
+        a.booted.app.storage.service.url_path(
+            verifier,
+            &blob.key,
+            Some(expires_at),
+            &blob.filename,
+            Some("image/png"),
+            "inline",
+        ),
+    ];
+
+    let mut member = a.sign_in(DAVID).await;
+    let mut anonymous = a.anonymous();
+    for path in &redirects {
+        let redirect = member.send(get(path)).await;
+        assert_eq!(redirect.status, StatusCode::FOUND, "{path}");
+        assert_eq!(
+            redirect.header("cache-control"),
+            Some("max-age=300, private")
+        );
+        files.push(
+            redirect
+                .location()
+                .unwrap()
+                .strip_prefix("http://campfire.test")
+                .unwrap()
+                .to_owned(),
+        );
+        assert_eq!(
+            anonymous.send(get(path)).await.status,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    for path in &files {
+        let shown = member.send(get(path)).await;
+        assert_eq!(shown.status, StatusCode::OK, "{path}");
+        let cached = shown.header("cache-control").unwrap();
+        assert!(
+            cached.contains("max-age") && cached.contains("private") && !cached.contains("public"),
+            "{path}: {cached}"
+        );
+        assert_eq!(
+            anonymous.send(get(path)).await.status,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+}
+
+/// The workspace's own logo stays open to signed-out pages, notifications and shared caches.
+#[tokio::test]
+async fn the_workspace_logo_needs_no_session() {
+    let a = app(true).await.expect("restored default seed");
+    let logo = a.anonymous().send(get("/account/logo")).await;
+    assert_eq!(logo.status, StatusCode::OK);
+    assert!(logo.header("cache-control").unwrap().contains("public"));
+}

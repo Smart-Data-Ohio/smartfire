@@ -495,6 +495,12 @@ impl Ctx {
         Ok(limit.exceeded(self.kit.rate_limits(), &by, now))
     }
 
+    /// Takes back a request `rate_limited` counted under `by`, for a limit on failures only.
+    pub fn refund_rate_limit(&mut self, limit: &RateLimit, by: &str) {
+        let now = self.now();
+        limit.refund(self.kit.rate_limits(), by, now);
+    }
+
     /// `rate_limit` with the default `with:` (`raise ActionController::TooManyRequests`, a 429).
     pub fn rate_limit(&mut self, limit: &RateLimit) -> Result<()> {
         if self.rate_limited(limit, None)? {

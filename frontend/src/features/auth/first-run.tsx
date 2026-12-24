@@ -22,6 +22,9 @@ const TITLE = "Set up Smartfire";
 
 const AVATAR_LABEL = "Add your avatar";
 
+const SETUP_CODE_HINT =
+  "It's in the server's log, unless you set your own in SMARTFIRE_SETUP_CODE.";
+
 type Opening =
   | { readonly status: "loading" }
   | { readonly status: "error"; readonly message: string }
@@ -35,8 +38,9 @@ interface FirstRunOpening {
 
 /**
  * `/app/first_run`: first run. A new instance's first account, which administers the workspace: an
- * avatar, a name, an email address and a password. Once the workspace exists the page goes home;
- * setting up signs the administrator in and enters the app.
+ * avatar, a name, an email address and a password, with the setup code that only whoever runs the
+ * server can read. Once the workspace exists the page goes home; setting up signs the administrator
+ * in and enters the app.
  */
 export function FirstRunPage() {
   const titleId = useId();
@@ -121,6 +125,7 @@ function FirstRunForm({ flash }: { readonly flash: SignedOutFlash | null }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [setupCode, setSetupCode] = useState("");
   const [avatar, setAvatar] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -151,7 +156,7 @@ function FirstRunForm({ flash }: { readonly flash: SignedOutFlash | null }) {
     setBusy(true);
     setError("");
     auth
-      .firstRun({ name, emailAddress: email, password }, avatar)
+      .firstRun({ name, emailAddress: email, password, setupCode }, avatar)
       .then(answered, (failure: Error) => refuse(failure.message));
   };
 
@@ -200,6 +205,18 @@ function FirstRunForm({ flash }: { readonly flash: SignedOutFlash | null }) {
           maxLength={72}
           value={password}
           onChange={(event) => setPassword(event.target.value)}
+        />
+        <TextField
+          label="Setup code"
+          hint={SETUP_CODE_HINT}
+          name="setup_code"
+          required
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          data-1p-ignore
+          value={setupCode}
+          onChange={(event) => setSetupCode(event.target.value)}
         />
         <Button
           type="submit"

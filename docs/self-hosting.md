@@ -90,6 +90,36 @@ If you are terminating SSL in some other proxy in front of Smartfire, or aren't 
 docker run --publish 80:80 --env DISABLE_SSL=true ...
 ```
 
+Cookies get the `Secure` flag on every request that came over HTTPS, whichever part of the setup handles
+it: `TLS_DOMAIN`, or a proxy that says so with `X-Forwarded-Proto: https`, `X-Forwarded-Scheme: https` or
+`X-Forwarded-SSL: on`. Plain HTTP keeps working without it.
+
+#### Behind a proxy
+
+Smartfire uses each visitor's address for its rate limits, bans and audit log. With a proxy in front, that
+address comes from the `X-Forwarded-For` header the proxy sets. By default Smartfire believes the header
+from any private or loopback address, so a proxy on the same machine or Docker network, ONCE's
+included, needs no setting. A visitor who connects from a public address is known by that address, whatever
+headers they send.
+
+Set `TRUSTED_PROXIES` to the addresses and networks of your proxies, separated by commas, when the
+default doesn't match your setup:
+
+- People on your local network can reach Smartfire's port without the proxy. To Smartfire they look
+  just like a proxy, so by default they can choose the address they are seen as.
+- Your proxy connects from a public address, as a CDN or a proxy on another host does. By default
+  everyone behind it shares one address.
+
+```sh
+docker run --env TRUSTED_PROXIES=172.18.0.2,203.0.113.0/24 ...
+```
+
+Name every proxy between the visitor and Smartfire. Only these are believed, so an address that is missing
+or wrong makes all visitors look like the proxy. Smartfire doesn't start if it can't read the value. Without
+`TRUSTED_PROXIES`, a Smartfire that handles its own SSL (`TLS_DOMAIN`) replaces the headers from everyone;
+`FORWARD_HEADERS` still overrides that. Docker can hand every published connection to the container
+from its own gateway address. Such visitors all share that address, with or without this setting.
+
 #### Error reporting (optional)
 
 To enable error reporting to Sentry in production, supply your DSN in the `SENTRY_DSN` environment variable.
@@ -277,6 +307,17 @@ volumes:
 ### First run
 
 When you start Smartfire for the first time, you'll be guided through creating an admin account.
+The form asks for a setup code, which shows that you run the server. Smartfire writes one to its log each
+time it starts without an account:
+
+```sh
+docker logs smartfire 2>&1 | grep "setup code"
+```
+
+To choose the code yourself, set `SMARTFIRE_SETUP_CODE` to at least 12 characters before you start the
+server. It isn't written to the log. Capitals, spaces and dashes don't matter when you type a code. An
+address gets 10 tries in 3 minutes. Once the account exists, no code is made or asked for, and you
+can remove the variable.
 
 > [!TIP]
 > The email address of this admin account will be shown on the login page so that people who forget their password know who to contact for help.

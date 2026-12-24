@@ -16,7 +16,8 @@ use crate::controllers::presenters::{self, cache_key_with_version};
 /// whenever the template can be found for the request's formats.
 const TEMPLATE_DIGEST: &str = "d500db55e2a67222018ef0156839c3c9";
 
-/// `expires_in 30.minutes, public: true, stale_while_revalidate: 1.week`
+/// `expires_in 30.minutes, stale_while_revalidate: 1.week`: for the browser that asked only, as
+/// the picture needs a session and a shared cache would answer without one.
 const MAX_AGE: u64 = 30 * 60;
 const STALE_WHILE_REVALIDATE: u64 = 7 * 24 * 60 * 60;
 
@@ -51,7 +52,6 @@ pub async fn show(c: &mut Ctx) -> Result {
     c.expires_in(
         MAX_AGE,
         ExpiresIn {
-            public: true,
             stale_while_revalidate: Some(STALE_WHILE_REVALIDATE),
             ..ExpiresIn::default()
         },

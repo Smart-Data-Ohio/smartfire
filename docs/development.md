@@ -33,7 +33,7 @@ SECRET_KEY_BASE_DUMMY=1 DISABLE_SSL=1 HTTP_PORT=3000 TARGET_PORT=3001 \
 ```
 
 Then open http://localhost:3000. On first run you'll be guided through creating your admin
-account, and you can sign in with that account from then on.
+account with the setup code the server prints when it starts (or your own `SMARTFIRE_SETUP_CODE`), and you can sign in with that account from then on.
 
 - `SECRET_KEY_BASE_DUMMY=1` uses a throwaway key; set `SECRET_KEY_BASE` instead to keep sessions
   across restarts.

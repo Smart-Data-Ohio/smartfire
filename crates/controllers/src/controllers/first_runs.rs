@@ -4,14 +4,20 @@
 
 use campfire_api_types::{FirstRunState, FirstRunSubmission};
 use campfire_db::{Account, FirstRun, PasswordDigest, User};
-use campfire_kit::{Ctx, Error, Result, StatusCode, format, halt};
+use campfire_kit::{Ctx, Error, RateLimit, Result, StatusCode, format, halt};
 use campfire_people::controllers::auth::{self, ResponseMode};
 use campfire_runtime::active_storage::upload_limit_bytes;
+use jiff::SignedDuration;
 
 use super::presenters;
 use super::presenters::attachments::{self, Assignment, Record};
 use crate::app::AppCtx;
 use crate::concerns::{self, Before};
+
+/// Tries at the setup code from one address.
+fn setup_code_limit() -> RateLimit {
+    RateLimit::new("first_runs", 10, SignedDuration::from_mins(3))
+}
 
 /// `allow_unauthenticated_access`, `before_action :prevent_repeats`. The setup page is the SPA's
 /// (`/app/first_run`).
@@ -78,6 +84,28 @@ async fn create_json_response(c: &mut Ctx) -> Result {
     } else {
         (auth::body(c).await?, Assignment::Unchanged)
     };
+    // Whoever creates the first account shows that they can read the server's log or environment.
+    if c.rate_limited(&setup_code_limit(), None)? {
+        return auth::field_error(
+            c,
+            StatusCode::TOO_MANY_REQUESTS,
+            "base",
+            "Too many tries. Wait a few minutes and try again.",
+        );
+    }
+    if !c
+        .app()
+        .config
+        .setup_code
+        .matches(body.setup_code.as_deref().unwrap_or_default())
+    {
+        return auth::field_error(
+            c,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "setupCode",
+            "That setup code isn't right. Check the server's log.",
+        );
+    }
     // Only a picture uploaded with the form. A signed blob id needs a signed-in direct upload,
     // and the retained form would only fail on one after creating the account.
     if matches!(avatar, Assignment::Signed(_) | Assignment::Invalid) {

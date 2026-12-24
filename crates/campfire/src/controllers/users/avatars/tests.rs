@@ -37,7 +37,7 @@ async fn signed_default_bot_avatar_serves_retained_bytes_and_headers() {
     assert_eq!(shown.header("content-type"), Some("image/svg+xml"));
     assert_eq!(
         shown.header("cache-control"),
-        Some("max-age=1800, public, stale-while-revalidate=604800")
+        Some("max-age=1800, private, stale-while-revalidate=604800")
     );
     let head = browser.send(Req::new(Method::HEAD, &path)).await;
     assert_eq!(head.status, StatusCode::OK);

@@ -241,6 +241,9 @@ pub(crate) async fn boot_with_integrations(
     let cable = channels::server(deps, cable_config);
 
     let mut kit_config = KitConfig::production(config.disable_ssl);
+    if let Some(proxies) = &config.trusted_proxies {
+        kit_config.proxy.trusted_proxies = proxies.clone();
+    }
     kit_config.error_pages = error_pages();
     kit_config.default_headers = crate::security::default_headers();
     kit_config.content_security_policy = Some(Arc::new(crate::security::content_security_policy(
@@ -641,6 +644,10 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     let Booted {
         app, router, jobs, ..
     } = boot(config).await?;
+    if let Some(line) = setup_announcement(&app).await? {
+        // Printed, not logged: it has to show at every RAILS_LOG_LEVEL.
+        println!("{line}");
+    }
 
     let (stopping_tx, stopping) = tokio::sync::watch::channel(false);
     let cable = app.cable.clone();
@@ -668,6 +675,15 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         web_push.shutdown().await;
     }
     Ok(())
+}
+
+/// Where the first account's setup code comes from, while there is no account.
+pub(crate) async fn setup_announcement(app: &App) -> anyhow::Result<Option<String>> {
+    let set_up = app
+        .db
+        .read(|conn| Ok(campfire_db::Account::count(conn)? > 0))
+        .await?;
+    Ok((!set_up).then(|| app.config.setup_code.announcement()))
 }
 
 /// `script/admin/prepare-backup`: `SQLite3::Backup` of the live database, all pages in one step,

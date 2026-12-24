@@ -29,8 +29,15 @@ pub struct StaticFile;
 #[derive(Debug, Clone, Copy)]
 pub struct AppContentLength;
 
+/// Marks a request whose response the front server compresses, or decides not to.
+#[derive(Debug, Clone, Copy)]
+pub struct LeaveToFront;
+
 /// The `Rack::Deflater` middleware.
 pub async fn deflater(request: Request, next: Next) -> Response {
+    if request.extensions().get::<LeaveToFront>().is_some() {
+        return next.run(request).await;
+    }
     let accept_encoding = request
         .headers()
         .get(header::ACCEPT_ENCODING)

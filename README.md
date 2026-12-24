@@ -50,7 +50,7 @@ and open http://localhost:3000.
   [docs/rust-port.md](docs/rust-port.md) describes the port's status and verification.
 - Self-hosting the Docker image (`docker build -t smartfire .`): [docs/self-hosting.md](docs/self-hosting.md).
 
-When you start Smartfire for the first time, you'll be guided through a wizard to create an admin account. The email address that you enter for the admin account will be visible on the sign-in page, it's there so that people have someone to contact if they need help with their account. If that bothers you, put in any email address you want and create yourself a new admin account.
+When you start Smartfire for the first time, you'll be guided through a wizard to create an admin account. It asks for the setup code that the server writes to its log while no account exists (or the one you set in `SMARTFIRE_SETUP_CODE`). The email address that you enter for the admin account will be visible on the sign-in page, it's there so that people have someone to contact if they need help with their account. If that bothers you, put in any email address you want and create yourself a new admin account.
 
 ## Deploying
 

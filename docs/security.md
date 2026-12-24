@@ -35,6 +35,23 @@ Production serves HSTS (`max-age=31556952; includeSubDomains`) with its
 HTTPS redirect, unless `DISABLE_SSL` is set (`KitConfig::production` in
 `crates/kit/src/app.rs`).
 
+Cookies carry the `Secure` flag whenever the request came over HTTPS, told by
+the server's own TLS or by a trusted proxy's headers, with or without
+`DISABLE_SSL`. A browser neither sends such a cookie over plain HTTP nor lets a
+plain HTTP page replace it, so someone signed in over HTTPS can't also sign in
+over HTTP on the same host name in that browser. Give the plain HTTP address a
+name of its own if you use both. See
+[behind a proxy](self-hosting.md#behind-a-proxy) for whose headers count.
+
+## Pictures
+
+Profile pictures, initials, bot and agent pictures, profile banners and webhook
+pictures need a signed-in session (or a bot's or agent's own key), at their
+addresses and at the storage addresses those lead to. Browsers keep them for
+themselves; the shared response cache doesn't hold them. The workspace logo,
+the invite picture and the app's own icons stay public, because the signed-out
+pages, email and push notifications show them.
+
 ## Sudo mode
 
 Sensitive actions require the member to have confirmed their identity
@@ -131,6 +148,26 @@ unparseable values fall back to 7). Expired sessions are hidden from
 the sessions page, destroyed on their next request or cable connect,
 and rejected on the next presence heartbeat, so already-open cables
 close within seconds of the timeout.
+
+## Password sign-in limits
+
+An address gets 10 password tries in 3 minutes. An account also takes 100 wrong
+passwords in 15 minutes from all addresses together; after that a password
+sign-in answers 429 until the window ends, even with the right password. One
+address gets about 50 tries in that time, so it can't use the account's limit up
+alone, and 100 guesses don't find a password of any quality. A correct password
+isn't counted. A browser the member has signed in from before (the device cookie
+below) has its own count of 100, so strangers' tries don't keep it out. A new
+password starts a new count, and Google sign-in and sign-in links stay open. An
+address without an account is refused the same way. Counts are kept in memory and end with a
+restart.
+
+## First run
+
+While no account exists, creating the first one takes the setup code from the
+server's log or from `SMARTFIRE_SETUP_CODE`, compared in constant time. An
+address gets 10 tries in 3 minutes. See
+[self-hosting](self-hosting.md#first-run).
 
 ## Sign-in links
 

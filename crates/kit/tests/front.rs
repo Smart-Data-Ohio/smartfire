@@ -312,6 +312,14 @@ async fn echo_headers(ConnectInfo(remote): ConnectInfo<SocketAddr>, request: Req
             request.uri()
         );
     }
+    if request.uri().query() == Some("scheme") {
+        return format!(
+            "ssl={} scheme={} client={}",
+            get("x-forwarded-ssl"),
+            get("x-forwarded-scheme"),
+            get("client-ip")
+        );
+    }
     format!(
         "for={} host={} proto={} forwarded={} start={} peer={}",
         get("x-forwarded-for"),
@@ -519,6 +527,110 @@ async fn forwards_client_addresses() {
     );
     server.stop().await;
     untrusting.stop().await;
+}
+
+/// With TRUSTED_PROXIES only those peers' headers count.
+#[tokio::test]
+async fn only_named_proxies_forward_headers() {
+    let claims = get_request(
+        "/headers",
+        "X-Forwarded-For: 203.0.113.9\r\nX-Forwarded-Host: other.test\r\nX-Forwarded-Proto: https\r\n",
+    );
+    for (proxies, expected) in [
+        (
+            "127.0.0.0/8",
+            "for=203.0.113.9, 127.0.0.1 host=other.test proto=https forwarded=- start=true peer=127.0.0.1",
+        ),
+        (
+            "10.0.0.2",
+            "for=127.0.0.1 host=chat.test proto=http forwarded=- start=true peer=127.0.0.1",
+        ),
+        // A list that doesn't parse names nobody (and keeps the app from starting).
+        (
+            "proxy.internal",
+            "for=127.0.0.1 host=chat.test proto=http forwarded=- start=true peer=127.0.0.1",
+        ),
+    ] {
+        let (app, _) = test_app();
+        let server = Server::start(&[("TRUSTED_PROXIES", proxies)], app).await;
+        let reply = exchange(server.http, &claims).await;
+        assert_eq!(
+            String::from_utf8(reply.body).unwrap(),
+            expected,
+            "{proxies}"
+        );
+        server.stop().await;
+    }
+    let (app, _) = test_app();
+    let server = Server::start(&[("TRUSTED_PROXIES", "10.0.0.2")], app).await;
+    let reply = exchange(
+        server.http,
+        &get_request(
+            "/headers?scheme",
+            "X-Forwarded-Ssl: on\r\nX-Forwarded-Scheme: https\r\nClient-Ip: 203.0.113.9\r\n",
+        ),
+    )
+    .await;
+    assert_eq!(
+        String::from_utf8(reply.body).unwrap(),
+        "ssl=- scheme=- client=-"
+    );
+    server.stop().await;
+}
+
+/// A proxy may say the visitor came over https in any of the ways Rack reads.
+#[tokio::test]
+async fn forwards_https_however_the_proxy_says_it() {
+    let (app, _) = test_app();
+    let server = Server::start(&[], app).await;
+    for (headers, proto) in [
+        ("X-Forwarded-Ssl: on\r\n", "https"),
+        ("X-Forwarded-Scheme: https\r\n", "https"),
+        ("Forwarded: for=203.0.113.9;proto=https\r\n", "https"),
+        ("Forwarded: for=203.0.113.9;proto=http\r\n", "http"),
+        ("", "http"),
+    ] {
+        let reply = exchange(server.http, &get_request("/headers", headers)).await;
+        let body = String::from_utf8(reply.body).unwrap();
+        assert!(
+            body.contains(&format!("proto={proto} ")),
+            "{headers}: {body}"
+        );
+    }
+    server.stop().await;
+}
+
+/// GZIP_COMPRESSION_DISABLE_ON_AUTH covers the app's own compression too.
+#[tokio::test]
+async fn compression_can_leave_signed_in_responses_alone() {
+    let deflating = || {
+        let (app, _) = test_app();
+        app.layer(axum::middleware::from_fn(campfire_kit::deflater::deflater))
+    };
+    let encoding = async |server: &Server, extra: &str| {
+        let extra = format!("Accept-Encoding: gzip\r\n{extra}");
+        let reply = exchange(server.http, &get_request("/page", &extra)).await;
+        assert_eq!(reply.status, 200);
+        reply.get("content-encoding").map(str::to_string)
+    };
+    let gzip = Some("gzip".to_string());
+    let on_auth = Server::start(&[("GZIP_COMPRESSION_DISABLE_ON_AUTH", "true")], deflating()).await;
+    assert_eq!(
+        encoding(&on_auth, "Cookie: session_token=1\r\n").await,
+        None
+    );
+    assert_eq!(
+        encoding(&on_auth, "Authorization: Bearer x\r\n").await,
+        None
+    );
+    assert_eq!(encoding(&on_auth, "").await, gzip);
+    on_auth.stop().await;
+    let default = Server::start(&[], deflating()).await;
+    assert_eq!(
+        encoding(&default, "Cookie: session_token=1\r\n").await,
+        gzip
+    );
+    default.stop().await;
 }
 
 #[tokio::test]

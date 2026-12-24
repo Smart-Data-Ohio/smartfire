@@ -157,14 +157,14 @@ MIGRATING="$(publish "$MIGRATING_TAG" migrating)"
 "$REAL_DOCKER" volume create --driver local -o type=none -o o=bind -o device="$SIM/volume" "$VOLUME" >/dev/null
 jq -n --arg image "$PREVIOUS" --arg host "$HOST" '{name:"sim", host:$host, image:$image,
   autoUpdate:false, disableTLS:true, backup:{}, resources:{},
-  env:{SECRET_KEY_BASE:"x", VAPID_PUBLIC_KEY:"x", VAPID_PRIVATE_KEY:"x", DISABLE_SSL:"true"}}' > "$SIM/once.json"
+  env:{SECRET_KEY_BASE:"x", VAPID_PUBLIC_KEY:"x", VAPID_PRIVATE_KEY:"x", DISABLE_SSL:"true", SMARTFIRE_SETUP_CODE:"simulation-setup-code"}}' > "$SIM/once.json"
 once update "$HOST" --image "$PREVIOUS"; wait_up
 # First run through the app itself, then a few messages.
 jar="$SIM/cookies"
-token="$("$REAL_CURL" -s -c "$jar" -b "$jar" -L http://127.0.0.1:18443/ \
-  | grep -o 'name="authenticity_token" value="[^"]*"' | head -n1 | sed 's/.*value="//; s/"$//')"
-"$REAL_CURL" -s -o /dev/null -c "$jar" -b "$jar" -F "authenticity_token=$token" -F "user[name]=Sim Admin" \
-  -F "user[email_address]=admin@sim.test" -F "user[password]=simulation-password-1" http://127.0.0.1:18443/first_run
+first_run=http://127.0.0.1:18443/api/v1/first_run
+token="$("$REAL_CURL" -s -c "$jar" -b "$jar" "$first_run" | jq -r .csrfToken)"
+"$REAL_CURL" -s -o /dev/null -c "$jar" -b "$jar" -H "X-CSRF-Token: $token" --json '{"name":"Sim Admin",
+  "emailAddress":"admin@sim.test", "password":"simulation-password-1", "setupCode":"simulation-setup-code"}' "$first_run"
 sqlite3 "$(db)" "PRAGMA busy_timeout=5000;
   INSERT INTO messages (client_message_id, created_at, updated_at, creator_id, room_id)
   VALUES ('sim-1','2026-10-06 01:00:00','2026-10-06 01:00:00',1,1), ('sim-2','2026-10-06 01:01:00','2026-10-06 01:01:00',1,1);" >/dev/null

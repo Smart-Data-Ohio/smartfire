@@ -109,8 +109,7 @@ impl RateLimitStore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         counters.expire(now);
-        let exact = Key::Exact(Sha256::digest(key).into());
-        let shared = Key::Shared(within, self.hasher.hash_one(key) % SHARED);
+        let (exact, shared) = self.keys(key, within);
         // A key that began in a shared counter stays there until that window ends.
         let key = if !counters.live.contains_key(&exact)
             && (counters.exact >= self.exact || counters.live.contains_key(&shared))
@@ -129,10 +128,34 @@ impl RateLimitStore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         counters.expire(now);
-        let exact = Key::Exact(Sha256::digest(key).into());
-        let shared = Key::Shared(within, self.hasher.hash_one(key) % SHARED);
+        let (exact, shared) = self.keys(key, within);
         let count = |key| counters.live.get(&key).copied();
         count(exact).or_else(|| count(shared)).unwrap_or(0)
+    }
+
+    /// Takes back one `increment` of `key` whose window is still running.
+    pub fn refund(&self, key: &str, within: SignedDuration, now: Timestamp) {
+        let mut counters = self
+            .counters
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        counters.expire(now);
+        let (exact, shared) = self.keys(key, within);
+        let key = if counters.live.contains_key(&exact) {
+            exact
+        } else {
+            shared
+        };
+        if let Some(count) = counters.live.get_mut(&key) {
+            *count = count.saturating_sub(1);
+        }
+    }
+
+    fn keys(&self, key: &str, within: SignedDuration) -> (Key, Key) {
+        (
+            Key::Exact(Sha256::digest(key).into()),
+            Key::Shared(within, self.hasher.hash_one(key) % SHARED),
+        )
     }
 
     /// `Rails.cache.clear`, for tests.
@@ -219,6 +242,12 @@ impl RateLimit {
         let store = self.store.as_deref().unwrap_or(store);
         store.current(&self.cache_key(by), self.within, now) >= self.to
     }
+
+    /// Takes back a request counted by [`RateLimit::exceeded`], for a limit on failures only.
+    pub fn refund(&self, store: &RateLimitStore, by: &str, now: Timestamp) {
+        let store = self.store.as_deref().unwrap_or(store);
+        store.refund(&self.cache_key(by), self.within, now);
+    }
 }
 
 #[cfg(test)]
@@ -268,6 +297,23 @@ mod tests {
         assert!(limit.exceeded(&store, "10.0.0.1", at(179)));
         assert!(!limit.exceeded(&store, "10.0.0.1", at(180)), "reset");
         assert!(!limit.exceeded(&store, "10.0.0.1", at(181)));
+    }
+
+    #[test]
+    fn a_refunded_request_leaves_room_for_another() {
+        let store = RateLimitStore::new();
+        let limit = RateLimit::new("sessions", 1, SignedDuration::from_mins(3));
+        for second in 0..5 {
+            assert!(!limit.exceeded(&store, "a", at(second)));
+            limit.refund(&store, "a", at(second));
+        }
+        assert!(!limit.exceeded(&store, "a", at(5)));
+        assert!(limit.exceeded(&store, "a", at(6)));
+        // Nothing to take back once the window ended, or for a key that never counted.
+        limit.refund(&store, "a", at(200));
+        limit.refund(&store, "b", at(200));
+        assert!(!limit.exceeded(&store, "a", at(200)));
+        assert!(limit.exceeded(&store, "a", at(201)));
     }
 
     #[test]

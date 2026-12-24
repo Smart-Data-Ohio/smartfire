@@ -20,6 +20,7 @@ use tower::ServiceExt;
 use super::cache::{self, CachedResponse, MemoryCache, Variant};
 use super::compression::{Compression, HeaderMerge};
 use super::config::FrontConfig;
+use crate::request::{self, IpNet};
 
 /// The connection a request came in on.
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +36,10 @@ pub struct Handler {
     compression: Option<Compression>,
     max_request_body: u64,
     forward_headers: bool,
+    trusted_proxies: Option<Vec<IpNet>>,
+    /// GZIP_COMPRESSION_DISABLE_ON_AUTH: the app leaves compression to `compression`, which knows
+    /// which responses to leave alone.
+    only_front_compresses: bool,
     log_requests: bool,
 }
 
@@ -55,18 +60,29 @@ impl Handler {
             }),
             max_request_body: config.max_request_body.max(0) as u64,
             forward_headers: config.forward_headers,
+            trusted_proxies: config.trusted_proxies.clone(),
+            only_front_compresses: config.gzip_compression_disable_on_auth,
             log_requests: config.log_requests,
         }
     }
 
     pub async fn call(self: Arc<Self>, request: Request<Body>, conn: ConnInfo) -> Response<Body> {
-        let log = self.log_requests.then(|| RequestLog::new(&request, &conn));
+        let log = self
+            .log_requests
+            .then(|| RequestLog::new(&request, &conn, self.may_be_proxy(&conn)));
         let mut response = self.compress(request, conn).await;
         suppress_bodiless_headers(&mut response);
         match log {
             Some(log) => log.attach(response),
             None => response,
         }
+    }
+
+    /// Whether the peer may be a proxy: TRUSTED_PROXIES names it, or there is no such list.
+    fn may_be_proxy(&self, conn: &ConnInfo) -> bool {
+        self.trusted_proxies
+            .as_ref()
+            .is_none_or(|nets| request::any_contains(nets, &conn.remote.ip()))
     }
 
     async fn compress(&self, mut request: Request<Body>, conn: ConnInfo) -> Response<Body> {
@@ -176,8 +192,19 @@ impl Handler {
             return too_large();
         };
         as_proxied_http1(&mut request);
-        set_forwarded_headers(&mut request, &conn, self.forward_headers);
+        if !self.may_be_proxy(&conn) {
+            for name in ["x-forwarded-ssl", "x-forwarded-scheme", "client-ip"] {
+                request.headers_mut().remove(name);
+            }
+        }
+        let forward_headers = self.forward_headers && self.may_be_proxy(&conn);
+        set_forwarded_headers(&mut request, &conn, forward_headers);
         request.extensions_mut().insert(ConnectInfo(conn.remote));
+        if self.only_front_compresses {
+            request
+                .extensions_mut()
+                .insert(crate::deflater::LeaveToFront);
+        }
         match self.app.clone().oneshot(request).await {
             Ok(response) => limit.checked(response),
             Err(infallible) => match infallible {},
@@ -353,7 +380,8 @@ fn as_proxied_http1(request: &mut Request<Body>) {
 /// `setXForwarded` over `ProxyRequest.SetXForwarded`: the client's address is appended to
 /// `X-Forwarded-For`, and `X-Forwarded-Host`/`-Proto` name this request's host and scheme. With
 /// FORWARD_HEADERS the client's own `X-Forwarded-*` are kept (it's trusted to be a proxy);
-/// without it they're replaced. `Forwarded` never reaches the app (`Rewrite` drops it).
+/// without it they're replaced. `Forwarded` never reaches the app (`Rewrite` drops it), so https
+/// that a trusted proxy told in any way but `X-Forwarded-Proto` is told in that one.
 fn set_forwarded_headers(request: &mut Request<Body>, conn: &ConnInfo, forward_headers: bool) {
     let headers = request.headers();
     let join = |name| {
@@ -384,6 +412,10 @@ fn set_forwarded_headers(request: &mut Request<Body>, conn: &ConnInfo, forward_h
             .and_then(|a| HeaderValue::from_str(a.as_str()).ok())
     });
 
+    let https = conn.tls
+        || (forward_headers
+            && request::scheme_is_https(headers, &axum::http::Uri::from_static("/")));
+
     let client = conn.remote.ip().to_canonical().to_string();
     let forwarded_for = if prior_for.is_empty() {
         client
@@ -401,7 +433,7 @@ fn set_forwarded_headers(request: &mut Request<Body>, conn: &ConnInfo, forward_h
     };
     headers.insert(
         "x-forwarded-proto",
-        HeaderValue::from_static(if conn.tls { "https" } else { "http" }),
+        HeaderValue::from_static(if https { "https" } else { "http" }),
     );
     if forward_headers {
         if let Some(host) = incoming_host {
@@ -514,7 +546,7 @@ struct RequestLog {
 }
 
 impl RequestLog {
-    fn new(request: &Request<Body>, conn: &ConnInfo) -> Self {
+    fn new(request: &Request<Body>, conn: &ConnInfo, may_be_proxy: bool) -> Self {
         let header = |name| {
             request
                 .headers()
@@ -552,7 +584,7 @@ impl RequestLog {
                 },
             ),
             req_content_type: header("content-type"),
-            remote_addr: if forwarded_for.is_empty() {
+            remote_addr: if forwarded_for.is_empty() || !may_be_proxy {
                 conn.remote.to_string()
             } else {
                 forwarded_for
@@ -703,7 +735,7 @@ mod tests {
                 ))
                 .body(Body::empty())
                 .unwrap();
-            let logged = RequestLog::new(&req, &test_conn());
+            let logged = RequestLog::new(&req, &test_conn(), true);
             assert_eq!(logged.path, path);
             assert!(
                 logged.query.is_empty(),
@@ -715,7 +747,10 @@ mod tests {
             .uri("/rooms/1?filter=open")
             .body(Body::empty())
             .unwrap();
-        assert_eq!(RequestLog::new(&normal, &test_conn()).query, "filter=open");
+        assert_eq!(
+            RequestLog::new(&normal, &test_conn(), true).query,
+            "filter=open"
+        );
         for path in [
             "/google/callbacks",
             "/google/callback./x",
