@@ -4,6 +4,30 @@ import { WebSocket, WebSocketServer } from "ws";
 
 const SIGNAL_PATHS = new Set(["/rtc", "/rtc/v1"]);
 const VALIDATE_PATHS = new Set(["/rtc/validate", "/rtc/v1/validate"]);
+// What the front end's LiveKit client sends, joining or reconnecting: `createConnectionParams` for
+// /rtc and `createJoinRequestConnectionParams` for /rtc/v1 (src/api/SignalClient.ts, 2.22.3; compare
+// them when upgrading it). LiveKit reads more than these, and some, such as `publish`, change the
+// participant's identity, by which Smartfire mutes and removes them. An encoded `join_request` has
+// no field for the identity.
+const FORWARDED_PARAMS = new Set([
+  "access_token",
+  "adaptive_stream",
+  "auto_subscribe",
+  "browser",
+  "browser_version",
+  "client_protocol",
+  "device_model",
+  "join_request",
+  "network",
+  "os",
+  "os_version",
+  "protocol",
+  "reconnect",
+  "reconnect_reason",
+  "sdk",
+  "sid",
+  "version",
+]);
 const MAX_URL_BYTES = 16_384;
 const MAX_QUERY_BYTES = 8_192;
 const MAX_RESPONSE_BYTES = 16_384;
@@ -250,11 +274,14 @@ export function createGateway(options) {
   }
 
   function livekitRequestTarget(parsed) {
-    // Client input may select an allowed signaling path and query, never the
-    // upstream authority. Assign them separately on the configured origin.
+    // Client input may select an allowed signaling path and the client's own
+    // parameters, never the upstream authority. Assign them separately on the
+    // configured origin.
     const target = new URL(config.internalUrl.origin);
     target.pathname = parsed.pathname;
-    target.search = parsed.search;
+    for (const [name, value] of parsed.searchParams) {
+      if (FORWARDED_PARAMS.has(name)) target.searchParams.append(name, value);
+    }
     return target;
   }
 

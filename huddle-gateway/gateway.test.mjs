@@ -90,6 +90,7 @@ async function createHarness(overrides = {}) {
     leftPosts: [],
     leftStatus: 200,
     upstreamConnections: 0,
+    upstreamUrls: [],
     sendFirstSignal: true,
     upstreamSockets: new Set(),
     removals: [],
@@ -140,6 +141,7 @@ async function createHarness(overrides = {}) {
   const upstreamWss = new WebSocketServer({ noServer: true });
   const livekit = http.createServer(async (request, response) => {
     if (request.method === "GET" && ["/rtc/validate", "/rtc/v1/validate"].includes(new URL(request.url, "http://local").pathname)) {
+      state.upstreamUrls.push(request.url);
       response.writeHead(200, { "content-type": "text/plain" }).end("OK");
       return;
     }
@@ -156,6 +158,7 @@ async function createHarness(overrides = {}) {
     if (!["/rtc", "/rtc/v1"].includes(parsed.pathname)) return socket.destroy();
     upstreamWss.handleUpgrade(request, socket, head, (upstream) => {
       state.upstreamConnections += 1;
+      state.upstreamUrls.push(request.url);
       state.upstreamSockets.add(upstream);
       upstream.once("close", () => state.upstreamSockets.delete(upstream));
       if (state.sendFirstSignal) upstream.send(Buffer.from("first-signal"));
@@ -218,6 +221,42 @@ for (const path of ["/rtc", "/rtc/v1"]) {
     assert.equal(await validation.text(), "This voice room is full\n");
     assert.equal(validation.headers.get("cache-control"), "no-store");
     assert.equal(harness.state.upstreamConnections, 0);
+  });
+}
+
+// The queries livekit-client 2.22.3 builds: /rtc joining and reconnecting, then /rtc/v1.
+const CLIENT_QUERIES = [
+  ["/rtc", {
+    access_token: TOKEN, auto_subscribe: "1", sdk: "js", version: "2.22.3", protocol: "17", client_protocol: "1",
+    device_model: "Pixel 9", os: "Android", os_version: "16", browser: "Chrome", browser_version: "143.0",
+    adaptive_stream: "1", network: "wifi",
+  }],
+  ["/rtc", {
+    access_token: TOKEN, reconnect: "1", sid: "PA_abc123", auto_subscribe: "0", sdk: "js", version: "2.22.3",
+    protocol: "17", client_protocol: "1", reconnect_reason: "2",
+  }],
+  ["/rtc/v1", { access_token: TOKEN, join_request: "CAESBh-LCAAA_w==" }],
+];
+
+for (const [path, query] of CLIENT_QUERIES) {
+  test(`forwards the client's own ${path} parameters and no others (${Object.keys(query).length})`, async (t) => {
+    const harness = await createHarness();
+    t.after(() => harness.close());
+    const others = "publish=x&%70ublish=y&attributes=e30%3D&metadata=m&auto_subscribe_data_track=1&PUBLISH=z&publish";
+    const search = `${others}&${new URLSearchParams(query)}&${others}`;
+
+    const result = await websocketAttempt(`ws://127.0.0.1:${harness.gatewayPort}${path}?${search}`);
+    assert.equal(result.status, 101);
+    result.socket.terminate();
+    const validation = await fetch(`http://127.0.0.1:${harness.gatewayPort}${path}/validate?${search}`);
+    assert.equal(validation.status, 200);
+
+    assert.equal(harness.state.upstreamUrls.length, 2);
+    for (const [index, url] of harness.state.upstreamUrls.entries()) {
+      const forwarded = new URL(url, "http://local");
+      assert.equal(forwarded.pathname, index === 0 ? path : `${path}/validate`);
+      assert.deepEqual([...forwarded.searchParams], Object.entries(query));
+    }
   });
 }
 
