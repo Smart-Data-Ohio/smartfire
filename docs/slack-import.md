@@ -78,6 +78,8 @@ If your Slack account uses a different email address than your Smartfire account
 
 **Undo import** removes only the records that run created: rooms, threads, messages, reactions, pins, and import coverage rows. Pre-existing rooms, matched accounts, your notes room, and rooms or threads that gained newer activity after the import stay intact. Undoing a run clears its coverage rows so those channels or DMs reappear in the modal.
 
+A channel import stops when the administrator who started it is deactivated or loses the administrator role, and a direct message import stops when its owner is deactivated. The run is then marked as cancelled with the reason. An administrator can undo it or start a new import.
+
 After migration, click **Remove Slack credentials** on `/app/admin/slack` to delete the app credentials and disconnect every member. Individual members can also click **Disconnect Slack** at any time. Imported history and run history stay intact.
 
 ## Troubleshooting

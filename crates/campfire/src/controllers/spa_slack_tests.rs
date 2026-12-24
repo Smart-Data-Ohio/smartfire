@@ -4032,6 +4032,47 @@ mod modal {
     }
 
     #[tokio::test]
+    async fn slack_import_stops_with_its_administrator_and_another_one_can_undo_it() {
+        let Some((a, _server, _clock)) = fixture(closed_channel_member_routes()).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let started: api::SlackRunChange = spa(
+            &mut admin,
+            Method::POST,
+            START_ADMIN,
+            json!({"scanId":catalog["scanId"],"includePrivate":true,"channels":[
+                {"conversationId":"CPRIVATE","action":"create","name":"First"},
+                {"conversationId":"COTHER","action":"create","name":"Second"}
+            ]}),
+        )
+        .await;
+        let id = started.run.id;
+        let mut under_way = import_step(&a, id, Some(Duration::ZERO)).await;
+        while under_way.stats["counts"]["rooms_created"] != 1 {
+            assert_eq!(under_way.status, "running", "{:?}", under_way.error);
+            under_way = import_step(&a, id, Some(Duration::ZERO)).await;
+        }
+        a.db()
+            .write(|tx| {
+                tx.conn()
+                    .execute("UPDATE users SET role=0 WHERE id=?", [DAVID])?;
+                tx.conn()
+                    .execute("UPDATE users SET role=1 WHERE id=?", [JASON])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let stopped = import_step(&a, id, None).await;
+        assert_eq!(stopped.status, "cancelled");
+        assert_eq!(stopped.stats["counts"]["rooms_created"], 1);
+        let mut other = a.sign_in(JASON).await;
+        undo_channels(&a, &mut other, id).await;
+    }
+
+    #[tokio::test]
     async fn slack_repeat_import_leaves_out_someone_added_by_hand_and_then_removed() {
         let Some((a, _server, _clock)) = fixture(closed_channel_member_routes()).await else {
             return;

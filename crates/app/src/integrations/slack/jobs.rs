@@ -94,6 +94,9 @@ where
             let Some(mut run) = SlackImport::find(tx.conn(), id)? else {
                 return Ok(None);
             };
+            if run.cancellable() && SlackImport::cancel_without_permission(tx, &run)? {
+                return Ok(None);
+            }
             if run.status == "queued" {
                 if !SlackImport::claim_running(tx, id)? {
                     SlackImport::clear_pending_step_job(tx, id)?;

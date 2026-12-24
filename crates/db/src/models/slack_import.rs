@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::sql::{query_all, query_one};
-use crate::{CachedStatements, Error, Errors, Event, Job, Result, Timestamp, Tx};
+use crate::{CachedStatements, Error, Errors, Event, Job, Result, Timestamp, Tx, User};
 
 pub const STALE_HEARTBEAT: SignedDuration = SignedDuration::from_secs(300);
 pub const ISSUE_CAP: i64 = 1000;
@@ -341,6 +341,27 @@ impl SlackImport {
         Ok(changed)
     }
 
+    /// Cancels a queued or running import once the member who started it may no longer run it: an
+    /// account that isn't active, or for a workspace import, one that isn't an administrator.
+    /// Returns whether it was cancelled.
+    pub fn cancel_without_permission(tx: &mut Tx<'_>, run: &Self) -> Result<bool> {
+        let starter = User::find_by_id(tx.conn(), run.user_id)?.filter(User::is_active);
+        let reason = match starter {
+            None => "Stopped because the account that started this import is no longer active",
+            Some(user) if run.kind == "workspace" && !user.is_administrator() => {
+                "Stopped because the member who started this import is no longer an administrator"
+            }
+            Some(_) => return Ok(false),
+        };
+        if Self::cancel(tx, run.id)? {
+            tx.conn().execute(
+                "UPDATE slack_imports SET error = ? WHERE id = ?",
+                params![reason, run.id],
+            )?;
+        }
+        Ok(true)
+    }
+
     pub fn mark_failed(tx: &mut Tx<'_>, id: i64, message: &str) -> Result<()> {
         require_transaction(tx)?;
         tx.conn().execute("UPDATE slack_imports SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ?", params![message, tx.now(), tx.now(), id])?;
@@ -398,7 +419,7 @@ impl SlackImport {
             } else {
                 let name: String =
                     conn.query_row("SELECT * FROM users WHERE id = ?", [later.user_id], |r| {
-                        Ok(crate::User::from_row(r)?.display_name().to_owned())
+                        Ok(User::from_row(r)?.display_name().to_owned())
                     })?;
                 format!(
                     "A later import by {name} also imported some of these conversations. It has to be undone first; ask them or an administrator."

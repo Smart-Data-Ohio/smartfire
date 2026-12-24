@@ -169,8 +169,9 @@ async fn slack_sequence_personal_matches_rails_import_undo_reimport_database_row
     compare_sequence(true, "vectors/slack/sequence_personal.json").await;
 }
 /// Imports match an address only once something proves the member owns it. Rails recorded these
-/// rows without that rule, so have an administrator allow the existing member's address.
-fn allow_existing_address(oracle: &mut Value) {
+/// rows without that rule, so have an administrator allow the existing member's address. A
+/// workspace import also runs only while its starter is an administrator; Rails recorded a member.
+fn follow_current_rules(oracle: &mut Value, personal: bool) {
     for phase in ["initial", "imported", "changed", "undone", "reimported"] {
         let Some(users) = oracle
             .get_mut(phase)
@@ -182,12 +183,15 @@ fn allow_existing_address(oracle: &mut Value) {
             if user["name"] == "Existing Kevin" {
                 user["google_email_link_allowed"] = json!(1);
             }
+            if !personal && user["id"] == 1 {
+                user["role"] = json!(1);
+            }
         }
     }
 }
 async fn compare_sequence(personal: bool, path: &'static str) {
     let mut oracle = crate::controllers::presenters::test_support::repo_json(path).clone();
-    allow_existing_address(&mut oracle);
+    follow_current_rules(&mut oracle, personal);
     let (db, crypto, _dir) = setup_sequence().await;
     restore_initial(&db, oracle["initial"].clone()).await;
     assert_eq!(
