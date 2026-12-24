@@ -292,7 +292,7 @@ jobs:
                    or any(result != expected for result in results.values()))
           PY
 
-  # Each shard owns one mock server and runs one browser worker.
+  # Advisory: outside the Frontend gate. Each shard owns its mock servers and browser workers.
   e2e:
     needs: changes
     if: needs.changes.outputs.run == 'true'
