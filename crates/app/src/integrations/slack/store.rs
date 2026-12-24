@@ -260,6 +260,9 @@ const OPEN_UNCONFIRMED: &str =
 
 struct PageDestination {
     room: Option<Room>,
+    /// The members a personal import puts in the room.
+    members: Vec<i64>,
+    /// Who may author, by Slack id. Anyone else on the page gets a historical author.
     users: IndexMap<String, campfire_db::User>,
 }
 
@@ -274,7 +277,12 @@ fn write_page<T>(
         &mut Value,
     ) -> Result<T>,
 ) -> Result<Option<T>> {
-    let Some(PageDestination { room, mut users }) = page_destination(tx, p)? else {
+    let Some(PageDestination {
+        room,
+        members,
+        mut users,
+    }) = page_destination(tx, p)?
+    else {
         return Ok(None);
     };
     let key = mapping_key(p);
@@ -289,7 +297,6 @@ fn write_page<T>(
         )
         .map(Some);
     }
-    let members = mapped_members(&users);
     let run = p.run.clone();
     let mut thread_state = p.state["convo"]["thread_state"].take();
     let result = write(
@@ -328,7 +335,7 @@ fn page_destination(tx: &mut Tx<'_>, p: &mut Progress) -> Result<Option<PageDest
         skip_conversation(tx, p, Some(OPEN_UNCONFIRMED))?;
         return Ok(None);
     }
-    let users = if p.personal_modal() {
+    let (members, users) = if p.personal_modal() {
         let Some(mapped) = modal_dm_users(tx, p)? else {
             skip_conversation(tx, p, Some(MAPPING_INVALID))?;
             return Ok(None);
@@ -355,11 +362,33 @@ fn page_destination(tx: &mut Tx<'_>, p: &mut Progress) -> Result<Option<PageDest
             let name = string(&p.entry_mut()["target"]["room_name"]);
             set_modal_dm_room(tx, p, room, &key, name, false, false)?;
         }
-        mapped
+        (members, proven_authors(tx, p, mapped)?)
     } else {
-        convo_users(tx, p)?
+        (Vec::new(), convo_users(tx, p)?)
     };
-    Ok(Some(PageDestination { room, users }))
+    Ok(Some(PageDestination {
+        room,
+        members,
+        users,
+    }))
+}
+
+/// The importing member chooses who is in the room, but that choice alone never puts messages
+/// under another member's name.
+fn proven_authors(
+    tx: &Tx<'_>,
+    p: &Progress,
+    mapped: IndexMap<String, campfire_db::User>,
+) -> Result<IndexMap<String, campfire_db::User>> {
+    let mut authors = IndexMap::new();
+    for (slack_id, user) in mapped {
+        if user.id == p.run.user_id
+            || users::identity_proven(tx.conn(), p.run.slack_workspace_id, &slack_id, user.id)?
+        {
+            authors.insert(slack_id, user);
+        }
+    }
+    Ok(authors)
 }
 
 fn unconfirmed_open_room(p: &Progress, room: &Room) -> bool {

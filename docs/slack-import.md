@@ -47,8 +47,8 @@ Personal imports cover 1:1 DMs, group DMs, and notes to self. Private channels a
 1. **Connect Slack.** Click **Connect Slack** and approve the grant in Slack. Returning from Slack reopens the modal automatically. Connected users skip straight to scanning.
 2. **Scan.** Smartfire scans your 1:1 DMs, group DMs, and notes to self, skipping empty conversations, bot or Slackbot DMs, and conversations with no importable messages in the last 6 months.
 3. **Choose DMs.** Pick a time window: **1 week**, **1 month**, **2 months**, **3 months** (default), or **6 months**.
-   - **1:1 DMs.** Smartfire suggests a match using linked Slack accounts, confirmed email addresses, or names. You can override any match from the dropdown. Unmatched people default to **Not in Smartfire (skip)** and never create placeholder accounts.
-   - **Group DMs.** Smartfire matches each participant you can override individually. The imported Direct room includes only you and the matched Smartfire members. Messages by unmatched people remain visible in history as deactivated authors, and those people are not added to the room. Group DMs with no other matched Smartfire member cannot be selected.
+   - **1:1 DMs.** Smartfire suggests a match using linked Slack accounts, confirmed email addresses, or names. You can override any match from the dropdown. If Smartfire can't confirm that the member you pick is the person in Slack, the DM still imports with both of you in it, but their messages show their Slack name, such as "Kevin (Slack)", instead of the member. A linked Slack account or a confirmed email address confirms a match. If one is missing, ask them to connect Slack before you import. Unmatched people default to **Not in Smartfire (skip)** and never create placeholder accounts.
+   - **Group DMs.** Smartfire matches each participant you can override individually. The imported Direct room includes only you and the matched Smartfire members. Messages by unmatched people remain visible in history as deactivated authors labeled "(Slack)", and those people are not added to the room. Group DMs with no other matched Smartfire member cannot be selected.
    - **Notes to self.** Maps to your canonical Smartfire notes room.
    - **Already imported.** DMs already imported by you or a coworker stay hidden until you check **Show N already imported**. Select them again to catch up on newer messages or extend the imported time window without creating duplicates.
 4. **Import.** Follow live progress, open imported rooms, click **Undo import**, click **Import remaining DMs**, or click **Disconnect Slack**.
@@ -57,7 +57,16 @@ If another member's import is running, your import queues automatically and star
 
 ## Placeholders and claiming
 
-In workspace channel imports, active Slack humans without a Smartfire account become claimable placeholders matched by email. They claim the account by signing in with Google using the same email address (when the domain is allowlisted for Google sign-in), or an administrator can send them the transfer link from their profile. Deleted Slack users, guests, and bots become deactivated authors whose names stay on the history but who cannot sign in.
+A channel import gives a Slack person's history to an existing member only when Smartfire knows that the member owns the Slack email address, or the member has connected that Slack account. Smartfire knows a member owns an address when any of these is true:
+
+- They sign in with Google using that address.
+- They confirmed it by email under **Profile > Email addresses**.
+- An administrator chose **Allow Google sign-in to link** for it, and the member hasn't changed it since.
+- An earlier Slack import created their account with it.
+
+An address typed at sign-up or on the profile page isn't enough. The import then creates a separate placeholder without an email address and adds a warning to the run. The member can connect Slack from their profile to claim the placeholder and its history. To match them during the import instead, confirm the address in one of these ways before you start it.
+
+In workspace channel imports, active Slack humans without a Smartfire account become claimable placeholders with their Slack email address. They claim the account by signing in with Google using the same email address (when the domain is allowlisted for Google sign-in), or an administrator can send them the transfer link from their profile. Deleted Slack users, guests, and bots become deactivated authors whose names stay on the history but who cannot sign in.
 
 If your Slack account uses a different email address than your Smartfire account, add your Slack email under **Profile > Email addresses** and confirm the link in your inbox. Future imports match that email to your account. If an earlier channel import created an unclaimed placeholder for you, confirming the address or connecting Slack transfers the placeholder's history and memberships to your account. If another import or undo is active, wait for it to finish, then confirm again or start your import.
 

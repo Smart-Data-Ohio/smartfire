@@ -68,6 +68,8 @@ account. Google sign-in, Slack import, and inbound mail keep their primary addre
 They match a confirmed secondary by its spelling, ignoring surrounding whitespace and ASCII case.
 If a lookup misses and the claim rules find an address already in use, Google refuses sign-in
 and Slack marks the import failed. Inbound mail treats a sender with a missed lookup as unknown.
+Slack import also requires proof that the member owns the address; see
+[Placeholders and claiming](slack-import.md#placeholders-and-claiming).
 
 A password sign-in through a secondary checks that its linked row still belongs to the member
 when the session is created, including after two-step verification. A password sign-in still

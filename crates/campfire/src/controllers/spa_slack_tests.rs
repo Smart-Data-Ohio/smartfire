@@ -2895,7 +2895,7 @@ mod modal {
                  WHERE r.slack_import_id=? AND r.slack_key LIKE 'GTEAM:%'",
                 [first_id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
             )?;
-            assert_eq!(historical.1, "Former colleague");
+            assert_eq!(historical.1, "Former colleague (Slack)");
             assert_eq!(historical.2, 1);
             let other = item("GOTHER")["target"]["room_id"].as_i64().unwrap();
             assert_ne!(other, group);
@@ -2975,6 +2975,114 @@ mod modal {
         assert!(server.received.lock().unwrap().iter().all(|call| {
             !call.target.contains("DSTAY&oldest=") || call.target.ends_with("limit=10")
         }));
+    }
+
+    /// (author id, author name) of the DM's one message, its reaction's author, and the members.
+    async fn imported_pair(a: &TestApp, run: &SlackImport) -> ((i64, String), i64, Vec<i64>) {
+        let item = run.stats["conversations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "DPAIR")
+            .unwrap();
+        let room = item["target"]["room_id"].as_i64().unwrap();
+        a.db()
+            .read(move |conn| {
+                let author = conn.query_row(
+                    "SELECT u.id,u.name FROM messages m JOIN users u ON u.id=m.creator_id
+                     JOIN slack_import_records r ON r.record_id=m.id AND r.slack_kind='message'
+                     WHERE r.slack_key LIKE 'DPAIR:%'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                let reactor = conn.query_row(
+                    "SELECT b.booster_id FROM boosts b
+                     JOIN slack_import_records r ON r.record_id=b.id AND r.slack_kind='reaction'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                let mut members = Room::find(conn, room)?.user_ids(conn)?;
+                members.sort_unstable();
+                Ok((author, reactor, members))
+            })
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn slack_personal_import_writes_as_a_member_only_when_their_slack_identity_is_proven() {
+        let mut routes = dm_routes("UFIXTURE", "UPEER");
+        let pair_path = history("DPAIR", ONE, false, vec![]).path;
+        routes.retain(|route| route.path != pair_path);
+        let mut message = text_at(RECENT, "UPEER", "A message from the other side");
+        message["reactions"] = json!([{"name":"thumbsup","users":["UPEER"]}]);
+        routes.push(history("DPAIR", ONE, false, vec![message]));
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut browser = a.sign_in(DAVID).await;
+        scan(&mut browser, PERSONAL, json!({})).await;
+        assert_eq!(
+            catalog_finished(&mut browser, PERSONAL).await["status"],
+            "completed"
+        );
+        // Slack has Kevin's address for this person, but nothing shows that Kevin owns it yet.
+        a.db()
+            .write(|tx| {
+                tx.conn().execute(
+                    "UPDATE slack_workspace_users SET email=(SELECT email_address FROM users WHERE id=?)
+                     WHERE slack_user_id='UPEER'",
+                    [KEVIN],
+                )?;
+                tx.conn().execute("DELETE FROM google_identities WHERE user_id=?", [KEVIN])?;
+                tx.conn().execute(
+                    "UPDATE users SET google_email_link_allowed=0 WHERE id=?",
+                    [KEVIN],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let start = async |browser: &mut Browser<'_>| -> i64 {
+            let started: api::SlackRunChange = spa(browser, Method::POST, START_DM, json!({
+                "window":"1m","conversations":[{"conversationId":"DPAIR","userMappings":{"UPEER":KEVIN}}]
+            })).await;
+            started.run.id
+        };
+        let mut both = vec![DAVID, KEVIN];
+        both.sort_unstable();
+
+        let first = start(&mut browser).await;
+        let first_run = drive_import(&a, first).await;
+        assert_eq!(first_run.stats["counts"]["messages"], 1);
+        let (author, reactor, members) = imported_pair(&a, &first_run).await;
+        assert_eq!(author.1, "Kevin (Slack)");
+        assert_ne!(author.0, KEVIN);
+        assert_eq!(reactor, author.0);
+        assert_eq!(members, both, "the chosen member still joins the conversation");
+
+        let again = start(&mut browser).await;
+        let again_run = drive_import(&a, again).await;
+        assert_eq!(again_run.stats["counts"]["messages"], 0);
+        assert_eq!(imported_pair(&a, &again_run).await.0, author);
+        undo(&a, &mut browser, again).await;
+        undo(&a, &mut browser, first).await;
+
+        a.db()
+            .write(|tx| {
+                tx.conn().execute(
+                    "UPDATE users SET google_email_link_allowed=1 WHERE id=?",
+                    [KEVIN],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let proven = start(&mut browser).await;
+        let proven_run = drive_import(&a, proven).await;
+        let (author, reactor, members) = imported_pair(&a, &proven_run).await;
+        assert_eq!((author.0, reactor), (KEVIN, KEVIN));
+        assert_eq!(members, both);
     }
 
     #[tokio::test]
@@ -3822,11 +3930,11 @@ mod modal {
             .read(move |conn| {
                 let run = SlackImport::find(conn, second)?.unwrap();
                 let placeholder =
-                    mapped_id(conn, run.slack_workspace_id, "user", "historical:UHISTORY")?
+                    mapped_id(conn, run.slack_workspace_id, "user", "historical-labeled:UHISTORY")?
                         .unwrap();
                 assert_eq!(
                     campfire_db::User::find(conn, placeholder)?.display_name(),
-                    "Former colleague"
+                    "Former colleague (Slack)"
                 );
                 assert_eq!(conn.query_row(
                 "SELECT count(*) FROM boosts b JOIN slack_import_records r ON r.record_id=b.id
@@ -3850,7 +3958,7 @@ mod modal {
             .read(move |conn| {
                 assert!(campfire_db::User::find_by_id(conn, placeholder)?.is_none());
                 assert_eq!(
-                    mapped_id(conn, workspace, "user", "historical:UHISTORY")?,
+                    mapped_id(conn, workspace, "user", "historical-labeled:UHISTORY")?,
                     None
                 );
                 Ok(())

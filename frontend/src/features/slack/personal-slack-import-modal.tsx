@@ -40,6 +40,7 @@ import {
   shortAgo,
   TIME_WINDOWS,
   takenUserIds,
+  unprovenPeers,
   verifiedMatch,
   windowLabel,
   windowPhrase,
@@ -714,6 +715,7 @@ function DmRow({
   const problem = dmProblem(dm, choice);
   const peer = dm.peers[0];
   const mapped = mappedPeers(choice);
+  const unproven = unprovenPeers(dm, choice);
 
   const pick = (who: SlackCatalogPeer, userId: number | null) =>
     onChange(mapPeer(dm, choice, who.slackUserId, userId));
@@ -778,6 +780,11 @@ function DmRow({
             </p>
           ) : null}
         </div>
+      ) : null}
+      {unproven.length > 0 ? (
+        <p className="slack-row-hint text-muted">
+          {`Smartfire can't confirm the match for ${unproven.map((each) => each.name).join(", ")}, so their messages will show a Slack name, like "${unproven[0]?.name} (Slack)". To confirm it, ask them to connect Slack before you import.`}
+        </p>
       ) : null}
       {problem === null ? null : (
         <p

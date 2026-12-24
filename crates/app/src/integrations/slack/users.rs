@@ -577,11 +577,14 @@ fn email_in_use(key: &str) -> Error {
     ))
 }
 
+/// The author for a Slack person a personal import can't tie to a member. Slack lets people pick
+/// their own display name, so the label says where the name comes from. Earlier imports left
+/// unlabeled authors under `historical:` keys, which stay as they are.
 pub fn import_author(tx: &mut Tx<'_>, run: &SlackImport, key: &str) -> Result<User> {
     if run.kind != "personal" || run.options["modal_workflow"] != true {
         return ensure_author(tx, run, key);
     }
-    let history_key = format!("historical:{key}");
+    let history_key = format!("historical-labeled:{key}");
     if let Some(id) = mapped_id(tx.conn(), run.slack_workspace_id, "user", &history_key)?
         && let Some(user) = User::find_by_id(tx.conn(), id)?
     {
@@ -591,10 +594,6 @@ pub fn import_author(tx: &mut Tx<'_>, run: &SlackImport, key: &str) -> Result<Us
         "SELECT display_name FROM slack_workspace_users WHERE slack_workspace_id=? AND slack_user_id=?",
         params![run.slack_workspace_id, key], |row| row.get(0),
     ).optional()?;
-    placeholder(
-        tx,
-        run,
-        &history_key,
-        name.as_deref().unwrap_or("Slack user"),
-    )
+    let name = name.as_deref().unwrap_or("Slack user");
+    placeholder(tx, run, &history_key, &format!("{name} (Slack)"))
 }

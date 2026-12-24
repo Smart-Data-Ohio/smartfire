@@ -57,7 +57,7 @@ function catalog(): SlackPersonalCatalog {
   };
 }
 
-async function openModal() {
+async function openModal(scan: SlackPersonalCatalog = catalog()) {
   vi.spyOn(slack, "personal").mockResolvedValue({
     teamKnown: true,
     connection: { state: "connected" },
@@ -65,7 +65,7 @@ async function openModal() {
     runs: [],
     activeRun: null,
   });
-  vi.spyOn(slack, "personalCatalog").mockResolvedValue(catalog());
+  vi.spyOn(slack, "personalCatalog").mockResolvedValue(scan);
 
   render(<PersonalSlackImportModal open onOpenChange={() => undefined} />);
 
@@ -179,5 +179,24 @@ describe("PersonalSlackImportModal's time window", () => {
     ).toBeTruthy();
     expect(within(modal).getByRole("button", { name: "Refresh from Slack" })).toBeTruthy();
     expect(within(modal).queryByRole("button", { name: "Show last 6 months" })).toBeNull();
+  });
+});
+
+describe("PersonalSlackImportModal's unconfirmed matches", () => {
+  it("says whose messages will show a Slack name", async () => {
+    const guessed = catalog();
+    const [grace, alan] = guessed.conversations;
+
+    const named = {
+      ...grace!,
+      peers: grace!.peers.map((peer) => ({ ...peer, matchSource: "name", verified: false })),
+    };
+
+    const modal = await openModal({ ...guessed, conversations: [named, alan!] });
+
+    pickWindow(modal, "6 months");
+
+    expect(within(modal).getAllByText(/can't confirm the match for/)).toHaveLength(1);
+    expect(within(modal).getByText(/like "Grace Hopper \(Slack\)"/)).toBeTruthy();
   });
 });
