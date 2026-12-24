@@ -155,11 +155,17 @@ async fn list_sounds(c: &mut Ctx) -> Result {
     reply_library(c, user.id, StatusCode::OK).await
 }
 
-fn own_upload(conn: &Connection, blob_id: i64, user_id: i64) -> campfire_db::Result<bool> {
+/// Whether the blob is an upload of the person's that nothing uses yet.
+pub(crate) fn own_upload(
+    conn: &Connection,
+    blob_id: i64,
+    user_id: i64,
+) -> campfire_db::Result<bool> {
     Ok(conn.query_row_cached(
         "SELECT EXISTS(SELECT 1 FROM active_storage_blobs b WHERE b.id = ?1
          AND json_extract(b.metadata, '$.uploader_id') = ?2
          AND json_extract(b.metadata, '$.notification_sound_owner') IS NULL
+         AND json_extract(b.metadata, '$.scheduled_by') IS NULL
          AND NOT EXISTS (SELECT 1 FROM active_storage_attachments a WHERE a.blob_id = b.id))",
         [blob_id, user_id],
         |row| row.get(0),
@@ -190,6 +196,15 @@ fn claim_own_audio(
 async fn create_sound(c: &mut Ctx) -> Result {
     let user_id = viewer(c).await?.id;
     let input: api::CreateNotificationSound = body(c).await?;
+    let signed_id = input.signed_id.clone();
+    if let Err(error) = add_sound(c, user_id, input).await {
+        crate::soundboard::discard_upload(c, &signed_id, user_id).await;
+        return Err(error);
+    }
+    reply_library(c, user_id, StatusCode::CREATED).await
+}
+
+async fn add_sound(c: &mut Ctx, user_id: i64, input: api::CreateNotificationSound) -> Result<()> {
     let id = campfire_storage::paths::verify_signed_blob_id(
         &*c.app().storage.verifier,
         &input.signed_id,
@@ -205,7 +220,14 @@ async fn create_sound(c: &mut Ctx) -> Result {
     {
         return Err(fail(c, validation("audio", "isn't an uploaded file")));
     }
-    let blob = crate::soundboard::uploaded_audio(c, &input.signed_id).await?;
+    // The write below checks these again; the audio is only read once they hold.
+    let name = input.name.clone();
+    c.app()
+        .db
+        .read(move |conn| NotificationSound::errors(conn, user_id, &name)?.into_result())
+        .await
+        .map_err(db_error)?;
+    let blob = crate::soundboard::uploaded_audio(c, &input.signed_id, user_id).await?;
     c.app()
         .db
         .write(move |tx| {
@@ -224,8 +246,7 @@ async fn create_sound(c: &mut Ctx) -> Result {
             Ok(())
         })
         .await
-        .map_err(db_error)?;
-    reply_library(c, user_id, StatusCode::CREATED).await
+        .map_err(db_error)
 }
 
 fn sound_id(c: &Ctx) -> Result<i64> {

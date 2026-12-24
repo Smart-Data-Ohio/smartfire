@@ -6,10 +6,11 @@ use serde_json::{Value, json};
 
 use super::admin_tests::{app, error, get, parse, write};
 use super::api_tests::Sync;
-use crate::controllers::presenters::test_support::{Browser, DAVID, KEVIN, Req};
+use crate::controllers::presenters::test_support::{Browser, DAVID, KEVIN, Req, TestApp};
 
 const SOUNDS: &str = "/api/v1/settings/notification_sounds";
 const SELECT: &str = "/api/v1/settings/notification_sound";
+const SOUNDBOARD: &str = "/api/v1/admin/soundboard/sounds";
 const MP3: &[u8] = include_bytes!("../../../../test-support/attachments/soundboard/audio.mp3");
 const FLAC: &[u8] = include_bytes!("../../../../test-support/attachments/soundboard/audio.flac");
 
@@ -609,6 +610,186 @@ async fn notification_sound_name_and_library_limits_are_inclusive() {
         error(&reply)["fields"]["base"],
         json!(["notification sound limit reached (limit: 20 sounds)"])
     );
+}
+
+fn stored_files(a: &TestApp) -> usize {
+    fn count(path: &std::path::Path) -> usize {
+        std::fs::read_dir(path)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| if path.is_dir() { count(&path) } else { 1 })
+            .sum()
+    }
+    count(a.booted.app.storage.service.root())
+}
+
+/// Takes every media slot until the returned sender is dropped.
+async fn fill_media_slots() -> tokio::sync::watch::Sender<()> {
+    let (hold, _) = tokio::sync::watch::channel(());
+    let (_, slots) = campfire_runtime::active_storage::media_permits();
+    for _ in 0..slots {
+        let mut held = hold.subscribe();
+        tokio::spawn(campfire_runtime::active_storage::process_media(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let _ = runtime.block_on(held.changed());
+            Ok(())
+        }));
+    }
+    while campfire_runtime::active_storage::media_permits().0 > 0 {
+        tokio::task::yield_now().await;
+    }
+    hold
+}
+
+#[tokio::test]
+async fn audio_is_read_in_a_media_slot_after_the_other_checks() {
+    let Some(a) = app().await else { return };
+    let a = a.without_job_runner().await;
+    let mut david = a.sign_in(DAVID).await;
+    let ding = upload(&mut david, MP3, "ding.mp3", "audio/mpeg").await;
+    let unnamed = upload(&mut david, MP3, "unnamed.mp3", "audio/mpeg").await;
+    let slots = fill_media_slots().await;
+
+    for path in [SOUNDS, SOUNDBOARD] {
+        let input = json!({"name": " ", "signedId": unnamed});
+        let refused = write(&mut david, Method::POST, path, input);
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(20), refused)
+            .await
+            .expect("a refusal that doesn't wait for a media slot");
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(error(&reply)["fields"]["name"].is_array());
+    }
+    let create = write(
+        &mut david,
+        Method::POST,
+        SOUNDS,
+        json!({"name": "Ding", "signedId": ding}),
+    );
+    tokio::pin!(create);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(300), &mut create)
+            .await
+            .is_err()
+    );
+    drop(slots);
+    assert_eq!(create.await.status, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn a_refused_sound_leaves_no_upload_behind() {
+    use campfire_storage::Blob;
+    let Some(a) = app().await else { return };
+    let a = a.without_job_runner().await;
+    let mut david = a.sign_in(DAVID).await;
+    let (files, blobs) = (stored_files(&a), blob_count(&a).await);
+    for path in [SOUNDS, SOUNDBOARD] {
+        for (bytes, name) in [(FLAC, "Flac"), (MP3, "")] {
+            let signed_id = upload(&mut david, bytes, "sound", "audio/mpeg").await;
+            let input = json!({"name": name, "signedId": signed_id});
+            let reply = write(&mut david, Method::POST, path, input).await;
+            assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+            purge_queued(&a).await;
+            assert_eq!(stored_files(&a), files, "{path} {name:?}");
+            assert_eq!(blob_count(&a).await, blobs);
+        }
+    }
+
+    // An upload someone else made, or a message already shows, isn't theirs to discard.
+    let mut kevin = a.sign_in(KEVIN).await;
+    let kevins = upload(&mut kevin, FLAC, "kevin.flac", "audio/flac").await;
+    let posted = upload(&mut david, FLAC, "posted.flac", "audio/flac").await;
+    let message = json!({"clientMessageId": "posted-flac", "attachmentSignedIds": [posted]});
+    let room = format!(
+        "/api/v1/rooms/{}/messages",
+        crate::controllers::presenters::test_support::ALL_TALK
+    );
+    let reply = write(&mut david, Method::POST, &room, message).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+    for signed_id in [kevins, posted] {
+        for path in [SOUNDS, SOUNDBOARD] {
+            let input = json!({"name": "Theirs", "signedId": signed_id});
+            let reply = write(&mut david, Method::POST, path, input).await;
+            assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        purge_queued(&a).await;
+        let app = &a.booted.app;
+        let id = campfire_storage::paths::verify_signed_blob_id(
+            &*app.storage.verifier,
+            &signed_id,
+            app.clock.now(),
+        )
+        .unwrap();
+        let blob = a
+            .db()
+            .read(move |conn| Ok(Blob::find(conn, id).unwrap()))
+            .await
+            .unwrap()
+            .expect("the upload to stay");
+        assert!(app.storage.path_for(&blob).exists());
+    }
+}
+
+async fn blob_count(a: &TestApp) -> i64 {
+    a.db()
+        .read(|conn| {
+            Ok(
+                conn.query_row("SELECT COUNT(*) FROM active_storage_blobs", [], |row| {
+                    row.get(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap()
+}
+
+/// Runs the queued purge jobs.
+async fn purge_queued(a: &TestApp) {
+    let blobs = a
+        .db()
+        .write(|tx| {
+            let blobs = tx
+                .conn()
+                .prepare(
+                    "SELECT json_extract(arguments, '$.blob_id') FROM background_jobs
+                     WHERE job_class = 'ActiveStorage::PurgeJob'",
+                )?
+                .query_map([], |row| row.get::<_, i64>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            tx.conn().execute(
+                "DELETE FROM background_jobs WHERE job_class = 'ActiveStorage::PurgeJob'",
+                [],
+            )?;
+            Ok(blobs)
+        })
+        .await
+        .unwrap();
+    for blob in blobs {
+        crate::active_storage::purge(&a.booted.app, blob)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn audio_checks_are_limited_per_person() {
+    let Some(a) = app().await else { return };
+    let mut david = a.sign_in(DAVID).await;
+    let mut last = StatusCode::OK;
+    for _ in 0..=100 {
+        let signed_id = upload(&mut david, b"no", "no.mp3", "audio/mpeg").await;
+        let input = json!({"name": "No", "signedId": signed_id});
+        let reply = write(&mut david, Method::POST, SOUNDS, input).await;
+        assert_ne!(last, StatusCode::TOO_MANY_REQUESTS);
+        last = reply.status;
+        if last == StatusCode::TOO_MANY_REQUESTS {
+            assert_eq!(reply.header("retry-after"), Some("3600"));
+        }
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    let mut kevin = a.sign_in(KEVIN).await;
+    create(&mut kevin, "Ding").await;
 }
 
 #[tokio::test]

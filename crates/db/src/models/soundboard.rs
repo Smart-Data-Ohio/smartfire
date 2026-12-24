@@ -112,6 +112,18 @@ impl SoundboardSound {
         })
     }
 
+    /// What's wrong with adding a sound with these normalized values, apart from its audio.
+    pub fn errors(conn: &Connection, values: &SoundboardValues) -> Result<Errors> {
+        let mut errors = values.errors(conn, None)?;
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM soundboard_sounds", [], |row| {
+            row.get(0)
+        })?;
+        if count >= CAPACITY {
+            errors.add("base", "soundboard capacity reached (limit: 48 sounds)");
+        }
+        Ok(errors)
+    }
+
     pub fn create(
         tx: &Tx<'_>,
         uploader_id: i64,
@@ -119,16 +131,8 @@ impl SoundboardSound {
         audio: &AudioFacts,
     ) -> Result<Self> {
         let values = values.normalized();
-        let mut errors = values.errors(tx.conn(), None)?;
+        let mut errors = Self::errors(tx.conn(), &values)?;
         errors.0.extend(audio.errors().0);
-        let count: i64 =
-            tx.conn()
-                .query_row("SELECT COUNT(*) FROM soundboard_sounds", [], |row| {
-                    row.get(0)
-                })?;
-        if count >= CAPACITY {
-            errors.add("base", "soundboard capacity reached (limit: 48 sounds)");
-        }
         errors.into_result()?;
         tx.conn().execute_cached(
             "INSERT INTO soundboard_sounds(name,name_key,emoji,volume,uploader_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
