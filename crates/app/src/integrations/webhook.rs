@@ -19,6 +19,10 @@ use crate::net::http::{self, Body, Endpoint, HttpError, Timeouts};
 pub const ENDPOINT_TIMEOUT: Duration =
     Duration::from_secs(campfire_db::models::webhook::ENDPOINT_TIMEOUT_SECONDS);
 
+/// How long a whole delivery may take, from the name lookup to the end of the reply.
+/// [`ENDPOINT_TIMEOUT`] bounds each wait within it.
+const DELIVERY_DEADLINE: Duration = Duration::from_secs(60);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebhookDelivery {
     /// The webhook's status, or `None` when it timed out.
@@ -73,6 +77,8 @@ pub enum WebhookError {
     InvalidMimeType(String),
     #[error(transparent)]
     Guard(#[from] crate::net::guard::GuardError),
+    #[error("No complete reply within {} seconds", DELIVERY_DEADLINE.as_secs())]
+    Deadline,
 }
 
 /// An unsigned legacy delivery, with the system clock. App jobs use `deliver_signed`.
@@ -94,28 +100,29 @@ pub async fn deliver_signed<F: Fn() -> jiff::Timestamp + Send + Sync>(
     now: F,
     agent: bool,
 ) -> Result<WebhookDelivery, WebhookError> {
-    match post_payload(net, url, payload, |body| {
+    let headers = |body: &[u8]| {
         Ok(rails_compat::webhook::smartfire_headers(
             secret,
             body,
             now(),
         ))
-    })
-    .await
-    {
+    };
+    let failed = |limit: Duration| WebhookDelivery {
+        status: None,
+        reply: WebhookReply::Text(format!(
+            "Failed to respond within {} seconds",
+            limit.as_secs()
+        )),
+    };
+    match post_payload(net, url, payload, headers, true).await {
         Ok(response) => Ok(WebhookDelivery {
             status: Some(response.status),
             reply: reply(response.status, response.content_type, response.body)?,
         }),
         Err(WebhookError::Http(HttpError::OpenTimeout | HttpError::ReadTimeout)) if !agent => {
-            Ok(WebhookDelivery {
-                status: None,
-                reply: WebhookReply::Text(format!(
-                    "Failed to respond within {} seconds",
-                    ENDPOINT_TIMEOUT.as_secs()
-                )),
-            })
+            Ok(failed(ENDPOINT_TIMEOUT))
         }
+        Err(WebhookError::Deadline) if !agent => Ok(failed(DELIVERY_DEADLINE)),
         Err(error) => Err(error),
     }
 }
@@ -138,21 +145,24 @@ const ATTACHMENT_REPLY_LIMIT: usize =
 
 /// `post(payload)` over `Net::HTTP.new(uri.host, uri.port)`: the status, content type and body.
 /// The delivery itself succeeded when the reply is over its limit, so that counts as no reply.
+/// The body is only read when `takes_reply` and it could become a [`reply`].
 pub async fn post_payload<F>(
     net: &Network,
     url: &str,
     payload: String,
     headers: F,
+    takes_reply: bool,
 ) -> Result<Posted, WebhookError>
 where
     F: FnOnce(&[u8]) -> Result<Vec<(&'static str, String)>, WebhookError> + Send,
 {
     let limit = |status, content_type: Option<&str>| {
-        if content_type.is_some_and(|content_type| text_reply(status, content_type)) {
+        let content_type = content_type.filter(|_| takes_reply && success(status))?;
+        Some(if text_reply(status, content_type) {
             TEXT_REPLY_LIMIT
         } else {
             ATTACHMENT_REPLY_LIMIT
-        }
+        })
     };
     let (posted, complete) = exchange_payload(net, url, payload, headers, limit).await?;
     if complete {
@@ -176,7 +186,7 @@ where
     F: FnOnce(&[u8]) -> Result<Vec<(&'static str, String)>, WebhookError> + Send,
 {
     let (posted, complete) =
-        exchange_payload(net, url, payload, headers, |_, _| response_limit).await?;
+        exchange_payload(net, url, payload, headers, |_, _| Some(response_limit)).await?;
     if !complete {
         return Err(WebhookError::Http(HttpError::Http(
             "response body too large".into(),
@@ -186,13 +196,30 @@ where
 }
 
 /// The response, and whether its body was within the limit for its status and content type. The
-/// body is empty when it wasn't.
+/// body is empty when it wasn't, and when there is no limit because nothing uses the body.
 async fn exchange_payload<F>(
     net: &Network,
     url: &str,
     payload: String,
     headers: F,
-    response_limit: impl FnOnce(u16, Option<&str>) -> usize + Send,
+    response_limit: impl FnOnce(u16, Option<&str>) -> Option<usize> + Send,
+) -> Result<(Posted, bool), WebhookError>
+where
+    F: FnOnce(&[u8]) -> Result<Vec<(&'static str, String)>, WebhookError> + Send,
+{
+    let exchange = exchange_payload_unbounded(net, url, payload, headers, response_limit);
+    tokio::time::timeout(DELIVERY_DEADLINE, exchange)
+        .await
+        .map_err(|_| WebhookError::Deadline)?
+}
+
+/// [`exchange_payload`] without its deadline.
+async fn exchange_payload_unbounded<F>(
+    net: &Network,
+    url: &str,
+    payload: String,
+    headers: F,
+    response_limit: impl FnOnce(u16, Option<&str>) -> Option<usize> + Send,
 ) -> Result<(Posted, bool), WebhookError>
 where
     F: FnOnce(&[u8]) -> Result<Vec<(&'static str, String)>, WebhookError> + Send,
@@ -215,7 +242,10 @@ where
         .port
         .and_then(|p| u16::try_from(p).ok())
         .ok_or_else(|| WebhookError::InvalidUrl("invalid port".into()))?;
-    let address = crate::net::guard::resolve_webhook(&*net.resolver, &host).await?;
+    let lookup = crate::net::guard::resolve_webhook(&*net.resolver, &host);
+    let address = tokio::time::timeout(ENDPOINT_TIMEOUT, lookup)
+        .await
+        .map_err(|_| WebhookError::Http(HttpError::OpenTimeout))??;
     let endpoint = Endpoint {
         https,
         host: host.clone(),
@@ -255,13 +285,16 @@ where
         .map_err(WebhookError::Http)?;
     let (status, content_type) = (response.status, response.content_type());
     let headers = response.headers.clone();
-    let (body, complete) = match response
-        .read_body(response_limit(status, content_type.as_deref()))
-        .await
-        .map_err(WebhookError::Http)?
-    {
-        Body::Complete(body) => (body, true),
-        Body::TooLarge => (Vec::new(), false),
+    let (body, complete) = match response_limit(status, content_type.as_deref()) {
+        None => (Vec::new(), true),
+        Some(limit) => match response
+            .read_body(limit)
+            .await
+            .map_err(WebhookError::Http)?
+        {
+            Body::Complete(body) => (body, true),
+            Body::TooLarge => (Vec::new(), false),
+        },
     };
     let posted = Posted {
         status,
@@ -270,6 +303,10 @@ where
         headers,
     };
     Ok((posted, complete))
+}
+
+fn success(status: u16) -> bool {
+    (200..300).contains(&status)
 }
 
 /// Whether a reply is posted as a message body, rather than as an attachment.
@@ -283,7 +320,7 @@ pub fn reply(
     content_type: Option<String>,
     body: Vec<u8>,
 ) -> Result<WebhookReply, WebhookError> {
-    if !(200..300).contains(&status) {
+    if !success(status) {
         return Ok(WebhookReply::None);
     }
     let Some(content_type) = content_type else {
@@ -419,7 +456,8 @@ mod tests {
 
     use super::*;
     use crate::integrations::test_support::{
-        FakeResolver, FakeServer, MappingDialer, Route, network,
+        FakeResolver, FakeServer, MappingDialer, Route, network, on_stepped_clock,
+        stalling_network, trickling_server_with_ready,
     };
 
     fn b64(s: &str) -> Vec<u8> {
@@ -682,9 +720,13 @@ mod tests {
                 dialed: Mutex::new(Vec::new()),
             });
             let net = network(resolver, dialer);
-            let posted = post_payload(&net, "http://bots.example:8080/hook", "{}".into(), |_| {
-                Ok(Vec::new())
-            })
+            let posted = post_payload(
+                &net,
+                "http://bots.example:8080/hook",
+                "{}".into(),
+                |_| Ok(Vec::new()),
+                true,
+            )
             .await
             .unwrap();
             assert_eq!(posted.content_type.as_deref(), kept);
@@ -718,6 +760,7 @@ mod tests {
                         vectors["now"].as_str().unwrap().parse().unwrap(),
                     ))
                 },
+                true,
             )
             .await
             .unwrap();
@@ -940,6 +983,66 @@ mod tests {
         assert!(matches!(
             agent,
             Err(WebhookError::Http(HttpError::ReadTimeout))
+        ));
+    }
+
+    const HOOK: &str = "http://bots.example:8080/hook";
+
+    async fn deliver_to(net: &Network, agent: bool) -> Result<WebhookDelivery, WebhookError> {
+        let now = || jiff::Timestamp::UNIX_EPOCH;
+        let delivery = deliver_signed(net, HOOK, "{}".into(), None, now, agent);
+        on_stepped_clock(delivery).await
+    }
+
+    /// An endpoint that answers with `head` and then a body that never ends, a byte at a time.
+    async fn trickling(head: &'static str) -> Network {
+        let (server, _) = trickling_server_with_ready(head).await;
+        stalling_network(["bots.example"], server)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_delivery_has_a_deadline_for_the_whole_reply() {
+        let net = trickling("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n").await;
+        let started = tokio::time::Instant::now();
+        assert_eq!(
+            deliver_to(&net, false).await.unwrap(),
+            WebhookDelivery {
+                status: None,
+                reply: WebhookReply::Text("Failed to respond within 60 seconds".into())
+            }
+        );
+        assert_eq!(started.elapsed().as_secs(), DELIVERY_DEADLINE.as_secs());
+        assert!(matches!(
+            deliver_to(&net, true).await,
+            Err(WebhookError::Deadline)
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reply_that_cannot_be_posted_is_not_read() {
+        // Reading any of these bodies would take until the deadline.
+        let post = async |net: &Network, takes_reply| {
+            let posted = post_payload(net, HOOK, "{}".into(), |_| Ok(Vec::new()), takes_reply);
+            on_stepped_clock(posted).await.unwrap()
+        };
+        let failed = trickling("HTTP/1.1 500 Oops\r\nContent-Type: text/plain\r\n\r\n").await;
+        assert_eq!(post(&failed, true).await.status, 500);
+        let untyped = trickling("HTTP/1.1 200 OK\r\n\r\n").await;
+        assert_eq!(post(&untyped, true).await.status, 200);
+        let unwanted = trickling("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n").await;
+        assert_eq!(post(&unwanted, false).await.status, 200);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_name_lookup_has_the_endpoint_timeout() {
+        let net = stalling_network([], "127.0.0.1:9".parse().unwrap());
+        assert_eq!(
+            deliver_to(&net, false).await.unwrap().reply,
+            WebhookReply::Text("Failed to respond within 7 seconds".into())
+        );
+        assert!(matches!(
+            deliver_to(&net, true).await,
+            Err(WebhookError::Http(HttpError::OpenTimeout))
         ));
     }
 

@@ -25,7 +25,7 @@ impl campfire_db::Job for Job {
     const CLASS: &'static str = "Agent::McpEventDeliveryJob";
 }
 impl JobKind for Job {
-    const QUEUE: &'static str = crate::queue::WEBHOOKS_QUEUE;
+    const QUEUE: &'static str = crate::queue::MCP_EVENTS_QUEUE;
     fn retry_policy() -> RetryPolicy {
         RetryPolicy::no_retries()
     }
