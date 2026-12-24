@@ -69,7 +69,7 @@ impl Handler {
     pub async fn call(self: Arc<Self>, request: Request<Body>, conn: ConnInfo) -> Response<Body> {
         let log = self
             .log_requests
-            .then(|| RequestLog::new(&request, &conn, self.may_be_proxy(&conn)));
+            .then(|| RequestLog::new(&request, &conn, self.names_visitors(&conn)));
         let mut response = self.compress(request, conn).await;
         suppress_bodiless_headers(&mut response);
         match log {
@@ -78,11 +78,22 @@ impl Handler {
         }
     }
 
-    /// Whether the peer may be a proxy: TRUSTED_PROXIES names it, or there is no such list.
+    /// Whether the peer may be a proxy: TRUSTED_PROXIES names it, or there is no such list. Its
+    /// word on the host and scheme then counts, which only bears on the request it sends.
     fn may_be_proxy(&self, conn: &ConnInfo) -> bool {
         self.trusted_proxies
             .as_ref()
             .is_none_or(|nets| request::any_contains(nets, &conn.remote.ip()))
+    }
+
+    /// Whether the peer's word counts for a visitor's address: TRUSTED_PROXIES names it, or it is
+    /// private or loopback when there is no such list. The app has the same rule.
+    fn names_visitors(&self, conn: &ConnInfo) -> bool {
+        let ip = conn.remote.ip();
+        match &self.trusted_proxies {
+            Some(nets) => request::any_contains(nets, &ip),
+            None => request::any_contains(&request::default_trusted_proxies(), &ip),
+        }
     }
 
     async fn compress(&self, mut request: Request<Body>, conn: ConnInfo) -> Response<Body> {
@@ -546,7 +557,7 @@ struct RequestLog {
 }
 
 impl RequestLog {
-    fn new(request: &Request<Body>, conn: &ConnInfo, may_be_proxy: bool) -> Self {
+    fn new(request: &Request<Body>, conn: &ConnInfo, names_visitors: bool) -> Self {
         let header = |name| {
             request
                 .headers()
@@ -584,7 +595,7 @@ impl RequestLog {
                 },
             ),
             req_content_type: header("content-type"),
-            remote_addr: if forwarded_for.is_empty() || !may_be_proxy {
+            remote_addr: if forwarded_for.is_empty() || !names_visitors {
                 conn.remote.to_string()
             } else {
                 forwarded_for
@@ -716,6 +727,40 @@ mod tests {
         ConnInfo {
             remote: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 12345),
             tls: false,
+        }
+    }
+
+    /// Without TRUSTED_PROXIES the log believes the same peers the app does.
+    #[test]
+    fn request_log_takes_a_visitors_address_from_a_proxy_only() {
+        for (proxies, peer, believed) in [
+            (None, "127.0.0.1", true),
+            (None, "172.18.0.2", true),
+            (None, "::ffff:172.18.0.2", true),
+            (None, "203.0.113.9", false),
+            (Some("203.0.113.9"), "203.0.113.9", true),
+            (Some("203.0.113.9"), "172.18.0.2", false),
+        ] {
+            let config = FrontConfig::from_lookup(|name| {
+                (name == "TRUSTED_PROXIES").then(|| proxies.map(str::to_string))?
+            });
+            let handler = Handler::new(&config, Router::new());
+            let conn = ConnInfo {
+                remote: SocketAddr::new(peer.parse().unwrap(), 12345),
+                tls: false,
+            };
+            let request = Request::builder()
+                .uri("/")
+                .header("x-forwarded-for", "192.0.2.7")
+                .body(Body::empty())
+                .unwrap();
+            let logged = RequestLog::new(&request, &conn, handler.names_visitors(&conn));
+            let expected = if believed {
+                "192.0.2.7".to_string()
+            } else {
+                conn.remote.to_string()
+            };
+            assert_eq!(logged.remote_addr, expected, "{proxies:?} {peer}");
         }
     }
 

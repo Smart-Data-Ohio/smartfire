@@ -108,7 +108,8 @@ default doesn't match your setup:
 - People on your local network can reach Smartfire's port without the proxy. To Smartfire they look
   just like a proxy, so by default they can choose the address they are seen as.
 - Your proxy connects from a public address, as a CDN or a proxy on another host does. By default
-  everyone behind it shares one address.
+  everyone behind it shares one address, and so shares its rate limits and a ban on any one of them.
+  Earlier releases believed such a proxy without this setting, so add it before you upgrade.
 
 ```sh
 docker run --env TRUSTED_PROXIES=172.18.0.2,203.0.113.0/24 ...
