@@ -145,7 +145,12 @@ An address gets 400 tries at join codes in 15 minutes, and a wrong code counts
 as 10, so 40 wrong codes use them up. A form over 2 MiB, such as one with a large
 avatar, has its code checked before the rest is read, and that counts as a try
 too. After that the join page answers 429 until the window ends, and larger forms
-answer 413. Workspace invites carry long random tokens and have no limit.
+answer 413.
+
+All addresses together get 1,000 wrong codes in 15 minutes. When those run out, the
+custom join link answers 429 until the window ends, because a short code can be
+guessed. The generated join link keeps working. The audit log gets one
+`account.join_code.limit` row each time. Workspace invites carry long random tokens and have no limit.
 
 ## New-device sign-in alerts
 

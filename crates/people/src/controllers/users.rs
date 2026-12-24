@@ -14,6 +14,8 @@ pub mod tours;
 use campfire_api_types::{
     InviteRefusal, JoinPage, SignInHelpContact, SignInWorkspace, WorkspaceJoin,
 };
+use campfire_app::account_security;
+use campfire_db::models::audit_log::Context;
 use campfire_db::models::workspace_invite::{InviteState, WorkspaceInvite};
 use campfire_db::{Account, NewUser, User};
 use campfire_kit::{
@@ -379,7 +381,8 @@ async fn verify_join_code(c: &mut Ctx) -> Result<Account> {
 pub enum JoinCode {
     Valid(Box<Account>),
     Wrong,
-    /// The address has used up its tries: the code isn't checked.
+    /// The address has used up its tries, or the workspace its wrong codes: whether the code is
+    /// right isn't said.
     TooMany,
 }
 
@@ -390,6 +393,9 @@ const WRONG_JOIN_CODE_COST: u64 = 10;
 /// person joining makes three).
 const JOIN_CODE_TRIES: u64 = 400;
 const JOIN_CODE_WINDOW: SignedDuration = SignedDuration::from_mins(15);
+/// Per workspace and [`JOIN_CODE_WINDOW`], from all addresses together: 25 addresses' worth. Past
+/// it only the generated code is accepted, which is too long to guess. Its links keep working.
+const WRONG_JOIN_CODES: u64 = 1_000;
 
 async fn check_join_code(c: &Ctx) -> Result<JoinCode> {
     try_join_code(c.kit(), c.request.remote_ip()?, c.param_str("join_code")).await
@@ -399,8 +405,8 @@ async fn check_join_code(c: &Ctx) -> Result<JoinCode> {
 /// `address`. Anything that treats a right code differently from a wrong one has to count here.
 pub async fn try_join_code(kit: &Kit, address: &str, code: Option<&str>) -> Result<JoinCode> {
     let limit = RateLimit::new("users", JOIN_CODE_TRIES, JOIN_CODE_WINDOW).named("join-code");
-    let address = address_key(address);
-    let count = || limit.exceeded(kit.rate_limits(), &address, kit.clock().now());
+    let network = address_key(address);
+    let count = || limit.exceeded(kit.rate_limits(), &network, kit.clock().now());
     if count() {
         return Ok(JoinCode::TooMany);
     }
@@ -412,13 +418,40 @@ pub async fn try_join_code(kit: &Kit, address: &str, code: Option<&str>) -> Resu
         .map_err(Error::internal)?
         // `Current.account.join_code` on nil raises NoMethodError.
         .ok_or_else(|| Error::internal(anyhow::anyhow!("undefined method 'join_code' for nil")))?;
+    let wrong =
+        RateLimit::new("users", WRONG_JOIN_CODES, JOIN_CODE_WINDOW).named("wrong-join-codes");
+    if code != Some(account.join_code.as_str())
+        && wrong.reached(kit.rate_limits(), "workspace", kit.clock().now())
+    {
+        return Ok(JoinCode::TooMany);
+    }
     if code.is_some_and(|code| account.accepts_join_code(code)) {
         return Ok(JoinCode::Valid(Box::new(account)));
     }
     for _ in 1..WRONG_JOIN_CODE_COST {
         count();
     }
+    if wrong.count(kit.rate_limits(), "workspace", kit.clock().now()) == WRONG_JOIN_CODES {
+        record_join_codes_limited(kit, account, address).await?;
+    }
     Ok(JoinCode::Wrong)
+}
+
+/// Tells administrators, in the audit log, that the workspace's limit on wrong join codes was
+/// reached, with the address of the last one.
+async fn record_join_codes_limited(kit: &Kit, account: Account, address: &str) -> Result<()> {
+    tracing::warn!("the workspace's limit on wrong join codes was reached");
+    let context = Context {
+        ip_address: Some(address.to_string()),
+        ..Context::default()
+    };
+    kit.state::<App>()
+        .db
+        .write(move |tx| {
+            account_security::join_codes_limited(tx, &account, WRONG_JOIN_CODES, &context)
+        })
+        .await
+        .map_err(Error::internal)
 }
 
 /// `params.require(:user).permit(:name, :avatar, :email_address, :password)`
