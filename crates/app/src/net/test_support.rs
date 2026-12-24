@@ -60,6 +60,37 @@ impl Resolver for FakeResolver {
     }
 }
 
+/// Answers what its [`FakeResolver`] knows, and never the rest.
+pub struct StallingResolver(pub FakeResolver);
+
+impl Resolver for StallingResolver {
+    fn lookup<'a>(&'a self, host: &'a str) -> BoxFuture<'a, io::Result<Vec<IpAddr>>> {
+        if self.0.answers.lock().unwrap().contains_key(host) {
+            self.0.lookup(host)
+        } else {
+            Box::pin(std::future::pending())
+        }
+    }
+}
+
+/// `hosts` at one public address, which connects to `server`; lookups of other names stall.
+pub fn stalling_network<'a>(
+    hosts: impl IntoIterator<Item = &'a str>,
+    server: SocketAddr,
+) -> Network {
+    let address = "93.184.216.34";
+    let hosts = hosts.into_iter().map(|host| (host, vec![address]));
+    Network {
+        resolver: Arc::new(StallingResolver(FakeResolver::new(hosts))),
+        dialer: Arc::new(MappingDialer {
+            public: HashSet::from([address.parse().unwrap()]),
+            to: server,
+            dialed: Mutex::new(Vec::new()),
+        }),
+        tls: super::tls_config(test_tls_roots()),
+    }
+}
+
 /// Connects the given fake addresses to `to`; every unmapped address is refused.
 pub struct MappingDialer {
     pub public: HashSet<IpAddr>,
@@ -436,6 +467,27 @@ pub fn with_paused_time(
         .expect("paused-time worker panicked outside its test");
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
+    }
+}
+
+/// `future` on a paused clock that moves in small steps and leaves real I/O time to arrive in
+/// between. (An idle runtime's own auto-advance jumps to the next timeout while bytes are still on
+/// their way.) Panics after ten minutes of virtual time.
+pub async fn on_stepped_clock<T>(future: impl std::future::Future<Output = T>) -> T {
+    const STEP: std::time::Duration = std::time::Duration::from_millis(100);
+    let steps = async {
+        for _ in 0..6_000 {
+            for _ in 0..16 {
+                tokio::task::yield_now().await;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            tokio::time::advance(STEP).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        output = future => output,
+        () = steps => panic!("still going after ten virtual minutes"),
     }
 }
 
