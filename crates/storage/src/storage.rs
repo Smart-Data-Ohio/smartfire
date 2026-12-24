@@ -152,32 +152,61 @@ impl Storage {
         self.stage(blob, data)
     }
 
-    /// Messages::Forwarder#copy_attachment_to: checksum-verify the source, upload under a
+    /// Messages::Forwarder#copy_attachment_to: checksum-verify the source, store it under a
     /// fresh key with identify:false, and retain its content type and ordinary metadata.
     /// KLIPY provenance is signed for the new key only if the source was verified.
     pub fn stage_copy(&self, source: &Blob) -> Result<Staged> {
+        let mut copies = self.stage_copies(source, 1)?;
+        Ok(copies.remove(0))
+    }
+
+    /// `count` copies of `source`, for as many messages. The file is read once, to verify it, and
+    /// the copies share its bytes on disk ([`DiskService::link`]).
+    pub fn stage_copies(&self, source: &Blob, count: usize) -> Result<Vec<Staged>> {
         let verified_import =
             crate::klipy::verified_import(&*self.verifier, source, jiff::Timestamp::now());
-        let file = self.open(source)?;
         // Messages::Forwarder#copy_attachment_to stores filename.to_s, not the raw name.
-        let mut blob = NewBlob::unfurl_file(
-            file.path(),
+        let unfurled = NewBlob::unfurl_file(
+            &self.path_for(source),
             Filename::new(source.filename.sanitized()),
             source.content_type.as_deref(),
             self.service.name(),
             false,
-        )?;
-        blob.metadata = source.metadata.clone();
-        if verified_import {
-            blob.metadata.set(
-                crate::klipy::MARK_KEY,
-                Json::String(crate::klipy::import_mark(&*self.verifier, &blob.key)),
-            );
-        } else if let Json::Object(entries) = &mut blob.metadata {
-            entries.retain(|(key, _)| !key.starts_with("klipy_"));
+        )
+        .map_err(|error| match error {
+            Error::Io(error) => crate::disk::missing_file(error),
+            error => error,
+        })?;
+        if source
+            .checksum
+            .as_ref()
+            .is_some_and(|checksum| *checksum != unfurled.checksum)
+        {
+            return Err(Error::Integrity);
         }
-        blob.metadata.set("identified", Json::Bool(true));
-        self.stage(blob, std::fs::File::open(file.path())?)
+        (0..count)
+            .map(|_| {
+                let mut blob = unfurled.clone();
+                blob.key = crate::key::generate_key();
+                blob.metadata = source.metadata.clone();
+                if verified_import {
+                    blob.metadata.set(
+                        crate::klipy::MARK_KEY,
+                        Json::String(crate::klipy::import_mark(&*self.verifier, &blob.key)),
+                    );
+                } else if let Json::Object(entries) = &mut blob.metadata {
+                    entries.retain(|(key, _)| !key.starts_with("klipy_"));
+                }
+                blob.metadata.set("identified", Json::Bool(true));
+                let staged = Staged {
+                    blob,
+                    service: self.service.clone(),
+                    kept: false,
+                };
+                self.service.link(&source.key, &staged.blob.key)?;
+                Ok(staged)
+            })
+            .collect()
     }
 
     fn stage(&self, blob: NewBlob, reader: impl std::io::Read) -> Result<Staged> {

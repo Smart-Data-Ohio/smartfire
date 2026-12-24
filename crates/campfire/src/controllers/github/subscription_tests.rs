@@ -1,75 +1,29 @@
 use super::card_tests::Fresh;
-use crate::{
-    controllers::presenters::test_support::masked_session_token,
-    integrations::github::subscriptions::RepositorySubscription,
-};
-use axum::{
-    body::Body,
-    http::{HeaderMap, Request},
-};
+use super::spa_write_tests::call;
+use crate::integrations::github::subscriptions::RepositorySubscription;
 use serde_json::{Value, json};
-use tower::ServiceExt;
 
-async fn csrf(fresh: &Fresh) -> (String, String) {
-    let response = fresh
-        .router
-        .clone()
-        .oneshot(
-            Request::get("/app/")
-                .header("Host", "example.org")
-                .header("Cookie", &fresh.cookie)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    let raw = response
-        .headers()
-        .get_all("set-cookie")
-        .iter()
-        .find_map(|v| {
-            v.to_str()
-                .ok()?
-                .split(';')
-                .next()?
-                .strip_prefix("_campfire_session=")
-        })
-        .unwrap();
-    let token = masked_session_token(&fresh.app.secrets, raw).unwrap();
-    (format!("{}; _campfire_session={raw}", fresh.cookie), token)
+async fn submit(fresh: &Fresh, method: &str, id: i64, body: Value) -> (u16, Value) {
+    let mut path = "/api/v1/rooms/815/github_subscriptions".to_string();
+    if method != "POST" {
+        path = format!("{path}/{id}");
+    }
+    call(fresh, method, &path, body).await
 }
-async fn request(
-    fresh: &Fresh,
-    method: &str,
-    id: Option<i64>,
-    body: Value,
-) -> (u16, HeaderMap, String) {
-    let (cookie, token) = csrf(fresh).await;
-    let path = format!(
-        "/rooms/815/github_subscriptions{}",
-        if method == "POST" {
-            String::new()
-        } else {
-            id.map(|id| format!("/{id}")).unwrap_or_default()
-        }
-    );
-    let request = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("Host", "example.org")
-        .header("Cookie", cookie)
-        .header("X-CSRF-Token", token)
-        .header("Content-Type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let response = fresh.router.clone().oneshot(request).await.unwrap();
-    let status = response.status().as_u16();
-    let headers = response.headers().clone();
-    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-        .await
-        .unwrap();
-    (status, headers, String::from_utf8(body.to_vec()).unwrap())
+/// The recorded form's fields as `/api/v1` takes them. The form also submitted a blank event.
+fn submission(form: &Value) -> Value {
+    let events = form["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|event| *event != "")
+        .collect::<Vec<_>>();
+    let mut body = json!({"events":events});
+    if form["full_name"].is_string() {
+        body["fullName"] = form["full_name"].clone();
+        body["skipAccessCheck"] = json!(form["skip_access_check"] == "1");
+    }
+    body
 }
 #[tokio::test]
 async fn github_subscription_http_security_rejects_nonmembers_plain_members_direct_deleted_and_cross_room()
@@ -98,11 +52,9 @@ async fn github_subscription_http_security_rejects_nonmembers_plain_members_dire
             .await;
         let id = sub.ok().map(|s| s.id).unwrap_or(9999);
         for method in ["POST", "PATCH", "DELETE"] {
-            let (actual,headers,_)=request(&fresh,method,if method=="POST"{None}else{Some(id)},json!({"github_repository_subscription":{"full_name":"rails/rails","events":["merged"],"skip_access_check":"1"}})).await;
+            let body = json!({"fullName":"rails/rails","events":["merged"],"skipAccessCheck":true});
+            let (actual, _) = submit(&fresh, method, id, body).await;
             assert_eq!(actual, status, "{input} {method}");
-            if status == 403 || input["kind"] == "Rooms::Direct" {
-                assert_eq!(headers.get("content-type").unwrap(), "text/html");
-            }
         }
         assert!(fresh.server.received().is_empty());
     }
@@ -117,14 +69,9 @@ async fn github_subscription_http_security_rejects_nonmembers_plain_members_dire
         .unwrap();
     for method in ["PATCH", "DELETE"] {
         assert_eq!(
-            request(
-                &fresh,
-                method,
-                Some(sub.id),
-                json!({"github_repository_subscription":{"events":["merged"]}})
-            )
-            .await
-            .0,
+            submit(&fresh, method, sub.id, json!({"events":["merged"]}))
+                .await
+                .0,
             404
         );
     }
@@ -132,13 +79,18 @@ async fn github_subscription_http_security_rejects_nonmembers_plain_members_dire
 }
 
 #[tokio::test]
-async fn github_subscription_http_status_flash_token_events_and_membership_match_rails() {
-    use campfire_kit::Crypto;
+async fn github_subscription_http_status_messages_token_events_and_membership_match_rails() {
     let cases: Value = serde_json::from_str(include_str!(
         "../../../../../vectors/github_subscription_http.json"
     ))
     .unwrap();
-    for case in cases.as_array().unwrap() {
+    // The recorded 400s are forms without the fields; the JSON body's fields are typed.
+    for case in cases
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|case| case["status"] != 400)
+    {
         let fresh = Fresh::new(case).await;
         let input = case.clone();
         let ids = fresh
@@ -164,49 +116,33 @@ async fn github_subscription_http_status_flash_token_events_and_membership_match
             .await
             .unwrap();
         let method = case["method"].as_str().unwrap_or("POST");
-        let (status, headers, body) = request(
+        let mut form = case["request_body"]["github_repository_subscription"].clone();
+        if case["name"] == "explicit" {
+            // The form dropped repeated events; the dialog's checkboxes can't repeat one.
+            form["events"] = json!(["opened", "merged"]);
+        }
+        let (status, reply) = submit(
             &fresh,
             method,
-            ids.first().copied(),
-            case["request_body"].clone(),
+            ids.first().copied().unwrap_or_default(),
+            submission(&form),
         )
         .await;
-        assert_eq!(status, case["status"], "{}", case["name"]);
-        assert_eq!(
-            headers.get("location").and_then(|h| h.to_str().ok()),
-            case["location"].as_str(),
-            "{}",
-            case["name"]
-        );
-        assert_eq!(
-            headers.get("content-type").unwrap(),
-            case["content_type"].as_str().unwrap(),
-            "{}",
-            case["name"]
-        );
-        if let Some(expected) = case["body"].as_str() {
-            assert_eq!(body, expected, "{}", case["name"]);
+        // The recorded form redirected with a notice or an alert.
+        let expected = match (&case["flash"]["alert"], case["status"].as_u64().unwrap()) {
+            (Value::String(_), _) => 422,
+            (_, 302) if method == "POST" => 201,
+            (_, 302) => 200,
+            (_, status) => status,
+        };
+        assert_eq!(u64::from(status), expected, "{} {reply}", case["name"]);
+        if case["flash"]["alert"].is_string() {
+            assert_eq!(
+                reply["error"]["message"], case["flash"]["alert"],
+                "{}",
+                case["name"]
+            );
         }
-        let flashes = headers
-            .get_all("set-cookie")
-            .iter()
-            .find_map(|v| {
-                v.to_str()
-                    .ok()?
-                    .split(';')
-                    .next()?
-                    .strip_prefix("_campfire_session=")
-            })
-            .and_then(|raw| {
-                campfire_kit::RailsCrypto::new(fresh.app.secrets.clone()).decrypt_cookie(
-                    "_campfire_session",
-                    &percent_encoding::percent_decode_str(raw).decode_utf8_lossy(),
-                    "2026-01-01T12:00:00Z".parse().unwrap(),
-                )
-            })
-            .and_then(|value| value.get("flash").and_then(|v| v.get("flashes")).cloned())
-            .unwrap_or(json!({}));
-        assert_eq!(flashes, case["flash"], "{}", case["name"]);
         let (rows,bot_member,disconnected)=fresh.app.db.read(|conn| {
    let rows=conn.prepare("SELECT room_id,owner,repo,events,created_by_id,reader_verified FROM github_repository_subscriptions ORDER BY owner,repo")?.query_map([],|r|Ok(json!({"room_id":r.get::<_,i64>(0)?,"owner":r.get::<_,String>(1)?,"repo":r.get::<_,String>(2)?,"events":serde_json::from_str::<Value>(&r.get::<_,String>(3)?).unwrap(),"created_by_id":r.get::<_,Option<i64>>(4)?,"reader_verified":r.get::<_,bool>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
    let bot=conn.query_row("SELECT EXISTS(SELECT 1 FROM memberships WHERE room_id=815 AND user_id IN (SELECT id FROM users WHERE role=2 AND status=0 AND name='GitHub'))",[],|r|r.get::<_,bool>(0))?;

@@ -32,68 +32,6 @@ async fn parity_room_scoped_endpoints_reject_deleted_rooms_even_with_membership(
 }
 
 #[tokio::test]
-async fn parity_inbound_address_rotation_requires_emailable_room_and_admin_or_creator() {
-    let app = app().await;
-    let mut david = app.david();
-    let path = format!("/rooms/{ALL_TALK}/inbound_email_address");
-    for _ in 0..2 {
-        assert_eq!(
-            david.write(Req::new(Method::POST, &path)).await.location(),
-            Some(format!("http://campfire.test/rooms/{ALL_TALK}/edit").as_str())
-        );
-    }
-    assert!(
-        app.db()
-            .read(|conn| Ok(Room::find(conn, ALL_TALK)?.inbound_email_token.is_some()))
-            .await
-            .unwrap()
-    );
-    assert_eq!(
-        david
-            .write(Req::new(
-                Method::POST,
-                &format!("/rooms/{DIRECT_DAVID_JASON}/inbound_email_address")
-            ))
-            .await
-            .status,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        app.sign_in(KEVIN)
-            .await
-            .write(Req::new(Method::POST, &path))
-            .await
-            .status,
-        StatusCode::NOT_FOUND
-    );
-    let id = app
-        .db()
-        .write(|tx| {
-            Ok(Room::create_for(
-                tx,
-                RoomType::Closed,
-                Some("secret"),
-                JASON,
-                &[DAVID, JASON, KEVIN],
-            )?
-            .id)
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        app.sign_in(KEVIN)
-            .await
-            .write(Req::new(
-                Method::POST,
-                &format!("/rooms/{id}/inbound_email_address")
-            ))
-            .await
-            .status,
-        StatusCode::FORBIDDEN
-    );
-}
-
-#[tokio::test]
 async fn parity_plain_leave_keeps_room_and_last_direct_leave_enqueues_destroy() {
     let app = app().await.without_job_runner().await;
     let mut david = app.david();

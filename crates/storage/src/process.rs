@@ -14,29 +14,48 @@ use tempfile::NamedTempFile;
 use crate::content_types::{VIDEO_PREVIEW_ARGUMENTS, ffmpeg_path};
 use crate::marshal::Value;
 use crate::variation::Variation;
-use crate::vips::Image;
+use crate::vips::{Cancellation, Image};
 use crate::{Error, Result};
 
 /// How long ffmpeg may take to draw a preview frame before it's killed. Rails sets no limit, but
 /// a crafted or hour-long video shouldn't hold a processing thread indefinitely.
 pub const FFMPEG_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long libvips may take to transform an image before it's cancelled. Rails sets no limit.
+pub const TRANSFORM_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The largest video frame ffmpeg may decode for a preview: 8K is 35 megapixels, and a decoder
+/// keeps several frames.
+const MAX_VIDEO_FRAME_PIXELS: u64 = 100_000_000;
+
 /// `variation.transform(file)`: `ImageProcessing::Vips.source(file).loader(page: 0)
 /// .convert(format).apply(operations).call`, saved to a tempfile named for the format.
 pub fn transform(input: &Path, variation: &Variation) -> Result<NamedTempFile> {
+    transform_within(input, variation, &Cancellation::new(TRANSFORM_TIMEOUT))
+}
+
+fn transform_within(
+    input: &Path,
+    variation: &Variation,
+    cancel: &Cancellation,
+) -> Result<NamedTempFile> {
     let format = variation.format()?;
     let operations = operations(variation)?;
 
-    let mut image = Image::load_for_processing(input)?;
+    let mut image = Image::load_for_processing(input, cancel)?;
     for (width, height) in operations {
         image = image.resize_to_limit(width, height)?;
     }
+    image.cancel_on(cancel)?;
 
     let output = tempfile::Builder::new()
         .prefix("image_processing")
         .suffix(&format!(".{format}"))
         .tempfile()?;
-    image.write_to_file(output.path())?;
+    image.write_to_file(output.path()).or_else(|error| {
+        cancel.check()?;
+        Err(error)
+    })?;
     Ok(output)
 }
 
@@ -117,6 +136,8 @@ pub fn ffmpeg_exists() -> bool {
 pub fn video_preview(input: &Path) -> Result<Vec<u8>> {
     let mut command = Command::new(ffmpeg_path());
     command
+        .arg("-max_pixels")
+        .arg(MAX_VIDEO_FRAME_PIXELS.to_string())
         .arg("-i")
         .arg(input)
         .args(VIDEO_PREVIEW_ARGUMENTS)
@@ -582,6 +603,91 @@ fn wait_until(child: &mut Child, deadline: Instant) -> std::io::Result<Option<Ex
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vips::StallPhase;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    /// A PNG whose header claims `width` × `height`, with next to no pixels behind it.
+    fn png_header(
+        width: u32,
+        height: u32,
+        color: png::ColorType,
+        depth: png::BitDepth,
+    ) -> NamedTempFile {
+        let file = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
+        let mut encoder = png::Encoder::new(file.as_file(), width, height);
+        encoder.set_color(color);
+        encoder.set_depth(depth);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_chunk(png::chunk::IDAT, &[0x78, 0x01]).unwrap();
+        drop(writer);
+        file
+    }
+
+    fn blank_png(width: u32, height: u32) -> NamedTempFile {
+        let file = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
+        let mut encoder = png::Encoder::new(file.as_file(), width, height);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::One);
+        let pixels = vec![0; (width.div_ceil(8) * height) as usize];
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&pixels).unwrap();
+        writer.finish().unwrap();
+        file
+    }
+
+    #[test]
+    fn images_over_the_decoding_budget_are_refused_from_their_header() {
+        use png::{BitDepth, ColorType};
+        let thumb = Variation::resize_to_limit(1200, 800, Some("png"));
+        for (width, height, color, depth) in [
+            (20_000, 20_000, ColorType::Grayscale, BitDepth::Eight),
+            // Under the pixel budget, but 8 bytes a pixel.
+            (12_000, 12_000, ColorType::Rgba, BitDepth::Sixteen),
+        ] {
+            let file = png_header(width, height, color, depth);
+            assert!(matches!(
+                transform(file.path(), &thumb),
+                Err(Error::ImageTooLarge(w, h)) if (w, h) == (width as i32, height as i32)
+            ));
+        }
+        // A 200 megapixel photo and an A0 scan at 300 dpi.
+        for (width, height) in [(16_320, 12_240), (9_933, 14_043)] {
+            let file = png_header(width, height, ColorType::Rgba, BitDepth::Eight);
+            let cancel = Cancellation::new(TRANSFORM_TIMEOUT);
+            assert!(Image::load_for_processing(file.path(), &cancel).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_transform_stops_at_its_deadline() {
+        let file = blank_png(2_000, 2_000);
+        let thumb = Variation::resize_to_limit(100, 100, Some("png"));
+        let cancel = Cancellation::new(Duration::from_millis(200));
+        let decoding = Arc::new(AtomicBool::new(false));
+        // Holds the decode until the deadline passes.
+        cancel.stall_at(StallPhase::Evaluation, decoding.clone());
+        let error = transform_within(file.path(), &thumb, &cancel).unwrap_err();
+        assert!(decoding.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(error.to_string(), "libvips: image processing cancelled");
+    }
+
+    #[test]
+    fn a_preview_refuses_frames_over_the_budget() {
+        if !ffmpeg_exists() {
+            assert!(std::env::var_os("CI").is_none(), "ffmpeg is missing");
+            return;
+        }
+        assert!(
+            !video_preview(blank_png(1_000, 1_000).path())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(matches!(
+            video_preview(blank_png(12_000, 9_000).path()),
+            Err(Error::Preview(_))
+        ));
+    }
 
     #[test]
     fn output_within_captures_a_quick_child() {

@@ -139,7 +139,11 @@ pub async fn process_attachment_now(app: &App, blob: Blob) -> Result<()> {
                 return Ok(());
             }
         }
-        active_storage::processed_representation(app, blob, thumb).await?;
+        match active_storage::processed_representation(app, blob, thumb).await {
+            // It stays without a thumbnail; another attempt wouldn't change that.
+            Err(error) if active_storage::is_refused(&error) => (),
+            image => drop(image?),
+        }
     }
     Ok(())
 }

@@ -138,7 +138,7 @@ fn direct_routes_build_what_rails_does() {
 
 #[test]
 fn the_table_has_every_route() {
-    assert_eq!(TABLE.len(), 260);
+    assert_eq!(TABLE.len(), 248);
     let status_edit = TABLE
         .iter()
         .find(|r| r.name == Some("edit_user_status"))

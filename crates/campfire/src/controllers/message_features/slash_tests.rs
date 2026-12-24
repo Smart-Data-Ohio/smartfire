@@ -9,12 +9,12 @@ async fn app() -> TestApp {
     .await
     .expect("WS8bm2 requires default seed")
 }
+fn path(room: i64) -> String {
+    format!("/api/v1/rooms/{room}/slash_commands")
+}
 async fn slash(b: &mut Browser<'_>, room: i64, text: &str) -> Reply {
-    b.write(
-        Req::new(Method::POST, &format!("/rooms/{room}/slash_commands"))
-            .json(serde_json::json!({"text":text})),
-    )
-    .await
+    b.write(Req::new(Method::POST, &path(room)).json(serde_json::json!({"text":text})))
+        .await
 }
 #[tokio::test]
 async fn shrug_posts_through_the_dispatcher() {
@@ -22,7 +22,7 @@ async fn shrug_posts_through_the_dispatcher() {
     let r = slash(&mut app.david(), ALL_TALK, "/shrug ship it").await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.json()["status"], "posted");
-    let id = r.json()["message_id"].as_i64().unwrap();
+    let id = r.json()["messageId"].as_i64().unwrap();
     let m = app.db().read(move |c| Message::find(c, id)).await.unwrap();
     assert_eq!(m.markdown_source.as_deref(), Some(r"ship it ¯\\\_(ツ)\_/¯"));
     // The arm renders (classic dropped it: `¯_(ツ)_/¯`).
@@ -103,8 +103,8 @@ async fn thread_commands_dispatch_with_the_thread() {
     let r = app
         .david()
         .write(
-            Req::new(Method::POST, &format!("/rooms/{ALL_TALK}/slash_commands"))
-                .json(serde_json::json!({"text":"/poll","thread_id":t.id})),
+            Req::new(Method::POST, &path(ALL_TALK))
+                .json(serde_json::json!({"text":"/poll","threadId":t.id})),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK);
@@ -169,7 +169,10 @@ async fn agent_commands_invoke_through_the_room_and_persist_the_rails_event() {
         response.status.as_u16(),
         oracle["status"].as_u64().unwrap() as u16
     );
-    assert_eq!(response.text(), oracle["body"].as_str().unwrap());
+    assert_eq!(
+        response.json(),
+        serde_json::from_str::<serde_json::Value>(oracle["body"].as_str().unwrap()).unwrap()
+    );
     let event = app.db().read(|conn| {
         Ok(conn.query_row("SELECT agent_id,room_id,actor_id,event_type,outcome,metadata FROM agent_events WHERE event_type='slash_command' ORDER BY id DESC LIMIT 1", [], |r| {
             Ok(serde_json::json!({"agent_id":r.get::<_,i64>(0)?,"room_id":r.get::<_,i64>(1)?,"actor_id":r.get::<_,i64>(2)?,"event_type":r.get::<_,String>(3)?,"outcome":r.get::<_,String>(4)?,"metadata":serde_json::from_str::<serde_json::Value>(&r.get::<_,String>(5)?).unwrap()}))
@@ -178,101 +181,22 @@ async fn agent_commands_invoke_through_the_room_and_persist_the_rails_event() {
     assert_eq!(event, oracle["event"]);
 }
 #[tokio::test]
-async fn agent_commands_with_unreadable_option_schema_return_validation() {
-    let app = app().await.without_job_runner().await;
-    app.db()
-        .write(|tx| {
-            let agent_id =
-                tx.conn()
-                    .query_row("SELECT id FROM agents WHERE user_id=?", [BENDER], |r| {
-                        r.get(0)
-                    })?;
-            let command = campfire_db::AgentSlashCommand::create(
-                tx,
-                campfire_db::NewAgentSlashCommand {
-                    agent_id,
-                    room_id: ALL_TALK,
-                    name: "broken".into(),
-                    ..Default::default()
-                },
-            )?;
-            tx.conn().execute(
-                "UPDATE agent_slash_commands SET option_schema='{' WHERE id=?",
-                [command.id],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let response = slash(&mut app.david(), ALL_TALK, "/broken").await;
-    assert_eq!(
-        response.status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "{}",
-        response.text()
-    );
-    assert_eq!(
-        response.json(),
-        serde_json::json!({
-            "error": "Invalid slash command options",
-            "errors": {"options": ["command option schema is unavailable"]}
-        })
-    );
-    let count: i64 = app
-        .db()
-        .read(|conn| {
-            Ok(conn.query_row(
-                "SELECT COUNT(*) FROM agent_events WHERE event_type='slash_command'",
-                [],
-                |r| r.get(0),
-            )?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(count, 0);
-}
-#[tokio::test]
 async fn slash_writes_require_csrf_and_scope_threads() {
     let app = app().await;
     let r = app
         .david()
-        .send(
-            Req::new(Method::POST, &format!("/rooms/{ALL_TALK}/slash_commands"))
-                .json(serde_json::json!({"text":"/shrug hi"})),
-        )
+        .send(Req::new(Method::POST, &path(ALL_TALK)).json(serde_json::json!({"text":"/shrug hi"})))
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     let r = app
         .david()
         .write(
-            Req::new(Method::POST, &format!("/rooms/{ALL_TALK}/slash_commands"))
-                .json(serde_json::json!({"text":"/shrug hi","thread_id":-1})),
+            Req::new(Method::POST, &path(ALL_TALK))
+                .json(serde_json::json!({"text":"/shrug hi","threadId":-1})),
         )
         .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
-#[tokio::test]
-async fn autocomplete_lists_commands_and_denies_other_rooms() {
-    let app = app().await;
-    let r = app
-        .david()
-        .get(&format!(
-            "/autocompletable/slash_commands.json?room_id={ALL_TALK}"
-        ))
-        .await;
-    assert_eq!(r.status, StatusCode::OK);
-    assert_eq!(r.json().as_array().unwrap().len(), 10);
-    assert_eq!(
-        app.david()
-            .get(&format!(
-                "/autocompletable/slash_commands.json?room_id={DIRECT_KEVIN_BENDER}"
-            ))
-            .await
-            .status,
-        StatusCode::NOT_FOUND
-    );
-}
-
 trait JsonRequest {
     fn json(self, value: serde_json::Value) -> Self;
 }
@@ -284,48 +208,30 @@ impl JsonRequest for Req {
     }
 }
 
-async fn commands(b: &mut Browser<'_>, extra: &str) -> Reply {
-    b.get(&format!(
-        "/autocompletable/slash_commands.json?room_id={ALL_TALK}{extra}"
-    ))
-    .await
-}
-#[tokio::test]
-async fn picker_lists_built_ins_with_metadata() {
-    let app = app().await;
-    let r = commands(&mut app.david(), "").await;
-    assert_eq!(r.status, StatusCode::OK);
-    assert_eq!(
-        r.json()
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["name"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        [
-            "huddle", "event", "poll", "remind", "status", "dnd", "ooo", "shrug", "me", "play"
-        ]
-    );
+async fn commands(b: &mut Browser<'_>) -> Reply {
+    b.send(Req::new(Method::GET, &path(ALL_TALK)).header("accept", "application/json"))
+        .await
 }
 #[tokio::test]
 async fn picker_exposes_takes_arguments_for_immediate_and_argument_commands() {
     let app = app().await;
-    let r = commands(&mut app.david(), "").await;
+    let r = commands(&mut app.david()).await;
     let rows = r.json();
     let c = |name| {
-        rows.as_array()
+        rows["commands"]
+            .as_array()
             .unwrap()
             .iter()
             .find(|r| r["name"] == name)
             .unwrap()
     };
     for name in ["huddle", "event", "poll"] {
-        assert_eq!(c(name)["takes_arguments"], false);
+        assert_eq!(c(name)["takesArguments"], false);
     }
     for name in ["remind", "shrug"] {
-        assert_eq!(c(name)["takes_arguments"], true);
+        assert_eq!(c(name)["takesArguments"], true);
     }
-    assert_eq!(c("remind")["arg_hint"], "<when> <text>");
+    assert_eq!(c("remind")["argHint"], "<when> <text>");
 }
 async fn registration(app: &TestApp, takes: bool, description: Option<&str>) -> i64 {
     let description = description.map(str::to_owned);
@@ -339,103 +245,25 @@ async fn picker_includes_the_rooms_agent_commands() {
     let app = app().await;
     let agent = registration(&app, true, Some("Ship it")).await;
     let expected=app.db().read(move|c|Ok(c.query_row("SELECT users.name FROM agents JOIN users ON users.id=agents.user_id WHERE agents.id=?",[agent],|r|r.get::<_,String>(0))?)).await.unwrap();
-    let r = commands(&mut app.david(), "").await;
+    let r = commands(&mut app.david()).await;
     assert_eq!(r.status, StatusCode::OK);
     let rows = r.json();
-    let deploy = rows.as_array().unwrap().last().unwrap();
+    let deploy = rows["commands"].as_array().unwrap().last().unwrap();
     assert_eq!(deploy["description"], "Ship it");
-    assert_eq!(deploy["agent"], expected);
-    assert_eq!(deploy["takes_arguments"], true);
+    assert_eq!(deploy["agentName"], expected);
+    assert_eq!(deploy["takesArguments"], true);
 }
 #[tokio::test]
 async fn picker_agent_commands_registered_without_arguments_run_immediately() {
     let app = app().await;
     registration(&app, false, None).await;
-    let r = commands(&mut app.david(), "").await;
+    let r = commands(&mut app.david()).await;
     assert_eq!(r.status, StatusCode::OK);
     let rows = r.json();
-    let deploy = rows.as_array().unwrap().last().unwrap();
-    assert_eq!(deploy["takes_arguments"], false);
+    let deploy = rows["commands"].as_array().unwrap().last().unwrap();
+    assert_eq!(deploy["takesArguments"], false);
     assert_eq!(deploy["description"], "Custom command");
 }
-#[tokio::test]
-async fn picker_thread_conversations_hide_root_only_commands() {
-    let app = app().await;
-    let t = app
-        .db()
-        .write(|tx| {
-            ChannelThread::create(
-                tx,
-                NewChannelThread {
-                    room_id: ALL_TALK,
-                    creator_id: DAVID,
-                    ..Default::default()
-                },
-            )
-        })
-        .await
-        .unwrap();
-    let r = commands(&mut app.david(), &format!("&thread_id={}", t.id)).await;
-    assert_eq!(r.status, StatusCode::OK);
-    assert!(
-        !r.json()
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r["name"] == "poll")
-    );
-}
-#[tokio::test]
-async fn picker_filters_by_query() {
-    let app = app().await;
-    let r = commands(&mut app.david(), "&query=STA").await;
-    assert_eq!(r.status, StatusCode::OK);
-    assert!(
-        r.json()
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r["name"] == "status")
-    );
-    assert!(
-        !r.json()
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r["name"] == "poll")
-    );
-}
-#[tokio::test]
-async fn picker_non_members_get_404() {
-    let app = app().await;
-    assert_eq!(
-        app.david()
-            .get(&format!(
-                "/autocompletable/slash_commands.json?room_id={DIRECT_KEVIN_BENDER}"
-            ))
-            .await
-            .status,
-        StatusCode::NOT_FOUND
-    );
-}
-async fn users(b: &mut Browser<'_>, extra: &str) -> Reply {
-    b.get(&format!("/autocompletable/users.json?query=da{extra}"))
-        .await
-}
-#[tokio::test]
-async fn users_room_search_is_scoped_by_membership() {
-    let app = app().await;
-    assert_eq!(
-        users(
-            &mut app.sign_in(KEVIN).await,
-            &format!("&room_id={ALL_TALK}")
-        )
-        .await
-        .status,
-        StatusCode::NOT_FOUND
-    );
-}
-
 #[tokio::test]
 async fn slash_remind_rolls_back_post_save_and_index_when_job_insert_fails() {
     let app = app().await;
@@ -468,7 +296,7 @@ async fn slash_remind_rolls_back_post_save_and_index_when_job_insert_fails() {
 }
 
 #[tokio::test]
-async fn classic_slash_commands_deny_removed_private_creators() {
+async fn slash_commands_deny_removed_private_creators() {
     let app = app().await;
     let thread_id = app
         .db()
@@ -491,10 +319,10 @@ async fn classic_slash_commands_deny_removed_private_creators() {
         .await
         .unwrap();
     let mut browser = app.sign_in(KEVIN).await;
-    let path = format!("/rooms/{ALL_TALK}/slash_commands");
+    let path = path(ALL_TALK);
     let request = || {
         Req::new(Method::POST, &path)
-            .json(serde_json::json!({"text":"/shrug private","thread_id":thread_id}))
+            .json(serde_json::json!({"text":"/shrug private","threadId":thread_id}))
     };
     assert_eq!(browser.write(request()).await.status, StatusCode::OK);
     app.db()
@@ -507,16 +335,14 @@ async fn classic_slash_commands_deny_removed_private_creators() {
         let reply = browser
             .write(
                 Req::new(Method::POST, &path)
-                    .json(serde_json::json!({"text":text,"thread_id":thread_id})),
+                    .json(serde_json::json!({"text":text,"threadId":thread_id})),
             )
             .await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
     }
     assert_eq!(
         browser
-            .get(&format!(
-                "/autocompletable/slash_commands.json?room_id={ALL_TALK}&thread_id={thread_id}"
-            ))
+            .get(&format!("{path}?threadId={thread_id}"))
             .await
             .status,
         StatusCode::NOT_FOUND

@@ -459,8 +459,14 @@ async fn set_representation(c: &mut Ctx, blob: Blob) -> Result<Blob> {
         Err(campfire_storage::Error::InvalidSignature) => return halt(head(StatusCode::NOT_FOUND)),
         Err(error) => return Err(Error::internal(error)),
     };
-    processed_representation(c.app(), blob, variation).await
+    match processed_representation(c.app(), blob, variation).await {
+        Err(error) if is_refused(&error) => halt(head(StatusCode::UNPROCESSABLE_ENTITY)),
+        image => image,
+    }
 }
+
+/// A variant or preview, by its source blob, that blob's key and its variation's digest.
+type DerivativeKey = (i64, String, Option<String>);
 
 // Only in-flight keys retain a lock. Waiters recheck the database after the leader
 // commits, and a failed or cancelled leader leaves the next request free to retry.
@@ -469,7 +475,7 @@ async fn derivative_lock(blob: &Blob, digest: Option<String>) -> tokio::sync::Ow
         collections::HashMap,
         sync::{Mutex, Weak},
     };
-    type Flights = HashMap<(i64, String, Option<String>), Weak<tokio::sync::Mutex<()>>>;
+    type Flights = HashMap<DerivativeKey, Weak<tokio::sync::Mutex<()>>>;
     static FLIGHTS: LazyLock<Mutex<Flights>> = LazyLock::new(Mutex::default);
     let lock = {
         let mut flights = FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -486,6 +492,97 @@ async fn derivative_lock(blob: &Blob, digest: Option<String>) -> tokio::sync::Ow
     lock.lock_owned().await
 }
 
+/// How often drawing a variant or preview may fail before requests for it are refused, and for
+/// how long after the last failure. Every view asks for a missing one again, and a file that
+/// can't be processed may take its whole deadline to say so.
+const MAX_DERIVATIVE_FAILURES: u32 = 3;
+const DERIVATIVE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+#[derive(Default)]
+struct DerivativeFailures(
+    std::sync::Mutex<std::collections::HashMap<DerivativeKey, (u32, std::time::Instant)>>,
+);
+
+static DERIVATIVE_FAILURES: LazyLock<DerivativeFailures> =
+    LazyLock::new(DerivativeFailures::default);
+
+#[derive(Debug)]
+struct GaveUp;
+
+impl std::fmt::Display for GaveUp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("this file's image can't be drawn; not trying again yet")
+    }
+}
+
+impl std::error::Error for GaveUp {}
+
+impl DerivativeFailures {
+    fn check(&self, key: &DerivativeKey, now: std::time::Instant) -> Result<()> {
+        let failures = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match failures.get(key) {
+            Some((count, last))
+                if *count >= MAX_DERIVATIVE_FAILURES
+                    && now.duration_since(*last) < DERIVATIVE_COOLDOWN =>
+            {
+                Err(Error::internal(GaveUp))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Only errors from reading the file's image or video count, not ones from the storage.
+    fn record(&self, key: DerivativeKey, error: &campfire_storage::Error, now: std::time::Instant) {
+        use campfire_storage::Error::{ImageTooLarge, Preview, Vips};
+        if !matches!(error, ImageTooLarge(..) | Preview(_) | Vips(_)) {
+            return;
+        }
+        let mut failures = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        failures.retain(|_, (_, last)| now.duration_since(*last) < DERIVATIVE_COOLDOWN);
+        let (count, last) = failures.entry(key).or_insert((0, now));
+        *count += 1;
+        *last = now;
+    }
+
+    fn forget(&self, key: &DerivativeKey) {
+        let mut failures = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        failures.remove(key);
+    }
+}
+
+/// [`process_media`] for one variant or preview, refused while its last attempts all failed. The
+/// outcome is noted with the work, so it counts when the request has gone.
+async fn process_derivative<T: Send + 'static>(
+    blob: &Blob,
+    digest: Option<String>,
+    work: impl FnOnce() -> campfire_storage::Result<T> + Send + 'static,
+) -> Result<T> {
+    let key = (blob.id, blob.key.clone(), digest);
+    DERIVATIVE_FAILURES.check(&key, std::time::Instant::now())?;
+    process_media(move || {
+        let result = work();
+        match &result {
+            Ok(_) => DERIVATIVE_FAILURES.forget(&key),
+            Err(error) => DERIVATIVE_FAILURES.record(key, error, std::time::Instant::now()),
+        }
+        result
+    })
+    .await
+}
+
+/// Whether a variant or preview was refused rather than failed: its image is over the decoding
+/// budget, or its last attempts all failed.
+pub fn is_refused(error: &Error) -> bool {
+    let Error::Internal(error) = error else {
+        return false;
+    };
+    error.is::<GaveUp>()
+        || matches!(
+            error.downcast_ref(),
+            Some(campfire_storage::Error::ImageTooLarge(..))
+        )
+}
+
 /// `blob.representation(variation).processed`, reusing an existing variant or preview.
 pub async fn processed_representation(app: &App, blob: Blob, variation: Variation) -> Result<Blob> {
     if blob.is_previewable() {
@@ -496,6 +593,8 @@ pub async fn processed_representation(app: &App, blob: Blob, variation: Variatio
             .variation_for(&blob, &variation)
             .map_err(Error::internal)?;
         processed_variant(app, blob, variation).await
+    } else if blob.is_oversized_image() {
+        Err(Error::internal(GaveUp))
     } else {
         Err(Error::internal(campfire_storage::Error::Unrepresentable(
             blob.content_type().to_string(),
@@ -541,7 +640,11 @@ pub async fn processed_variant_with(
         variation,
         true,
         |storage, blob, variation| async move {
-            process_media(move || transform(&storage, &blob, &variation)).await
+            let (source, digest) = (blob.clone(), variation.digest());
+            process_derivative(&source, Some(digest), move || {
+                transform(&storage, &blob, &variation)
+            })
+            .await
         },
     )
     .await
@@ -689,9 +792,11 @@ async fn preview_image(app: &App, blob: Blob) -> Result<Blob> {
 
     let storage = app.storage.clone();
     let source = blob.clone();
-    let image = process_media(move || storage.stage_preview_image(&source, false))
-        .await?
-        .defer_analysis();
+    let image = process_derivative(&blob, None, move || {
+        storage.stage_preview_image(&source, false)
+    })
+    .await?
+    .defer_analysis();
 
     let storage = app.storage.clone();
     app.db
@@ -1701,6 +1806,30 @@ fn random_hex(bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_derivative_is_refused_after_repeated_failures_until_the_cooldown_ends() {
+        let failures = DerivativeFailures::default();
+        let key = (1, "key".to_string(), Some("digest".to_string()));
+        let start = std::time::Instant::now();
+        let failed = campfire_storage::Error::Vips("bad image".into());
+        failures.record(key.clone(), &failed, start);
+        failures.record(key.clone(), &failed, start);
+        for _ in 0..3 {
+            let full_disk = std::io::Error::from(std::io::ErrorKind::StorageFull);
+            failures.record(key.clone(), &full_disk.into(), start);
+        }
+        assert!(failures.check(&key, start).is_ok());
+
+        failures.record(key.clone(), &failed, start);
+        assert!(is_refused(&failures.check(&key, start).unwrap_err()));
+        let other = (1, "key".to_string(), None);
+        assert!(failures.check(&other, start).is_ok());
+        assert!(failures.check(&key, start + DERIVATIVE_COOLDOWN).is_ok());
+
+        failures.forget(&key);
+        assert!(failures.check(&key, start).is_ok());
+    }
     use campfire_storage::klipy::{MARK_KEY, import_mark, verified_image_import};
 
     #[test]

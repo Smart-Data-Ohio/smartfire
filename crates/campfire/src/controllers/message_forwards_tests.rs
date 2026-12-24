@@ -342,3 +342,136 @@ async fn forward_media_failure_is_deferred_and_precommit_enqueue_failure_still_r
 async fn file(app: &TestApp, name: &str, bytes: &[u8]) -> String {
     super::accounts::attachment_tests::owned_upload(app, bytes, name, "text/plain").await
 }
+
+/// Posts a message with `name` attached and returns its id and the file's key.
+async fn message_with_file(app: &TestApp, name: &str, bytes: &[u8]) -> (i64, String) {
+    let signed_id = file(app, name, bytes).await;
+    let response = app
+        .david()
+        .write(
+            Req::new(Method::POST, &format!("/api/v1/rooms/{ALL_TALK}/messages"))
+                .json_body(&json!({"clientMessageId": name, "attachmentSignedIds": [signed_id]})),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
+    let id = response.json()["id"].as_i64().unwrap();
+    (id, attachment_key(app, id).await)
+}
+
+async fn attachment_key(app: &TestApp, message: i64) -> String {
+    app.db()
+        .read(move |conn| {
+            Ok(Message::find(conn, message)?
+                .attachment(conn)?
+                .unwrap()
+                .1
+                .key)
+        })
+        .await
+        .unwrap()
+}
+
+fn forward(source: i64, destinations: Value) -> Req {
+    Req::new(Method::POST, &format!("/api/v1/messages/{source}/forwards"))
+        .json_body(&json!({ "destinations": destinations }))
+}
+
+#[tokio::test]
+async fn a_forward_stores_its_files_before_it_takes_the_writer() {
+    use std::os::unix::fs::MetadataExt;
+    let app = fixture().await;
+    let (source, key) = message_with_file(&app, "before-writer.txt", b"Shared bytes\n").await;
+    let files = storage_keys(&app);
+
+    let (held, holding) = tokio::sync::oneshot::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let db = app.db().clone();
+    let writer = tokio::spawn(async move {
+        db.write(move |_| {
+            held.send(()).unwrap();
+            released.recv().unwrap();
+            Ok(())
+        })
+        .await
+    });
+    holding.await.unwrap();
+
+    let mut david = app.david();
+    let destinations = json!([{"roomId": QUIET_CORNER}, {"roomId": ALL_TALK}]);
+    let forwarding = david.write(forward(source, destinations));
+    tokio::pin!(forwarding);
+    let copied = async {
+        while storage_keys(&app).len() < files.len() + 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        _ = &mut forwarding => panic!("the forward finished without the writer"),
+        copied = tokio::time::timeout(std::time::Duration::from_secs(20), copied) => {
+            copied.expect("the files to be copied while another write runs")
+        }
+    }
+    release.send(()).unwrap();
+    writer.await.unwrap().unwrap();
+    let response = forwarding.await;
+    assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
+
+    let service = &app.booted.app.storage.service;
+    let inode = |key: &str| std::fs::metadata(service.path_for(key)).unwrap().ino();
+    for row in response.json()["forwards"].as_array().unwrap() {
+        let copy = attachment_key(&app, row["id"].as_i64().unwrap()).await;
+        assert_ne!(copy, key);
+        assert_eq!(inode(&copy), inode(&key));
+        service.delete(&copy).unwrap();
+    }
+    assert_eq!(service.download(&key).unwrap(), b"Shared bytes\n");
+}
+
+#[tokio::test]
+async fn a_refused_forward_leaves_no_files() {
+    let app = fixture().await;
+    let (source, _) = message_with_file(&app, "refused.txt", b"Refused\n").await;
+    let files = storage_keys(&app);
+    let locked = oracle()["locked_id"].as_i64().unwrap();
+    for (destinations, refusal) in [
+        (json!([]), "Choose between 1 and 5 destinations"),
+        (
+            json!([{"roomId": QUIET_CORNER}, {"roomId": ALL_TALK, "threadId": locked}]),
+            "That thread is locked",
+        ),
+    ] {
+        let response = app.david().write(forward(source, destinations)).await;
+        assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(response.text().contains(refusal), "{}", response.text());
+        assert_eq!(storage_keys(&app), files);
+    }
+}
+
+#[tokio::test]
+async fn a_message_whose_files_changed_while_they_were_copied_is_not_forwarded() {
+    use campfire_db::models::forwarder::{self, Destination};
+    use campfire_runtime::messaging::{FILES_CHANGED, ForwarderCopier};
+    let app = fixture().await;
+    let (source, _) = message_with_file(&app, "changed.txt", b"Changed\n").await;
+    let source = app
+        .db()
+        .read(move |conn| Message::find(conn, source))
+        .await
+        .unwrap();
+    let files = storage_keys(&app);
+    // One copy for two destinations stands for a file the staging didn't see.
+    let copier = ForwarderCopier::stage(&app.booted.app, &source, 1)
+        .await
+        .unwrap();
+    assert_eq!(storage_keys(&app).len(), files.len() + 1);
+    let error = app
+        .db()
+        .write(move |tx| {
+            let destinations = [Destination::room(QUIET_CORNER), Destination::room(ALL_TALK)];
+            forwarder::forward(tx, &source, &destinations, None, DAVID, &copier)
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), FILES_CHANGED);
+    assert_eq!(storage_keys(&app), files);
+}

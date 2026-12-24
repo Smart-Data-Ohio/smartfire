@@ -536,9 +536,10 @@ pub async fn processed_variant(
     let Some(blob) = blob.filter(Blob::is_variable) else {
         return Ok(None);
     };
-    crate::active_storage::processed_representation(app, blob, transformations)
-        .await
-        .map(Some)
+    match crate::active_storage::processed_representation(app, blob, transformations).await {
+        Err(error) if crate::active_storage::is_refused(&error) => Ok(None),
+        image => image.map(Some),
+    }
 }
 
 pub fn storage_error(error: campfire_storage::Error) -> campfire_db::Error {

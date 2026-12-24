@@ -786,8 +786,8 @@ async fn cutover_d_request_logs_filter_link_comment_and_review_credentials() {
         } else {
             "user-token-secret-xyz"
         };
-        let body = if kind == "link" {
-            json!({"access_token":token})
+        let (path, body) = if kind == "link" {
+            ("/github/connection".into(), json!({"access_token":token}))
         } else {
             f.app
                 .db
@@ -830,24 +830,21 @@ async fn cutover_d_request_logs_filter_link_comment_and_review_credentials() {
                 })
                 .await
                 .unwrap();
+            let pull_request = format!(
+                "/api/v1/rooms/{}/github/pull_requests/{pr}",
+                id("designers")
+            );
             if kind == "comment" {
-                json!({"pull_request_id":pr,"body":"Nice work"})
+                (
+                    format!("{pull_request}/comments"),
+                    json!({"body":"Nice work"}),
+                )
             } else {
-                json!({"pull_request_id":pr,"reviewers":"alice"})
+                (
+                    format!("{pull_request}/review_requests"),
+                    json!({"reviewers":"alice"}),
+                )
             }
-        };
-        let path = if kind == "link" {
-            "/github/connection".into()
-        } else {
-            format!(
-                "/rooms/{}/github/{}",
-                id("designers"),
-                if kind == "comment" {
-                    "pull_request_comments"
-                } else {
-                    "pull_request_review_requests"
-                }
-            )
         };
         let logs = Logs::default();
         let writer = logs.clone();
@@ -964,15 +961,18 @@ async fn cutover_d_mapping_race_recovers_unique_index_and_validation_losers_over
             })
             .await
             .unwrap();
-        let (status, headers, body) = request(
+        let (status, _, body) = request(
             &f,
             "POST",
-            &format!("/rooms/{}/github/pull_request_threads", id("designers")),
-            json!({"pull_request_id":pr,"message_id":message}),
+            &format!(
+                "/api/v1/rooms/{}/github/pull_requests/{pr}/discussion",
+                id("designers")
+            ),
+            json!({"messageId":message}),
             json!({}),
         )
         .await;
-        assert_eq!(status, 303, "index={index}: {body}");
+        assert_eq!(status, 201, "index={index}: {body}");
         let mapping = f
             .app
             .db
@@ -1000,15 +1000,10 @@ async fn cutover_d_mapping_race_recovers_unique_index_and_validation_losers_over
             })
             .await
             .unwrap();
-        assert_eq!(status, 303); // WS15g-017,018 redirect
         assert_eq!(
-            headers["location"],
-            format!(
-                "http://example.org/rooms/{}/threads/{}",
-                id("designers"),
-                mapping.channel_thread_id
-            )
-        ); // WS15g-017,018 winner redirect
+            serde_json::from_str::<Value>(&body).unwrap()["threadId"],
+            mapping.channel_thread_id
+        ); // WS15g-017,018 the winner's thread
     }
 }
 #[tokio::test]

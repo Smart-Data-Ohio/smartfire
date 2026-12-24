@@ -241,14 +241,6 @@
       "action": "defined"
     },
     {
-      "verb": "POST",
-      "spec": "/account/users/:user_id/two_factor_reset(.:format)",
-      "endpoint": "accounts/users/two_factor_resets#create",
-      "name": "account_user_two_factor_reset",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/account/users(.:format)",
       "endpoint": "accounts/users#index",
@@ -637,14 +629,6 @@
       "spec": "/users/:id(.:format)",
       "endpoint": "users#show",
       "name": "user",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "GET",
-      "spec": "/autocompletable/slash_commands(.:format)",
-      "endpoint": "autocompletable/slash_commands#index",
-      "name": "autocompletable_slash_commands",
       "defaults": {},
       "action": "defined"
     },
@@ -1267,14 +1251,6 @@
       "action": "defined"
     },
     {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/slash_commands(.:format)",
-      "endpoint": "rooms/slash_commands#create",
-      "name": "room_slash_commands",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
       "verb": "GET",
       "spec": "/rooms/:room_id/polls/:id(.:format)",
       "endpoint": "rooms/polls#show",
@@ -1455,78 +1431,6 @@
       "spec": "/rooms/:room_id/involvement(.:format)",
       "endpoint": "rooms/involvements#show",
       "name": "room_involvement",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/github_subscriptions(.:format)",
-      "endpoint": "rooms/github_subscriptions#create",
-      "name": "room_github_subscriptions",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/github_subscriptions/:id(.:format)",
-      "endpoint": "rooms/github_subscriptions#update",
-      "name": "room_github_subscription",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "PUT",
-      "spec": "/rooms/:room_id/github_subscriptions/:id(.:format)",
-      "endpoint": "rooms/github_subscriptions#update",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "DELETE",
-      "spec": "/rooms/:room_id/github_subscriptions/:id(.:format)",
-      "endpoint": "rooms/github_subscriptions#destroy",
-      "name": null,
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/inbound_email_address(.:format)",
-      "endpoint": "rooms/inbound_email_addresses#create",
-      "name": "room_inbound_email_address",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/github/pull_request_threads(.:format)",
-      "endpoint": "github/pull_request_threads#create",
-      "name": "room_github_pull_request_threads",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/github/pull_request_comments(.:format)",
-      "endpoint": "github/pull_request_comments#create",
-      "name": "room_github_pull_request_comments",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/github/pull_request_reviews(.:format)",
-      "endpoint": "github/pull_request_reviews#create",
-      "name": "room_github_pull_request_reviews",
-      "defaults": {},
-      "action": "defined"
-    },
-    {
-      "verb": "POST",
-      "spec": "/rooms/:room_id/github/pull_request_review_requests(.:format)",
-      "endpoint": "github/pull_request_review_requests#create",
-      "name": "room_github_pull_request_review_requests",
       "defaults": {},
       "action": "defined"
     },
@@ -2769,56 +2673,6 @@
       ]
     },
     {
-      "name": "account_user_two_factor_reset",
-      "verb": "POST",
-      "spec": "/account/users/:user_id/two_factor_reset(.:format)",
-      "endpoint": "accounts/users/two_factor_resets#create",
-      "arguments": [
-        "user_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/account/users/1/two_factor_reset"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/account/users/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/two_factor_reset"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/account/users/7/two_factor_reset.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/account/users/2/two_factor_reset?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "account_users",
       "verb": "GET",
       "spec": "/account/users(.:format)",
@@ -4045,41 +3899,6 @@
           },
           "default_override": "format",
           "path": "/agents/work/2.a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A9?q=kept"
-        }
-      ]
-    },
-    {
-      "name": "autocompletable_slash_commands",
-      "verb": "GET",
-      "spec": "/autocompletable/slash_commands(.:format)",
-      "endpoint": "autocompletable/slash_commands#index",
-      "arguments": [],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [],
-          "options": {},
-          "path": "/autocompletable/slash_commands"
-        },
-        {
-          "args": [],
-          "options": {
-            "format": "json"
-          },
-          "path": "/autocompletable/slash_commands.json"
-        },
-        {
-          "args": [],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/autocompletable/slash_commands?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -8521,206 +8340,6 @@
       ]
     },
     {
-      "name": "room_github_pull_request_comments",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/github/pull_request_comments(.:format)",
-      "endpoint": "github/pull_request_comments#create",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/github/pull_request_comments"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/github/pull_request_comments"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/github/pull_request_comments.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/github/pull_request_comments?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_github_pull_request_review_requests",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/github/pull_request_review_requests(.:format)",
-      "endpoint": "github/pull_request_review_requests#create",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/github/pull_request_review_requests"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/github/pull_request_review_requests"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/github/pull_request_review_requests.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/github/pull_request_review_requests?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_github_pull_request_reviews",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/github/pull_request_reviews(.:format)",
-      "endpoint": "github/pull_request_reviews#create",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/github/pull_request_reviews"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/github/pull_request_reviews"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/github/pull_request_reviews.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/github/pull_request_reviews?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_github_pull_request_threads",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/github/pull_request_threads(.:format)",
-      "endpoint": "github/pull_request_threads#create",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/github/pull_request_threads"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/github/pull_request_threads"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/github/pull_request_threads.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/github/pull_request_threads?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "room_github_pull_request_write_action",
       "verb": "GET",
       "spec": "/rooms/:room_id/github/pull_request_write_actions/:id(.:format)",
@@ -8776,111 +8395,6 @@
       ]
     },
     {
-      "name": "room_github_subscription",
-      "verb": "PATCH",
-      "spec": "/rooms/:room_id/github_subscriptions/:id(.:format)",
-      "endpoint": "rooms/github_subscriptions#update",
-      "arguments": [
-        "room_id",
-        "id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1",
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/github_subscriptions/1"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0",
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é1"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/github_subscriptions/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A91"
-        },
-        {
-          "args": [
-            "7",
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/github_subscriptions/7.json"
-        },
-        {
-          "args": [
-            "2",
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/github_subscriptions/2?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_github_subscriptions",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/github_subscriptions(.:format)",
-      "endpoint": "rooms/github_subscriptions#create",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/github_subscriptions"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/github_subscriptions"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/github_subscriptions.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/github_subscriptions?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
       "name": "room_huddle",
       "verb": "GET",
       "spec": "/rooms/:room_id/huddle(.:format)",
@@ -8927,56 +8441,6 @@
             "gone": null
           },
           "path": "/rooms/2/huddle?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_inbound_email_address",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/inbound_email_address(.:format)",
-      "endpoint": "rooms/inbound_email_addresses#create",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/inbound_email_address"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/inbound_email_address"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/inbound_email_address.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/inbound_email_address?a=1&empty=&q=x+y%26z"
         }
       ]
     },
@@ -9447,56 +8911,6 @@
             "gone": null
           },
           "path": "/rooms/2/settings?a=1&empty=&q=x+y%26z"
-        }
-      ]
-    },
-    {
-      "name": "room_slash_commands",
-      "verb": "POST",
-      "spec": "/rooms/:room_id/slash_commands(.:format)",
-      "endpoint": "rooms/slash_commands#create",
-      "arguments": [
-        "room_id"
-      ],
-      "optional_parts": [
-        "format"
-      ],
-      "defaults": {},
-      "samples": [
-        {
-          "args": [
-            "1"
-          ],
-          "options": {},
-          "path": "/rooms/1/slash_commands"
-        },
-        {
-          "args": [
-            "a b/c?d#e%f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v é0"
-          ],
-          "options": {},
-          "path": "/rooms/a%20b%2Fc%3Fd%23e%25f&g=h+i.j~k:l@m!n$o'p(q)r*s,t;u=v%20%C3%A90/slash_commands"
-        },
-        {
-          "args": [
-            "7"
-          ],
-          "options": {
-            "format": "json"
-          },
-          "path": "/rooms/7/slash_commands.json"
-        },
-        {
-          "args": [
-            "2"
-          ],
-          "options": {
-            "q": "x y&z",
-            "a": "1",
-            "empty": "",
-            "gone": null
-          },
-          "path": "/rooms/2/slash_commands?a=1&empty=&q=x+y%26z"
         }
       ]
     },

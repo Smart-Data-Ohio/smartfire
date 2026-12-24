@@ -11,11 +11,13 @@ use campfire_db::models::audit_log::{AuditLog, NewAuditLog, Target};
 use campfire_db::models::soundboard::{
     AudioFacts, CAPACITY, MAX_AUDIO_BYTES, SoundboardSound, SoundboardValues,
 };
-use campfire_kit::{Ctx, Error, Kit, Result, StatusCode, action, unparsed_action};
+use campfire_kit::{Ctx, Error, Kit, RateLimit, Result, StatusCode, action, unparsed_action};
 use campfire_people::controllers::two_factor::audit_context;
+use campfire_runtime::active_storage;
 use campfire_runtime::context::db_error;
 use campfire_runtime::presenters::attachments::{self, Assignment, Record};
 use campfire_storage::{Blob, Json};
+use jiff::SignedDuration;
 
 use crate::admin::{administrator, body, viewer};
 use crate::dto::time;
@@ -84,7 +86,10 @@ async fn reply_catalog(c: &mut Ctx, status: StatusCode) -> Result {
     )
 }
 
-pub(crate) async fn uploaded_audio(c: &mut Ctx, signed_id: &str) -> Result<Blob> {
+/// How many uploads one person may have read as audio in an hour: more than both libraries hold.
+const AUDIO_CHECKS_PER_HOUR: u64 = 100;
+
+pub(crate) async fn uploaded_audio(c: &mut Ctx, signed_id: &str, user_id: i64) -> Result<Blob> {
     let blob = attachments::resolve_signed_blob(c.app(), signed_id, None)
         .await
         .map_err(|_| fail(c, validation("audio", "isn't an uploaded file")))?;
@@ -94,8 +99,22 @@ pub(crate) async fn uploaded_audio(c: &mut Ctx, signed_id: &str) -> Result<Blob>
             validation("audio", "must be between 1 byte and 512 KB"),
         ));
     }
+    let limit = RateLimit::new(
+        "audio_upload_check",
+        AUDIO_CHECKS_PER_HOUR,
+        SignedDuration::from_hours(1),
+    );
+    if c.rate_limited(&limit, Some(&user_id.to_string()))? {
+        return Err(fail(
+            c,
+            api::ApiError::RateLimited {
+                message: "Too many sounds. Try again in an hour.".into(),
+                retry_after: 3600,
+            },
+        ));
+    }
     let storage = c.app().storage.clone();
-    let prepared = tokio::task::spawn_blocking(move || {
+    let prepared = active_storage::process_media(move || {
         let path = storage.path_for(&blob);
         let size = std::fs::metadata(&path)?.len();
         if size != blob.byte_size as u64 {
@@ -142,10 +161,9 @@ pub(crate) async fn uploaded_audio(c: &mut Ctx, signed_id: &str) -> Result<Blob>
         let mut blob = blob;
         blob.content_type = Some(content_type.to_owned());
         blob.metadata.set("identified", Json::Bool(true));
-        Ok::<_, campfire_storage::Error>(Some(blob))
+        Ok(Some(blob))
     })
     .await
-    .map_err(Error::internal)?
     .map_err(|_| fail(c, validation("audio", "couldn't be read as an audio file")))?;
     prepared.ok_or_else(|| {
         fail(
@@ -156,6 +174,31 @@ pub(crate) async fn uploaded_audio(c: &mut Ctx, signed_id: &str) -> Result<Blob>
             ),
         )
     })
+}
+
+/// Deletes the upload of a refused sound, if it's the person's own and nothing else uses it: the
+/// form uploads its file again with each attempt.
+pub(crate) async fn discard_upload(c: &Ctx, signed_id: &str, user_id: i64) {
+    let app = c.app();
+    let Some(blob_id) = campfire_storage::paths::verify_signed_blob_id(
+        &*app.storage.verifier,
+        signed_id,
+        app.clock.now(),
+    ) else {
+        return;
+    };
+    let discarded = app
+        .db
+        .write(move |tx| {
+            if crate::notification_sounds::own_upload(tx.conn(), blob_id, user_id)? {
+                tx.emit_after_commit(campfire_db::Event::PurgeBlob { blob_id });
+            }
+            Ok(())
+        })
+        .await;
+    if let Err(error) = discarded {
+        tracing::warn!(blob_id, %error, "Could not discard a refused sound's upload");
+    }
 }
 
 // Normalize Marcel's MIME aliases before comparing them with ffprobe's container.
@@ -193,7 +236,29 @@ fn audit(
 async fn create_sound(c: &mut Ctx) -> Result {
     let user = administrator(c).await?;
     let input: api::CreateSoundboardSound = body(c).await?;
-    let blob = uploaded_audio(c, &input.signed_id).await?;
+    let signed_id = input.signed_id.clone();
+    if let Err(error) = add_sound(c, user.id, input).await {
+        discard_upload(c, &signed_id, user.id).await;
+        return Err(error);
+    }
+    reply_catalog(c, StatusCode::CREATED).await
+}
+
+async fn add_sound(c: &mut Ctx, user_id: i64, input: api::CreateSoundboardSound) -> Result<()> {
+    let values = SoundboardValues {
+        name: input.name,
+        emoji: input.emoji,
+        volume: input.volume.unwrap_or(1.0),
+    }
+    .normalized();
+    // The write below checks these again; the audio is only read once they hold.
+    let checked = values.clone();
+    c.app()
+        .db
+        .read(move |conn| SoundboardSound::errors(conn, &checked)?.into_result())
+        .await
+        .map_err(Error::internal)?;
+    let blob = uploaded_audio(c, &input.signed_id, user_id).await?;
     let context = audit_context(c)?;
     c.app()
         .db
@@ -202,16 +267,7 @@ async fn create_sound(c: &mut Ctx) -> Result {
                 content_type: blob.content_type().to_owned(),
                 byte_size: blob.byte_size,
             };
-            let sound = SoundboardSound::create(
-                tx,
-                user.id,
-                SoundboardValues {
-                    name: input.name,
-                    emoji: input.emoji,
-                    volume: input.volume.unwrap_or(1.0),
-                },
-                &facts,
-            )?;
+            let sound = SoundboardSound::create(tx, user_id, values, &facts)?;
             // The shared attachment saver skips updates for blobs already marked identified.
             tx.conn().execute_cached(
                 "UPDATE active_storage_blobs SET content_type=? WHERE id=?",
@@ -226,8 +282,7 @@ async fn create_sound(c: &mut Ctx) -> Result {
             audit(tx, &sound, "soundboard_sound.create", &context)
         })
         .await
-        .map_err(Error::internal)?;
-    reply_catalog(c, StatusCode::CREATED).await
+        .map_err(Error::internal)
 }
 
 fn record_id(c: &Ctx) -> Result<i64> {

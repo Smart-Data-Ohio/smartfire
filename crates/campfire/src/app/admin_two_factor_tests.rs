@@ -5,8 +5,23 @@ use campfire_db::{
     Session, TwoFactorBackupCode, TwoFactorCredential, TwoFactorRememberedDevice, User,
 };
 use std::sync::Arc;
+/// The reply to a reset that went through.
+async fn reset(admin: &mut Browser<'_>, id: i64) -> serde_json::Value {
+    let reply = admin.write(Req::new(Method::POST, &path(id))).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    reply.json()
+}
+/// The message of a reset that was refused.
+async fn refusal(admin: &mut Browser<'_>, id: i64) -> String {
+    let reply = admin.write(Req::new(Method::POST, &path(id))).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    reply.json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
 fn path(id: i64) -> String {
-    format!("/account/users/{id}/two_factor_reset")
+    format!("/api/v1/admin/people/{id}/two_factor_reset")
 }
 async fn app() -> TestApp {
     TestApp::boot()
@@ -39,8 +54,8 @@ async fn reset_requires_admin_authentication_real_csrf_and_active_human_target()
     assert_eq!(
         anon.write(Req::new(Method::POST, &path(KEVIN)))
             .await
-            .location(),
-        Some("http://campfire.test/app/session/new")
+            .status,
+        StatusCode::UNAUTHORIZED
     );
     let mut member = a.sign_in(KEVIN).await;
     assert_eq!(
@@ -94,13 +109,9 @@ async fn self_and_unenrolled_resets_change_nothing_and_have_exact_alerts() {
         .await
         .unwrap();
     assert_eq!(
-        admin
-            .write(Req::new(Method::POST, &path(DAVID)))
-            .await
-            .location(),
-        Some("http://campfire.test/account/edit")
+        refusal(&mut admin, DAVID).await,
+        "Reset someone else's two-step sign-in from here. To change your own, use Disable on your profile."
     );
-    assert!(admin.boot_flash().await["message"].as_str().unwrap_or("").contains("Reset someone else's two-step sign-in from here. To change your own, use Disable on your profile."));
     assert!(enabled(&a, DAVID).await);
     assert_eq!(
         a.db()
@@ -114,17 +125,8 @@ async fn self_and_unenrolled_resets_change_nothing_and_have_exact_alerts() {
         .await
         .unwrap();
     assert_eq!(
-        admin
-            .write(Req::new(Method::POST, &path(KEVIN)))
-            .await
-            .location(),
-        Some("http://campfire.test/account/edit")
-    );
-    assert!(
-        admin.boot_flash().await["message"]
-            .as_str()
-            .unwrap_or("")
-            .contains("Kevin doesn't have two-step sign-in enabled.")
+        refusal(&mut admin, KEVIN).await,
+        "Kevin doesn't have two-step sign-in enabled."
     );
     assert_eq!(audit(&a).await, 0);
 }
@@ -144,19 +146,8 @@ async fn reset_removes_all_auth_rows_records_actor_target_and_requires_enrollmen
         .await
         .unwrap();
     assert_eq!(
-        admin
-            .write(Req::new(Method::POST, &path(KEVIN)))
-            .await
-            .location(),
-        Some("http://campfire.test/account/edit")
-    );
-    assert!(
-        admin.boot_flash().await["message"]
-            .as_str()
-            .unwrap_or("")
-            .contains(
-                "Two-step sign-in reset for Kevin. They will set it up again at next sign-in."
-            )
+        reset(&mut admin, KEVIN).await["notice"],
+        "Two-step sign-in reset for Kevin. They will set it up again at next sign-in."
     );
     a.db()
         .read(move |c| {
@@ -187,21 +178,12 @@ async fn reset_removes_all_auth_rows_records_actor_target_and_requires_enrollmen
         Some("http://campfire.test/app/two_factor/setup?required=true")
     );
 }
-/// The retained route and the SPA's: an administrator who hasn't confirmed is asked to, and
-/// nothing is reset until they have.
+/// An administrator who hasn't confirmed is asked to, and nothing is reset until they have.
 #[tokio::test]
 async fn reset_waits_for_a_fresh_confirmation() {
     let a = app().await;
     let mut admin = a.sign_in(DAVID).await;
-    assert_eq!(
-        admin
-            .write(Req::new(Method::POST, &path(KEVIN)))
-            .await
-            .location(),
-        Some("http://campfire.test/app/sudo/new")
-    );
-    let spa = format!("/api/v1/admin/people/{KEVIN}/two_factor_reset");
-    let held = admin.write(Req::new(Method::POST, &spa)).await;
+    let held = admin.write(Req::new(Method::POST, &path(KEVIN))).await;
     assert_eq!(held.status, StatusCode::FORBIDDEN);
     assert_eq!(held.json()["error"]["_tag"], "SudoRequired");
     assert!(enabled(&a, KEVIN).await);
@@ -210,8 +192,7 @@ async fn reset_waits_for_a_fresh_confirmation() {
         admin.confirm_sudo("secret123456").await.status,
         StatusCode::OK
     );
-    let reset = admin.write(Req::new(Method::POST, &spa)).await;
-    assert_eq!(reset.status, StatusCode::OK, "{}", reset.text());
+    reset(&mut admin, KEVIN).await;
     assert!(!enabled(&a, KEVIN).await);
 }
 #[tokio::test]
@@ -267,13 +248,7 @@ async fn admin_reset_disconnects_real_sockets_and_reset_still_works_without_a_li
     let cookie = member.cookie_header();
     let mut client = crate::controllers::spa::api_tests::Sync::connect(addr, &cookie, &[]).await;
     client.welcome().await;
-    assert_eq!(
-        admin
-            .write(Req::new(Method::POST, &path(KEVIN)))
-            .await
-            .location(),
-        Some("http://campfire.test/account/edit")
-    );
+    reset(&mut admin, KEVIN).await;
     loop {
         match client.next().await {
             Some(campfire_api_types::ServerFrame::Bye {
@@ -288,16 +263,11 @@ async fn admin_reset_disconnects_real_sockets_and_reset_still_works_without_a_li
     }
     server.abort();
     // There is no external realtime RPC in Rust: a stopped listener cannot prevent the reset.
-    assert_eq!(
-        admin
-            .write(Req::new(
-                Method::POST,
-                &path(crate::controllers::presenters::test_support::JASON)
-            ))
-            .await
-            .location(),
-        Some("http://campfire.test/account/edit")
-    );
+    reset(
+        &mut admin,
+        crate::controllers::presenters::test_support::JASON,
+    )
+    .await;
     assert!(!enabled(&a, crate::controllers::presenters::test_support::JASON).await);
 }
 #[tokio::test]

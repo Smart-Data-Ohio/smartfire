@@ -11,6 +11,21 @@ before hashing, creating a blob or sending bytes. The server also rejects oversi
 creation with a readable 422, through both `/api/v1/uploads` and the retained Active Storage
 endpoint.
 
+## Thumbnails, copies and sounds
+
+The server draws thumbnails from images of up to 268 megapixels (16384 × 16384) that decode to at
+most 1 GB, which covers 200-megapixel photos and A0 scans at 300 dpi. A video preview takes frames
+of up to 100 megapixels. Each has 60 seconds. An image over the megapixel limit shows as a file to
+download. A file whose thumbnail fails three times isn't tried again until an hour after the last
+failure; until then its thumbnail URL answers 422. The original always stays downloadable.
+
+A forward's files are copied before its database write starts. The copies are hard links where the
+filesystem allows, so they share the original's disk space, which is freed with the last message
+that uses it.
+
+A custom sound is checked for its name and the library's room before its audio is read. One person
+can have 100 uploads an hour read as audio. A refused sound deletes its upload.
+
 ## Transport limits
 
 The deployment in `deploy/gcp` is ONCE on a Compute Engine VM. Uploads use signed

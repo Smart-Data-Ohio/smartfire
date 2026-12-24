@@ -16,7 +16,6 @@ pub mod closeds;
 pub mod directs;
 pub mod events;
 
-pub mod inbound_email_addresses;
 pub mod involvements;
 
 pub mod opens;
@@ -27,7 +26,6 @@ pub mod stage_participation;
 pub mod stage_streams;
 
 pub mod settings;
-pub mod slash_commands;
 
 use campfire_db::models::huddle_effects::StageRoster;
 use campfire_db::{Account, Event, Room, RoomType, User};

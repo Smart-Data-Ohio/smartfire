@@ -16,7 +16,6 @@ pub mod layout_preferences;
 pub mod message_payload;
 pub mod page;
 pub mod pagination;
-pub mod params;
 pub mod people;
 pub mod profile_sections;
 pub mod rich_text;
@@ -319,11 +318,11 @@ impl<'a> Presenter<'a> {
     }
 
     pub fn use_viewer_zone(&mut self, user_id: i64) -> Result<()> {
-        let zone: Option<String> =
-            self.conn
-                .query_row_cached("SELECT time_zone FROM users WHERE id=?", [user_id], |row| {
-                    row.get(0)
-                })?;
+        let zone: Option<String> = self.conn.query_row_cached(
+            "SELECT time_zone FROM users WHERE id=?",
+            [user_id],
+            |row| row.get(0),
+        )?;
         self.render_zone = campfire_presentation::time::Zone::for_user(zone.as_deref());
         Ok(())
     }

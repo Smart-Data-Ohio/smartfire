@@ -339,17 +339,37 @@ async fn inbound_email_follows_classic_authorization_and_rotation() {
     );
     assert_eq!(token(&app, closed).await, None);
 
-    for id in [DIRECT_DAVID_JASON, board] {
-        let reply = david
-            .send(get(&format!("/api/v1/rooms/{id}/inbound_email")))
-            .await;
-        assert_eq!(
-            reply.status,
-            StatusCode::NOT_FOUND,
-            "{id}: {}",
-            reply.text()
-        );
+    // An administrator who isn't a member, then rooms that never have an address.
+    let kevins = app
+        .db()
+        .write(|tx| {
+            Ok(Room::create_for(tx, RoomType::Closed, Some("Kevin's mail"), KEVIN, &[KEVIN])?.id)
+        })
+        .await
+        .unwrap();
+    for id in [kevins, DIRECT_DAVID_JASON, board] {
+        let path = format!("/api/v1/rooms/{id}/inbound_email");
+        for method in [Method::GET, Method::POST] {
+            let reply = write(&mut david, method, &path, Value::Null).await;
+            assert_eq!(
+                reply.status,
+                StatusCode::NOT_FOUND,
+                "{id}: {}",
+                reply.text()
+            );
+        }
+        assert_eq!(token(&app, id).await, None);
     }
+    // The room's creator needn't be an administrator.
+    let created = write(
+        &mut kevin,
+        Method::POST,
+        &format!("/api/v1/rooms/{kevins}/inbound_email"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.text());
+    assert!(token(&app, kevins).await.is_some());
 
     let before = david.send(get(&path)).await;
     assert_eq!(before.status, StatusCode::OK, "{}", before.text());
