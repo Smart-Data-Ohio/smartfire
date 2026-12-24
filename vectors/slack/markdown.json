@@ -425,7 +425,7 @@
         "text": "SMARTFIRESLACKLINK0END <https://example.com|x>"
       },
       "expected": {
-        "markdown": "[x](https://example.com) [x](https://example.com)",
+        "markdown": "SMARTFIRESLACKLINK0END [x](https://example.com)",
         "truncated": false,
         "files_linked": 0
       }
@@ -1005,7 +1005,7 @@
         "text": "hi <@U001>!hi <@U999>!see <https://example.com/*path*/x_y>hi <@U999>!SMARTFIRESLACKLINK0END <https://example.com|x>see https://example.com/*path*/x_y and *bold*due <!date^1700000000^{date_short}^https://example.com|Feb 1>"
       },
       "expected": {
-        "markdown": "hi @[Jane Doe]!hi @U999!see https://example.com/*path*/x_yhi @U999![x](https://example.com) [x](https://example.com)see https://example.com/*path*/x_y and **bold**due Feb 1",
+        "markdown": "hi @[Jane Doe]!hi @U999!see https://example.com/*path*/x_yhi @U999!SMARTFIRESLACKLINK0END [x](https://example.com)see https://example.com/*path*/x_y and **bold**due Feb 1",
         "truncated": false,
         "files_linked": 0
       }
@@ -1045,7 +1045,7 @@
         "text": "SMARTFIRESLACKLINK0END <https://example.com|x>hellodue <!date^1700000000^{date_short}>a\n \n• b\n\t• c\r\n*<!subteam^S123>"
       },
       "expected": {
-        "markdown": "[x](https://example.com) [x](https://example.com)hellodue a\n \n- b\n\t- c\r\n*@group",
+        "markdown": "SMARTFIRESLACKLINK0END [x](https://example.com)hellodue a\n \n- b\n\t- c\r\n*@group",
         "truncated": false,
         "files_linked": 0
       }
@@ -1075,7 +1075,7 @@
         "text": "SMARTFIRESLACKLINK0END <https://example.com|x>hi <@U001>!~```unclosed *bold*see <#CPRIV>due <!date^1700000000^{date_short}><!everyone|everyone> hihi <@U001>!hi <@U999|ghost>!"
       },
       "expected": {
-        "markdown": "[x](https://example.com) [x](https://example.com)hi @[Jane Doe]!~```unclosed **bold**see #CPRIVdue @everyone hihi @[Jane Doe]!hi @ghost!",
+        "markdown": "SMARTFIRESLACKLINK0END [x](https://example.com)hi @[Jane Doe]!~```unclosed **bold**see #CPRIVdue @everyone hihi @[Jane Doe]!hi @ghost!",
         "truncated": false,
         "files_linked": 0
       }
@@ -1095,7 +1095,7 @@
         "text": "hi <@U999>!hi <@U001|jane>!SMARTFIRESLACKLINK0END <https://example.com|x>`*"
       },
       "expected": {
-        "markdown": "hi @U999!hi @[Jane Doe]![x](https://example.com) [x](https://example.com)`*",
+        "markdown": "hi @U999!hi @[Jane Doe]!SMARTFIRESLACKLINK0END [x](https://example.com)`*",
         "truncated": false,
         "files_linked": 0
       }
@@ -1235,7 +1235,7 @@
         "text": "ping <!subteam^S123|@engs>hi <@U001>!SMARTFIRESLACKLINK0END <https://example.com|x>\nnice :wave::skin-tone-2: donewrite <mailto:team@example.com|us>due <!date^1700000000^{date_short}>"
       },
       "expected": {
-        "markdown": "ping @engshi @[Jane Doe]![x](https://example.com) [x](https://example.com)\nnice :wave: donewrite [us](mailto:team@example.com)due ",
+        "markdown": "ping @engshi @[Jane Doe]!SMARTFIRESLACKLINK0END [x](https://example.com)\nnice :wave: donewrite [us](mailto:team@example.com)due ",
         "truncated": false,
         "files_linked": 0
       }
@@ -1265,7 +1265,7 @@
         "text": "<@U001|*a*>é_italic_é _x_<!channel|channel> newswrite <mailto:team@example.com>see <https://example.com>``SMARTFIRESLACKLINK0END <https://example.com|x>"
       },
       "expected": {
-        "markdown": "@[Jane Doe]é*italic*é *x*@channel newswrite team@example.comsee https://example.com``[x](https://example.com) [x](https://example.com)",
+        "markdown": "@[Jane Doe]é*italic*é *x*@channel newswrite team@example.comsee https://example.com``SMARTFIRESLACKLINK0END [x](https://example.com)",
         "truncated": false,
         "files_linked": 0
       }
@@ -1725,7 +1725,7 @@
         "text": "```const x = 1\nputs x\n```SMARTFIRESLACKLINK0END <https://example.com|x><!here|@here> standupsee <https://example.com>"
       },
       "expected": {
-        "markdown": "```\nconst x = 1\nputs x\n```[x](https://example.com) [x](https://example.com)@here standupsee https://example.com",
+        "markdown": "```\nconst x = 1\nputs x\n```SMARTFIRESLACKLINK0END [x](https://example.com)@here standupsee https://example.com",
         "truncated": false,
         "files_linked": 0
       }
@@ -1755,7 +1755,7 @@
         "text": "<!here|@here> standupSMARTFIRESLACKLINK0END <https://example.com|x><!here|@here> standuphi <@U001>!"
       },
       "expected": {
-        "markdown": "@here standup[x](https://example.com) [x](https://example.com)@here standuphi @[Jane Doe]!",
+        "markdown": "@here standupSMARTFIRESLACKLINK0END [x](https://example.com)@here standuphi @[Jane Doe]!",
         "truncated": false,
         "files_linked": 0
       }
@@ -1765,7 +1765,7 @@
         "text": "<@U003> <@U004> <@U005> <@U006>SMARTFIRESLACKLINK0END <https://example.com|x><!here|@here> standup**bold** *a*b* ~~x~~ *"
       },
       "expected": {
-        "markdown": "@U003 @U004 @U005 @[Zoë][x](https://example.com) [x](https://example.com)@here standup**bold** **a**b** ~~~x~~~ **",
+        "markdown": "@U003 @U004 @U005 @[Zoë]SMARTFIRESLACKLINK0END [x](https://example.com)@here standup**bold** **a**b** ~~~x~~~ **",
         "truncated": false,
         "files_linked": 0
       }
@@ -1785,7 +1785,7 @@
         "text": "hi <@U001>!fish &amp; chips &lt;tag&gt;SMARTFIRESLACKLINK0END <https://example.com|x> hello"
       },
       "expected": {
-        "markdown": "hi @[Jane Doe]!fish & chips <tag>[x](https://example.com) [x](https://example.com) hello",
+        "markdown": "hi @[Jane Doe]!fish & chips <tag>SMARTFIRESLACKLINK0END [x](https://example.com) hello",
         "truncated": false,
         "files_linked": 0
       }
@@ -1815,7 +1815,7 @@
         "text": "`*literal*` and *bold*var snake_case_name heresee https://example.com/*path*/x_y and *bold*SMARTFIRESLACKLINK0END <https://example.com|x><!here|@here> standupsee https://example.com/*path*/x_y and *bold*a ~struck~ word~```code``````\n*block*\n```"
       },
       "expected": {
-        "markdown": "`*literal*` and **bold**var snake_case_name heresee https://example.com/*path*/x_y and **bold**[x](https://example.com) [x](https://example.com)@here standupsee https://example.com/*path*/x_y and **bold**a ~~struck~~ word~```\ncode\n``````\n*block*\n```",
+        "markdown": "`*literal*` and **bold**var snake_case_name heresee https://example.com/*path*/x_y and **bold**SMARTFIRESLACKLINK0END [x](https://example.com)@here standupsee https://example.com/*path*/x_y and **bold**a ~~struck~~ word~```\ncode\n``````\n*block*\n```",
         "truncated": false,
         "files_linked": 0
       }
@@ -1875,7 +1875,7 @@
         "text": "see <https://example.com/*path*/x_y>nice :wave::skin-tone-2: doneSMARTFIRESLACKLINK0END <https://example.com|x>a ~struck~ wordnice :wave::skin-tone-2: done<!channel> newssee https://example.com/*path*/x_y and *bold*"
       },
       "expected": {
-        "markdown": "see https://example.com/*path*/x_ynice :wave: done[x](https://example.com) [x](https://example.com)a ~~struck~~ wordnice :wave: done@channel newssee https://example.com/*path*/x_y and **bold**",
+        "markdown": "see https://example.com/*path*/x_ynice :wave: doneSMARTFIRESLACKLINK0END [x](https://example.com)a ~~struck~~ wordnice :wave: done@channel newssee https://example.com/*path*/x_y and **bold**",
         "truncated": false,
         "files_linked": 0
       }
@@ -1905,7 +1905,7 @@
         "text": "SMARTFIRESLACKLINK0END <https://example.com|x>see <https://example.com>due <!date^1700000000^{date_short}|Feb 1>hello<@U001|*a*>see <https://example.com/*path*/x_y>ésee <#CPRIV|secret>var snake_case_name here"
       },
       "expected": {
-        "markdown": "[x](https://example.com) [x](https://example.com)see https://example.comdue Feb 1hello@[Jane Doe]see https://example.com/*path*/x_yésee #secretvar snake_case_name here",
+        "markdown": "SMARTFIRESLACKLINK0END [x](https://example.com)see https://example.comdue Feb 1hello@[Jane Doe]see https://example.com/*path*/x_yésee #secretvar snake_case_name here",
         "truncated": false,
         "files_linked": 0
       }
@@ -1995,7 +1995,7 @@
         "text": "<!everyone|everyone> hiSMARTFIRESLACKLINK0END <https://example.com|x>~<!here|@here> standup"
       },
       "expected": {
-        "markdown": "@everyone hi[x](https://example.com) [x](https://example.com)~@here standup",
+        "markdown": "@everyone hiSMARTFIRESLACKLINK0END [x](https://example.com)~@here standup",
         "truncated": false,
         "files_linked": 0
       }
@@ -2045,7 +2045,7 @@
         "text": "see <#CPRIV|secret>***SMARTFIRESLACKLINK0END <https://example.com|x>é_italic_é _x_```\n*block*\n``` ~`*literal*` and *bold*"
       },
       "expected": {
-        "markdown": "see #secret***[x](https://example.com) [x](https://example.com)é*italic*é *x*```\n*block*\n``` ~`*literal*` and **bold**",
+        "markdown": "see #secret***SMARTFIRESLACKLINK0END [x](https://example.com)é*italic*é *x*```\n*block*\n``` ~`*literal*` and **bold**",
         "truncated": false,
         "files_linked": 0
       }
@@ -2065,7 +2065,7 @@
         "text": "SMARTFIRESLACKLINK0END <https://example.com|x>due <!date^1700000000^{date_short}|Feb 1>~<!here|@here> standup```unclosed *bold*hi <@U001>!"
       },
       "expected": {
-        "markdown": "[x](https://example.com) [x](https://example.com)due Feb 1~@here standup```unclosed **bold**hi @[Jane Doe]!",
+        "markdown": "SMARTFIRESLACKLINK0END [x](https://example.com)due Feb 1~@here standup```unclosed **bold**hi @[Jane Doe]!",
         "truncated": false,
         "files_linked": 0
       }
@@ -2405,7 +2405,7 @@
         "text": "SMARTFIRESLACKLINK0END <https://example.com|x>```code```a *bold* wordhi <@U999>!• itema *bold* word\r\n<!everyone> hi`*literal*` and *bold*"
       },
       "expected": {
-        "markdown": "[x](https://example.com) [x](https://example.com)```\ncode\n```a **bold** wordhi @U999!• itema **bold** word\r\n@everyone hi`*literal*` and **bold**",
+        "markdown": "SMARTFIRESLACKLINK0END [x](https://example.com)```\ncode\n```a **bold** wordhi @U999!• itema **bold** word\r\n@everyone hi`*literal*` and **bold**",
         "truncated": false,
         "files_linked": 0
       }
@@ -2595,7 +2595,7 @@
         "text": "<!subteam^S123>SMARTFIRESLACKLINK0END <https://example.com|x>```unclosed *bold*hi <@U999|ghost>!hi <@U999|ghost>!"
       },
       "expected": {
-        "markdown": "@group[x](https://example.com) [x](https://example.com)```unclosed **bold**hi @ghost!hi @ghost!",
+        "markdown": "@groupSMARTFIRESLACKLINK0END [x](https://example.com)```unclosed **bold**hi @ghost!hi @ghost!",
         "truncated": false,
         "files_linked": 0
       }
@@ -2635,7 +2635,7 @@
         "text": "SMARTFIRESLACKLINK0END <https://example.com|x>ping <!subteam^S123|@engs>hi <@U999|ghost>!a ~struck~ word<!channel|channel> news```const x = 1\nputs x\n```due <!date^1700000000^{date_short}^https://example.com|Feb 1>write <mailto:team@example.com|us>hi <@U001|jane>!`*literal*` and *bold*"
       },
       "expected": {
-        "markdown": "[x](https://example.com) [x](https://example.com)ping @engshi @ghost!a ~~struck~~ word@channel news```\nconst x = 1\nputs x\n```due Feb 1write [us](mailto:team@example.com)hi @[Jane Doe]!`*literal*` and **bold**",
+        "markdown": "SMARTFIRESLACKLINK0END [x](https://example.com)ping @engshi @ghost!a ~~struck~~ word@channel news```\nconst x = 1\nputs x\n```due Feb 1write [us](mailto:team@example.com)hi @[Jane Doe]!`*literal*` and **bold**",
         "truncated": false,
         "files_linked": 0
       }
@@ -2675,7 +2675,7 @@
         "text": "```const x = 1\nputs x\n```nice :wave::skin-tone-2: doneé_italic_é _x_<!here|@here> standupdue <!date^1700000000^{date_short}>write <mailto:team@example.com>SMARTFIRESLACKLINK0END <https://example.com|x>```code```"
       },
       "expected": {
-        "markdown": "```\nconst x = 1\nputs x\n```nice :wave: doneé*italic*é *x*@here standupdue write team@example.com[x](https://example.com) [x](https://example.com)```\ncode\n```",
+        "markdown": "```\nconst x = 1\nputs x\n```nice :wave: doneé*italic*é *x*@here standupdue write team@example.comSMARTFIRESLACKLINK0END [x](https://example.com)```\ncode\n```",
         "truncated": false,
         "files_linked": 0
       }
@@ -2735,7 +2735,7 @@
         "text": "`unclosed <@U001> *bold*hi <@U001|jane>!<!channel|channel> news<@U001|*a*>```code```see <#CPRIV|secret>SMARTFIRESLACKLINK0END <https://example.com|x>• itemSMARTFIRESLACKLINK0END <https://example.com|x>hello"
       },
       "expected": {
-        "markdown": "`unclosed <@U001> *bold*hi <@U001|jane>!<!channel|channel> news<@U001|*a*>```code```see #secret[x](https://example.com) [x](https://example.com)• item[x](https://example.com) [x](https://example.com)hello",
+        "markdown": "`unclosed <@U001> *bold*hi <@U001|jane>!<!channel|channel> news<@U001|*a*>```code```see #secretSMARTFIRESLACKLINK0END [x](https://example.com)• itemSMARTFIRESLACKLINK0END [x](https://example.com)hello",
         "truncated": false,
         "files_linked": 0
       }
@@ -2785,7 +2785,7 @@
         "text": "SMARTFIRESLACKLINK0END <https://example.com|x><!channel|channel> news<!channel|channel> news```\n*block*\n``````code```"
       },
       "expected": {
-        "markdown": "[x](https://example.com) [x](https://example.com)@channel news@channel news```\n*block*\n``````\ncode\n```",
+        "markdown": "SMARTFIRESLACKLINK0END [x](https://example.com)@channel news@channel news```\n*block*\n``````\ncode\n```",
         "truncated": false,
         "files_linked": 0
       }
@@ -2915,7 +2915,7 @@
         "text": "a *bold* word<@U001|*a*>a\n \n• b\n\t• c<@U001|*a*>due <!date^1700000000^{date_short}>SMARTFIRESLACKLINK0END <https://example.com|x><!everyone|everyone> hifish &amp; chips &lt;tag&gt;<!channel> news"
       },
       "expected": {
-        "markdown": "a **bold** word@[Jane Doe]a\n \n- b\n\t- c@[Jane Doe]due [x](https://example.com) [x](https://example.com)@everyone hifish & chips <tag>@channel news",
+        "markdown": "a **bold** word@[Jane Doe]a\n \n- b\n\t- c@[Jane Doe]due SMARTFIRESLACKLINK0END [x](https://example.com)@everyone hifish & chips <tag>@channel news",
         "truncated": false,
         "files_linked": 0
       }
@@ -3125,7 +3125,7 @@
         "text": "```unclosed *bold*an _italic_ wordSMARTFIRESLACKLINK0END <https://example.com|x>hi <@U999>!see https://example.com/*path*/x_y and *bold*"
       },
       "expected": {
-        "markdown": "```unclosed **bold**an *italic* word[x](https://example.com) [x](https://example.com)hi @U999!see https://example.com/*path*/x_y and **bold**",
+        "markdown": "```unclosed **bold**an *italic* wordSMARTFIRESLACKLINK0END [x](https://example.com)hi @U999!see https://example.com/*path*/x_y and **bold**",
         "truncated": false,
         "files_linked": 0
       }
@@ -3235,7 +3235,7 @@
         "text": "<@U001|*a*>see <https://example.com|docs>ping <!subteam^S123|@engs>SMARTFIRESLACKLINK0END <https://example.com|x>see <#CPRIV>"
       },
       "expected": {
-        "markdown": "@[Jane Doe]see [docs](https://example.com)ping @engs[docs](https://example.com) [x](https://example.com)see #CPRIV",
+        "markdown": "@[Jane Doe]see [docs](https://example.com)ping @engsSMARTFIRESLACKLINK0END [x](https://example.com)see #CPRIV",
         "truncated": false,
         "files_linked": 0
       }
@@ -3335,7 +3335,7 @@
         "text": "<!channel|channel> news```\n*block*\n```see <https://example.com>due <!date^1700000000^{date_short}|Feb 1>SMARTFIRESLACKLINK0END <https://example.com|x><!here|@here> standup"
       },
       "expected": {
-        "markdown": "@channel news```\n*block*\n```see https://example.comdue Feb 1[x](https://example.com) [x](https://example.com)@here standup",
+        "markdown": "@channel news```\n*block*\n```see https://example.comdue Feb 1SMARTFIRESLACKLINK0END [x](https://example.com)@here standup",
         "truncated": false,
         "files_linked": 0
       }
@@ -3365,7 +3365,7 @@
         "text": "• itemé_italic_é _x_hello*```\n*block*\n```SMARTFIRESLACKLINK0END <https://example.com|x>due <!date^1700000000^{date_short}>a ~struck~ word"
       },
       "expected": {
-        "markdown": "- itemé*italic*é _x_hello*```\n*block*\n```[x](https://example.com) [x](https://example.com)due a ~~struck~~ word",
+        "markdown": "- itemé*italic*é _x_hello*```\n*block*\n```SMARTFIRESLACKLINK0END [x](https://example.com)due a ~~struck~~ word",
         "truncated": false,
         "files_linked": 0
       }
@@ -3605,7 +3605,7 @@
         "text": "<!here> standuphi <@U001>!due <!date^1700000000^{date_short}^https://example.com|Feb 1>SMARTFIRESLACKLINK0END <https://example.com|x><!here|@here> standup🙂• itemhello"
       },
       "expected": {
-        "markdown": "@here standuphi @[Jane Doe]!due Feb 1[x](https://example.com) [x](https://example.com)@here standup🙂• itemhello",
+        "markdown": "@here standuphi @[Jane Doe]!due Feb 1SMARTFIRESLACKLINK0END [x](https://example.com)@here standup🙂• itemhello",
         "truncated": false,
         "files_linked": 0
       }
@@ -3615,7 +3615,7 @@
         "text": "write <mailto:team@example.com>hi <@U001|jane>!SMARTFIRESLACKLINK0END <https://example.com|x>"
       },
       "expected": {
-        "markdown": "write team@example.comhi @[Jane Doe]![x](https://example.com) [x](https://example.com)",
+        "markdown": "write team@example.comhi @[Jane Doe]!SMARTFIRESLACKLINK0END [x](https://example.com)",
         "truncated": false,
         "files_linked": 0
       }
@@ -3715,7 +3715,7 @@
         "text": "`fish &amp; chips &lt;tag&gt; write <mailto:team@example.com|us>a ~struck~ word```\n*block*\n```write <mailto:team@example.com><!subteam^S123>SMARTFIRESLACKLINK0END <https://example.com|x>a ~struck~ word"
       },
       "expected": {
-        "markdown": "`fish & chips <tag> write <mailto:team@example.com|us>a ~struck~ word```\n**block**\n```write team@example.com@group[x](https://example.com) [x](https://example.com)a ~~struck~~ word",
+        "markdown": "`fish & chips <tag> write <mailto:team@example.com|us>a ~struck~ word```\n**block**\n```write team@example.com@groupSMARTFIRESLACKLINK0END [x](https://example.com)a ~~struck~~ word",
         "truncated": false,
         "files_linked": 0
       }
@@ -3805,7 +3805,7 @@
         "text": "write <mailto:team@example.com>see <https://example.com/a*b_c|a*b_c>`unclosed <@U001> *bold*ping <!subteam^S123|@engs>é_italic_é _x_SMARTFIRESLACKLINK0END <https://example.com|x>an _italic_ word"
       },
       "expected": {
-        "markdown": "write team@example.comsee [a*b_c](https://example.com/a*b_c)`unclosed @[Jane Doe] **bold**ping @engsé*italic*é _x_[a*b_c](https://example.com/a*b_c) [x](https://example.com)an *italic* word",
+        "markdown": "write team@example.comsee [a*b_c](https://example.com/a*b_c)`unclosed @[Jane Doe] **bold**ping @engsé*italic*é _x_SMARTFIRESLACKLINK0END [x](https://example.com)an *italic* word",
         "truncated": false,
         "files_linked": 0
       }
@@ -3815,7 +3815,7 @@
         "text": "hello```const x = 1\nputs x\n```see <#CPRIV|secret>SMARTFIRESLACKLINK0END <https://example.com|x>see <#CPRIV>due <!date^1700000000^{date_short}|Feb 1>"
       },
       "expected": {
-        "markdown": "hello```\nconst x = 1\nputs x\n```see #secret[x](https://example.com) [x](https://example.com)see #CPRIVdue Feb 1",
+        "markdown": "hello```\nconst x = 1\nputs x\n```see #secretSMARTFIRESLACKLINK0END [x](https://example.com)see #CPRIVdue Feb 1",
         "truncated": false,
         "files_linked": 0
       }
@@ -3915,7 +3915,7 @@
         "text": "write <mailto:team@example.com>write <mailto:team@example.com>a\n \n• b\n\t• cSMARTFIRESLACKLINK0END <https://example.com|x>hi <@U999>!<!everyone> hi"
       },
       "expected": {
-        "markdown": "write team@example.comwrite team@example.coma\n \n- b\n\t- c[x](https://example.com) [x](https://example.com)hi @U999!@everyone hi",
+        "markdown": "write team@example.comwrite team@example.coma\n \n- b\n\t- cSMARTFIRESLACKLINK0END [x](https://example.com)hi @U999!@everyone hi",
         "truncated": false,
         "files_linked": 0
       }
@@ -4095,7 +4095,7 @@
         "text": "due <!date^1700000000^{date_short}^https://example.com|Feb 1>\r\n<!channel> newssee <https://example.com/a*b_c|a*b_c>a ~struck~ wordSMARTFIRESLACKLINK0END <https://example.com|x>"
       },
       "expected": {
-        "markdown": "due Feb 1\r\n@channel newssee [a*b_c](https://example.com/a*b_c)a ~~struck~~ word[a*b_c](https://example.com/a*b_c) [x](https://example.com)",
+        "markdown": "due Feb 1\r\n@channel newssee [a*b_c](https://example.com/a*b_c)a ~~struck~~ wordSMARTFIRESLACKLINK0END [x](https://example.com)",
         "truncated": false,
         "files_linked": 0
       }
@@ -4265,7 +4265,7 @@
         "text": "a ~struck~ wordSMARTFIRESLACKLINK0END <https://example.com|x><!here> standupnice :wave::skin-tone-2: donenice :wave::skin-tone-2: done```unclosed *bold*<!everyone|everyone> hi`*literal*` and *bold*<@U001|*a*>"
       },
       "expected": {
-        "markdown": "a ~~struck~~ word[x](https://example.com) [x](https://example.com)@here standupnice :wave: donenice :wave: done```unclosed *bold*<!everyone|everyone> hi`**literal**` and **bold**@[Jane Doe]",
+        "markdown": "a ~~struck~~ wordSMARTFIRESLACKLINK0END [x](https://example.com)@here standupnice :wave: donenice :wave: done```unclosed *bold*<!everyone|everyone> hi`**literal**` and **bold**@[Jane Doe]",
         "truncated": false,
         "files_linked": 0
       }
@@ -4805,7 +4805,7 @@
         "text": "see <https://example.com|docs>nice :wave::skin-tone-2: done`\r\nSMARTFIRESLACKLINK0END <https://example.com|x>write <mailto:team@example.com|us>"
       },
       "expected": {
-        "markdown": "see [docs](https://example.com)nice :wave: done`\r\n[docs](https://example.com) [x](https://example.com)write [us](mailto:team@example.com)",
+        "markdown": "see [docs](https://example.com)nice :wave: done`\r\nSMARTFIRESLACKLINK0END [x](https://example.com)write [us](mailto:team@example.com)",
         "truncated": false,
         "files_linked": 0
       }
@@ -4925,7 +4925,7 @@
         "text": "**bold** *a*b* ~~x~~`*literal*` and *bold*due <!date^1700000000^{date_short}>hi <@U001|jane>!SMARTFIRESLACKLINK0END <https://example.com|x><!subteam^S123>```const x = 1\nputs x\n```"
       },
       "expected": {
-        "markdown": "**bold** **a**b* ~~~x~~~`*literal*` and **bold**due hi @[Jane Doe]![x](https://example.com) [x](https://example.com)@group```\nconst x = 1\nputs x\n```",
+        "markdown": "**bold** **a**b* ~~~x~~~`*literal*` and **bold**due hi @[Jane Doe]!SMARTFIRESLACKLINK0END [x](https://example.com)@group```\nconst x = 1\nputs x\n```",
         "truncated": false,
         "files_linked": 0
       }
