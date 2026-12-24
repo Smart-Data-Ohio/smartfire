@@ -602,11 +602,19 @@ async fn slack_suggestions_use_only_addresses_known_to_belong_to_the_member() {
         member_with_address(tx, 12, "Mapped", "mapped@example.test")?;
         member_with_address(tx, 13, "Imported", "imported@example.test")?;
         member_with_address(tx, 14, "Revoked", "revoked@example.test")?;
+        member_with_address(tx, 15, "Former", "former@example.test")?;
         connect_to_slack(tx, 14, "UREVOKED")?;
+        connect_to_slack(tx, 15, "UALLOWED")?;
         tx.conn().execute(
-            "UPDATE slack_connections SET disconnected_reason='token_revoked' WHERE user_id=14",
+            "UPDATE slack_connections SET disconnected_reason='token_revoked'
+             WHERE user_id IN (14, 15)",
             [],
         )?;
+        // Someone who came back with a new account.
+        member_with_address(tx, 16, "Earlier", "earlier@example.test")?;
+        connect_to_slack(tx, 16, "UIMPORTED")?;
+        tx.conn()
+            .execute("UPDATE users SET status=1 WHERE id=16", [])?;
         tx.conn().execute(
             "UPDATE users SET google_email_link_allowed=1 WHERE id=11",
             [],
@@ -643,6 +651,11 @@ async fn slack_suggestions_use_only_addresses_known_to_belong_to_the_member() {
         assert_eq!(suggested("UIMPORTED"), (Some(13), Some("verified".into())));
         assert_eq!(suggested("UREVOKED"), (Some(14), Some("verified".into())));
         assert!(!peers["UREVOKED"].verified);
+
+        tx.conn()
+            .execute("UPDATE users SET status=2 WHERE id=16", [])?;
+        let peers = catalog::peers(tx.conn(), &grant, &ids, &directory, &eligible)?;
+        assert_eq!(peers["UIMPORTED"].suggested_user_id, None);
         Ok(())
     })
     .await

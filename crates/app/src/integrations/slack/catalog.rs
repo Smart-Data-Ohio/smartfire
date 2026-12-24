@@ -623,7 +623,8 @@ pub fn human_users(conn: &Connection) -> Result<Vec<User>> {
     Ok(humans)
 }
 
-/// A verified Slack identity is reserved in both directions within its workspace.
+/// A verified Slack identity is reserved in both directions within its workspace, until its
+/// holder's account is deactivated.
 pub fn identity_conflicts(
     conn: &Connection,
     workspace: i64,
@@ -631,10 +632,16 @@ pub fn identity_conflicts(
     user_id: i64,
 ) -> Result<bool> {
     Ok(conn.query_row_cached(
-        "SELECT EXISTS(SELECT 1 FROM slack_connections
+        "SELECT EXISTS(SELECT 1 FROM slack_connections c JOIN users u ON u.id=c.user_id
          WHERE slack_workspace_id=?1 AND access_token IS NOT NULL AND disconnected_reason IS NULL
-           AND ((slack_user_id=?2 AND user_id!=?3) OR (user_id=?3 AND slack_user_id!=?2)))",
-        params![workspace, slack_id, user_id],
+           AND ((slack_user_id=?2 AND user_id!=?3) OR (user_id=?3 AND slack_user_id!=?2))
+           AND u.status!=?4)",
+        params![
+            workspace,
+            slack_id,
+            user_id,
+            campfire_db::user::Status::Deactivated
+        ],
         |row| row.get(0),
     )?)
 }
@@ -728,12 +735,12 @@ pub fn peers(
                 }
                 _ => None,
             };
-            // A sign-in that Slack has since revoked still proves the match.
             let suggestion = verified
                 .or(mapped)
-                .or(connected.map(|(uid, _)| uid))
                 .map(|id| (id, "verified"))
                 .or(matched_email.map(|id| (id, "email")))
+                // A sign-in that Slack has since revoked still proves the match.
+                .or(connected.map(|(uid, _)| (uid, "verified")))
                 .or_else(|| {
                     names
                         .get(&super::payload::downcase(&cached?.display_name))

@@ -523,3 +523,89 @@ async fn slack_oauth_claims_a_placeholder_and_preserves_a_real_mapping() {
         }).await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn slack_oauth_replaces_only_a_deactivated_accounts_connection() {
+    use campfire_app::integrations::slack::oauth;
+    use campfire_db::models::slack::{NewConnection, SlackConnection, SlackWorkspace};
+    use campfire_db::user::Status;
+
+    for (holder, importing, replaced) in [
+        (Status::Active, false, false),
+        (Status::Banned, false, false),
+        (Status::Deactivated, true, false),
+        (Status::Deactivated, false, true),
+    ] {
+        let exchange = json!({
+            "ok":true,"team":{"id":"TFIXTURE","name":"Fixture"},
+            "authed_user":{"id":"UBACK","access_token":"fixture","scope":oauth::USER_SCOPES.join(",")}
+        });
+        let f = Fresh::new(
+            0,
+            vec![
+                Route::new("POST", "slack.com", "/api/oauth.v2.access", 200)
+                    .body(exchange.to_string()),
+            ],
+        )
+        .await;
+        f.workspace().await;
+        let crypto = rails_compat::ar_encryption::ArEncryption::new(&f.app.secrets);
+        f.app
+            .db
+            .write(move |tx| {
+                let workspace_id = SlackWorkspace::current(tx.conn())?.unwrap().id;
+                let connection = NewConnection {
+                    workspace_id,
+                    user_id: 812,
+                    slack_user_id: "UBACK",
+                    access_token: Some("fixture-former"),
+                    scopes: None,
+                };
+                let connection = SlackConnection::create(tx, &crypto, connection)?;
+                if importing {
+                    tx.conn().execute(
+                        "INSERT INTO slack_imports (slack_workspace_id, slack_connection_id, user_id, kind, mode, status, created_at, updated_at)
+                         VALUES (?, ?, 812, 'workspace', 'import', 'running', ?, ?)",
+                        rusqlite::params![workspace_id, connection.id, tx.now(), tx.now()],
+                    )?;
+                }
+                tx.conn().execute(
+                    "UPDATE users SET status=? WHERE id=812",
+                    rusqlite::params![holder],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let signed = oauth::sign_state(&f.app.secrets, "fixture-state");
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("code", "fixture-code")
+            .append_pair("state", &signed)
+            .finish();
+        let mut session = sudo();
+        session["slack_oauth_state"] = json!({"state":"fixture-state","user_id":811});
+        let path = format!("/slack/oauth/callback?{query}");
+        request(&f, "GET", &path, Value::Null, session).await;
+
+        let (owner, removed): (i64, i64) = f
+            .app
+            .db
+            .read(|conn| {
+                Ok(conn.query_row(
+                    "SELECT (SELECT user_id FROM slack_connections WHERE slack_user_id='UBACK'),
+                            (SELECT count(*) FROM audit_logs
+                             WHERE action='slack.account.disconnect' AND target_id=812)",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?)
+            })
+            .await
+            .unwrap();
+        let expected = if replaced { (811, 1) } else { (812, 0) };
+        assert_eq!(
+            (owner, removed),
+            expected,
+            "{holder:?}, importing: {importing}"
+        );
+    }
+}
