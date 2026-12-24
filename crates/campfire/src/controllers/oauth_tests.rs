@@ -96,17 +96,18 @@ async fn oauth_switch_on_advertises_cimd_dcr_client_authentication_and_challenge
         owner.get("/api/v1/me/agents").await.json()["oauthAvailable"],
         true
     );
-    let missing = app
-        .anonymous()
-        .send(Req::new(Method::POST, "/agents/mcp").json_body(&json!({"method":"tools/list"})))
-        .await;
-    assert_eq!(missing.status.as_u16(), 401);
-    assert_eq!(
-        missing.header("www-authenticate"),
-        Some(
-            "Bearer resource_metadata=\"https://smartfire.example/.well-known/oauth-protected-resource/agents/mcp\", scope=\"agent\""
-        )
-    );
+    let request = Req::new(Method::POST, "/agents/mcp").json_body(&json!({"method":"tools/list"}));
+    // The body doesn't matter until the caller has a token.
+    for request in [request.clone(), request.body("{")] {
+        let missing = app.anonymous().send(request).await;
+        assert_eq!(missing.status.as_u16(), 401);
+        assert_eq!(
+            missing.header("www-authenticate"),
+            Some(
+                "Bearer resource_metadata=\"https://smartfire.example/.well-known/oauth-protected-resource/agents/mcp\", scope=\"agent\""
+            )
+        );
+    }
     let missing_session = owner
         .send(Req::new(Method::POST, "/agents/mcp").json_body(&json!({"method":"tools/list"})))
         .await;
