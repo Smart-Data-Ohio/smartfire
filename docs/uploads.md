@@ -48,8 +48,9 @@ out; any other gets the default limit (`crates/campfire/src/server/body_limits.r
 | `/rails/action_mailbox/relay/inbound_emails` | The relay's password | 16 MiB |
 | `/github/webhooks` | A delivery id and a well-formed signature | 25 MiB, GitHub's largest payload |
 
-A GitHub delivery's signature is checked against the body on disk, whatever its content type, and
-its payload is loaded only once they match.
+A GitHub delivery without those headers is refused before its body is read. The signature is
+checked against the body on disk, whatever its content type, and the payload is loaded only once
+they match.
 
 "One file" is the workspace's maximum file size. It also limits each file in a form, whatever the
 field. A form's text fields and part headers may hold 2 MiB together.

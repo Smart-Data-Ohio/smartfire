@@ -309,16 +309,33 @@ async fn webhook_deliveries_have_githubs_size_limit() {
         post(&larger, Some(&resigned), Some("larger")).await,
         StatusCode::PAYLOAD_TOO_LARGE
     );
-    // A delivery that can't be authenticated isn't read that far.
-    for (signature, guid) in [
-        (None, Some("unsigned")),
-        (Some("sha256=deadbeef"), Some("short")),
-        (Some(signed.as_str()), None),
-    ] {
-        assert_eq!(
-            post(&largest, signature, guid).await,
-            StatusCode::PAYLOAD_TOO_LARGE
-        );
+}
+
+#[tokio::test]
+async fn webhook_deliveries_without_usable_headers_are_refused_unread() {
+    let app = Fresh::new(Some("fixture-webhook-secret")).await;
+    let signed = signature("fixture-webhook-secret", "{}");
+    for content_type in ["application/json", "application/x-www-form-urlencoded"] {
+        for (signature, guid) in [
+            ("", "unsigned"),
+            ("sha256=deadbeef", "short"),
+            (signed.as_str(), ""),
+        ] {
+            let body = futures_util::stream::poll_fn(
+                |_| -> std::task::Poll<Option<Result<&str, std::io::Error>>> {
+                    panic!("the body was read")
+                },
+            );
+            let request = Request::post("/github/webhooks")
+                .header("Host", "campfire.test")
+                .header("Content-Type", content_type)
+                .header("X-Hub-Signature-256", signature)
+                .header("X-GitHub-Delivery", guid)
+                .body(Body::from_stream(body))
+                .unwrap();
+            let response = app.router.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{guid}");
+        }
     }
 }
 

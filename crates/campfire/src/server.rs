@@ -342,10 +342,10 @@ async fn open_database(
 /// The HTTP service: public files, then the API, then the Rails route table.
 fn router(app: &App, kit: Kit) -> Router {
     let github_webhook = || {
-        axum::routing::post(campfire_kit::unparsed_action(
+        axum::routing::post(campfire_kit::streamed_action(
             controllers::github::webhooks::create,
         ))
-        .fallback(campfire_kit::unparsed_action(
+        .fallback(campfire_kit::streamed_action(
             controllers::github::webhooks::not_found,
         ))
     };

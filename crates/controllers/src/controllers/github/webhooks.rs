@@ -18,6 +18,7 @@ pub async fn create(c: &mut Ctx) -> Result {
     if !webhooks::well_formed(signature.as_deref(), &guid) {
         return Ok(c.head(StatusCode::UNAUTHORIZED));
     }
+    c.spool_body(webhooks::MAX_PAYLOAD_BYTES).await?;
     let body = c.take_body_file().await.map_err(Error::internal)?;
     let authentication = tokio::task::spawn_blocking({
         let (secret, guid) = (app.config.github_webhook_secret.clone(), guid.clone());

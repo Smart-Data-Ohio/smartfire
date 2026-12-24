@@ -55,7 +55,7 @@ pub struct UnparsedForm;
 /// Per-file limits supplied before form parsing, including pre-routing method overrides.
 #[derive(Clone, Debug, Default)]
 pub struct MultipartFileLimits {
-    /// The largest file in a field `fields` doesn't list.
+    /// The largest file in any field.
     pub default: Option<u64>,
     /// A simple field name also matches nested params ending in that field.
     pub fields: Vec<(String, u64)>,
@@ -67,8 +67,8 @@ impl MultipartFileLimits {
             .iter()
             .filter(|(field, _)| name == field || name.ends_with(&format!("[{field}]")))
             .map(|(_, limit)| *limit)
+            .chain(self.default)
             .min()
-            .or(self.default)
     }
 }
 
@@ -639,6 +639,18 @@ fn normalize_filename(filename: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fields_own_file_limit_only_lowers_the_default() {
+        let limits = |default| MultipartFileLimits {
+            default,
+            fields: vec![("icon[image]".into(), 256)],
+        };
+        for (default, icon) in [(None, 256), (Some(1000), 256), (Some(100), 100)] {
+            assert_eq!(limits(default).for_field("icon[image]"), Some(icon));
+            assert_eq!(limits(default).for_field("other"), default);
+        }
+    }
 
     #[test]
     fn dispositions() {

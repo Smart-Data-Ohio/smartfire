@@ -255,9 +255,19 @@ async fn mcp_requests_have_the_default_body_limit() {
 #[tokio::test]
 async fn mcp_authenticates_before_parsing_the_body() {
     let app = setup().await;
-    for body in ["{", "[0", r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#] {
+    let form = "application/x-www-form-urlencoded";
+    for (media, body) in [
+        ("application/json", "{"),
+        ("application/json", "[0"),
+        (
+            "application/json",
+            r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+        ),
+        (form, "a=1&a[b]=2"),
+        (form, "a=%zz"),
+    ] {
         let request = Req::new(Method::POST, "/agents/mcp")
-            .header("content-type", "application/json")
+            .header("content-type", media)
             .header("authorization", "Bearer unknown")
             .body(body);
         let reply = app.anonymous().send(request).await;

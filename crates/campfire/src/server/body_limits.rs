@@ -20,7 +20,6 @@ use campfire_runtime::{active_storage, concerns};
 
 use crate::app::App;
 use crate::controllers::users::{JoinCode, try_join_code};
-use crate::integrations::github::webhooks as github_webhooks;
 
 pub(crate) async fn set_body_limits(
     State(kit): State<Kit>,
@@ -52,7 +51,7 @@ struct Limits {
     /// `None` keeps the default.
     body: Option<usize>,
     files: Option<MultipartFileLimits>,
-    /// Whether the route authenticates the body itself, so not even a form may be parsed first.
+    /// Whether the route authenticates the request before parsing its body, even a form.
     unparsed: bool,
 }
 
@@ -69,8 +68,6 @@ struct Head {
     multipart: bool,
     authorization: Option<String>,
     session_token: Option<String>,
-    github_signature: Option<String>,
-    github_delivery_id: Option<String>,
 }
 
 type Result<T> = campfire_kit::Result<T>;
@@ -110,8 +107,6 @@ impl Head {
             ),
             authorization: header("authorization"),
             session_token: cookies.signed("session_token"),
-            github_signature: header("x-hub-signature-256"),
-            github_delivery_id: header("x-github-delivery"),
         }
     }
 
@@ -125,14 +120,17 @@ impl Head {
                 ..Limits::default()
             });
         }
-        // The two routes that read the body themselves; another spelling, such as one with a
-        // trailing slash, has its body parsed like any other request's.
-        if let Some(format) = self.path.strip_prefix("/github/webhooks")
-            && (format.is_empty()
-                || format.starts_with('.') && format.len() > 1 && !format.contains('/'))
-        {
+        // The routes that read the body themselves; another spelling, such as one with a trailing
+        // slash, has its body parsed like any other request's.
+        let github = self
+            .path
+            .strip_prefix("/github/webhooks")
+            .is_some_and(|format| {
+                format.is_empty()
+                    || format.starts_with('.') && format.len() > 1 && !format.contains('/')
+            });
+        if github || self.path == "/agents/mcp" {
             return Ok(Limits {
-                body: self.github_delivery(),
                 unparsed: true,
                 ..Limits::default()
             });
@@ -172,17 +170,6 @@ impl Head {
             self.app.clock.now(),
         )
         .and_then(|token| usize::try_from(token.content_length).ok())
-    }
-
-    /// The largest payload GitHub delivers, if the headers could authenticate it.
-    fn github_delivery(&self) -> Option<usize> {
-        let signed = self.method == Method::POST
-            && self.app.config.github_webhook_secret.is_some()
-            && github_webhooks::well_formed(
-                self.github_signature.as_deref(),
-                self.github_delivery_id.as_deref().unwrap_or(""),
-            );
-        signed.then_some(github_webhooks::MAX_PAYLOAD_BYTES)
     }
 
     /// The limit for a body that isn't a form with files, if it may pass the default.
