@@ -3992,8 +3992,8 @@ mod modal {
         );
     }
 
-    #[tokio::test]
-    async fn slack_private_rooms_go_to_the_connected_member_and_not_an_inactive_author() {
+    /// UGUEST has no email address, so an import makes a deactivated author for them.
+    fn addressless_guest_routes() -> Vec<Route> {
         let mut routes = closed_channel_member_routes();
         routes[0] = slack(
             "/api/users.list?limit=1000",
@@ -4002,15 +4002,11 @@ mod modal {
                 {"id":"UGUEST","real_name":"Guest"}
             ]}),
         );
-        let Some((a, _server, _clock)) = fixture(routes).await else {
-            return;
-        };
-        let mut admin = a.sign_in(DAVID).await;
-        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
-        let catalog = catalog_finished(&mut admin, ADMIN).await;
-        import_channels(&a, &mut admin, &catalog, &[("CPRIVATE", None)]).await;
-        let author: i64 = a
-            .db()
+        routes
+    }
+
+    async fn inactive_guest_author(a: &TestApp) -> i64 {
+        a.db()
             .read(|conn| {
                 Ok(conn.query_row(
                     "SELECT u.id FROM users u JOIN slack_import_records r ON r.record_id=u.id
@@ -4021,7 +4017,19 @@ mod modal {
                 )?)
             })
             .await
-            .expect("someone without an email address is imported as an inactive author");
+            .expect("someone without an email address is imported as an inactive author")
+    }
+
+    #[tokio::test]
+    async fn slack_private_rooms_go_to_the_connected_member_and_not_an_inactive_author() {
+        let Some((a, _server, _clock)) = fixture(addressless_guest_routes()).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        import_channels(&a, &mut admin, &catalog, &[("CPRIVATE", None)]).await;
+        let author = inactive_guest_author(&a).await;
 
         connect_guest(&a, KEVIN).await;
         let second = import_channels(&a, &mut admin, &catalog, &[("COTHER", None)]).await;
@@ -4029,6 +4037,122 @@ mod modal {
         assert!(in_room(&a, room, KEVIN).await);
         assert!(!in_room(&a, room, author).await);
         assert!(guest_warnings(&a, &second).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn slack_repeat_import_puts_the_connected_member_in_an_inactive_authors_place() {
+        let mut routes = addressless_guest_routes();
+        for route in channel_member_routes("UGUEST", true) {
+            if route.path.starts_with("/api/conversations.history") {
+                routes.retain(|other| other.path != route.path);
+                routes.push(route);
+            }
+        }
+        let Some((a, _server, _clock)) = fixture(routes).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let first = import_channels(&a, &mut admin, &catalog, &[("CPRIVATE", None)]).await;
+        let room = room_of(&first, "CPRIVATE");
+        let author = inactive_guest_author(&a).await;
+        let repeat = [("CPRIVATE", Some(room))];
+        import_channels(&a, &mut admin, &catalog, &repeat).await;
+        assert!(in_room(&a, room, author).await);
+
+        connect_guest(&a, KEVIN).await;
+        let replaced = import_channels(&a, &mut admin, &catalog, &repeat).await;
+        assert!(in_room(&a, room, KEVIN).await);
+        assert!(!in_room(&a, room, author).await);
+        assert!(guest_warnings(&a, &replaced).await.is_empty());
+        let creators: Vec<i64> = a
+            .db()
+            .read(move |conn| {
+                Ok(conn
+                    .prepare("SELECT creator_id FROM messages WHERE room_id=?")?
+                    .query_map([room], |row| row.get(0))?
+                    .collect::<rusqlite::Result<_>>()?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(creators, [author], "the history keeps its author");
+
+        undo_channels(&a, &mut admin, replaced.id).await;
+        assert!(!in_room(&a, room, KEVIN).await);
+        import_channels(&a, &mut admin, &catalog, &repeat).await;
+        assert!(in_room(&a, room, KEVIN).await);
+
+        a.db()
+            .write(move |tx| Room::find(tx.conn(), room)?.revoke_from(tx, &[KEVIN]))
+            .await
+            .unwrap();
+        import_channels(&a, &mut admin, &catalog, &repeat).await;
+        assert!(!in_room(&a, room, KEVIN).await);
+    }
+
+    #[tokio::test]
+    async fn slack_repeat_import_leaves_out_an_inactive_authors_member_removed_by_hand() {
+        let Some((a, _server, _clock)) = fixture(addressless_guest_routes()).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let first = import_channels(&a, &mut admin, &catalog, &[("CPRIVATE", None)]).await;
+        let room = room_of(&first, "CPRIVATE");
+        connect_guest(&a, KEVIN).await;
+        a.db()
+            .write(move |tx| {
+                let room = Room::find(tx.conn(), room)?;
+                room.grant_to(tx, &[KEVIN])?;
+                room.revoke_from(tx, &[KEVIN])
+            })
+            .await
+            .unwrap();
+        import_channels(&a, &mut admin, &catalog, &[("CPRIVATE", Some(room))]).await;
+        assert!(!in_room(&a, room, KEVIN).await);
+    }
+
+    #[tokio::test]
+    async fn slack_import_stops_with_its_administrator_and_another_one_can_undo_it() {
+        let Some((a, _server, _clock)) = fixture(closed_channel_member_routes()).await else {
+            return;
+        };
+        let mut admin = a.sign_in(DAVID).await;
+        scan(&mut admin, ADMIN, json!({"includePrivate":true})).await;
+        let catalog = catalog_finished(&mut admin, ADMIN).await;
+        let started: api::SlackRunChange = spa(
+            &mut admin,
+            Method::POST,
+            START_ADMIN,
+            json!({"scanId":catalog["scanId"],"includePrivate":true,"channels":[
+                {"conversationId":"CPRIVATE","action":"create","name":"First"},
+                {"conversationId":"COTHER","action":"create","name":"Second"}
+            ]}),
+        )
+        .await;
+        let id = started.run.id;
+        let mut under_way = import_step(&a, id, Some(Duration::ZERO)).await;
+        while under_way.stats["counts"]["rooms_created"] != 1 {
+            assert_eq!(under_way.status, "running", "{:?}", under_way.error);
+            under_way = import_step(&a, id, Some(Duration::ZERO)).await;
+        }
+        a.db()
+            .write(|tx| {
+                tx.conn()
+                    .execute("UPDATE users SET role=0 WHERE id=?", [DAVID])?;
+                tx.conn()
+                    .execute("UPDATE users SET role=1 WHERE id=?", [JASON])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let stopped = import_step(&a, id, None).await;
+        assert_eq!(stopped.status, "cancelled");
+        assert_eq!(stopped.stats["counts"]["rooms_created"], 1);
+        let mut other = a.sign_in(JASON).await;
+        undo_channels(&a, &mut other, id).await;
     }
 
     #[tokio::test]

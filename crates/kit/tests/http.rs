@@ -1665,6 +1665,41 @@ async fn body_limit_is_413() {
     assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
 }
 
+#[tokio::test]
+async fn a_drained_action_keeps_nothing_of_its_body() {
+    async fn length(c: &mut Ctx) -> Result {
+        let body = c.read_body(1000).await;
+        Ok(campfire_kit::Response::with_body(
+            StatusCode::OK,
+            "text/plain",
+            body.len().to_string(),
+        ))
+    }
+    let routes = axum::Router::new()
+        .route(
+            "/raw",
+            axum::routing::post(campfire_kit::unparsed_action(length)),
+        )
+        .route(
+            "/drained",
+            axum::routing::post(campfire_kit::drained_action(length)),
+        );
+    let kit = Kit::new(
+        KitConfig::default(),
+        testing::crypto(),
+        testing::frozen_clock(),
+        (),
+    );
+    let app = campfire_kit::app(routes, kit);
+    for (path, kept) in [("/raw", "100"), ("/drained", "0")] {
+        let request = HttpRequest::post(path)
+            .header("content-type", "application/octet-stream")
+            .body(AxumBody::from("x".repeat(100)))
+            .unwrap();
+        assert_eq!(send(&app, request).await.text(), kept, "{path}");
+    }
+}
+
 /// Every kind of body has the same limit, before its action runs, unless the app gave the request
 /// its own.
 #[tokio::test]
@@ -1684,6 +1719,10 @@ async fn bodies_have_a_default_limit_that_the_app_can_replace() {
             .route(
                 "/spooled",
                 axum::routing::any(campfire_kit::spooled_action(done)),
+            )
+            .route(
+                "/drained",
+                axum::routing::any(campfire_kit::drained_action(done)),
             );
         let kit = Kit::new(config, testing::crypto(), testing::frozen_clock(), ());
         let app = campfire_kit::app(routes, kit);
@@ -1720,7 +1759,7 @@ async fn bodies_have_a_default_limit_that_the_app_can_replace() {
         ..KitConfig::default()
     };
     let capped = app(Some(DEFAULT_BODY_LIMIT + 10), capped);
-    for path in ["/parsed", "/raw", "/spooled"] {
+    for path in ["/parsed", "/raw", "/spooled", "/drained"] {
         for media in kinds {
             for (app, limit) in [
                 (&default, DEFAULT_BODY_LIMIT),

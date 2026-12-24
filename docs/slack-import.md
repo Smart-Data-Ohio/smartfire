@@ -70,13 +70,15 @@ In workspace channel imports, active Slack humans without a Smartfire account be
 
 Matches from earlier imports are kept, so nobody's imported history is split between two authors. Access to rooms is stricter: an import adds a matched member to a private channel's room only if Smartfire can confirm the match at that moment, by the rules above. If it can't, but someone else has connected that Slack account, the import adds them instead. Rooms open to everyone aren't affected, and nobody loses access they already have.
 
-The run lists each person it left out in one warning, with the channels. An administrator can add them to the room by hand, or they can connect Slack and you can import the channel again into the same room. That import adds the people an earlier one left out if they are still in the Slack channel. It doesn't bring back anyone who was removed from the room after joining it.
+The run lists each person it left out in one warning, with the channels. An administrator can add them to the room by hand, or they can connect Slack and you can import the channel again into the same room. That import adds the people an earlier one left out if they are still in the Slack channel. The same goes for someone whose history belongs to a deactivated author: once they connect Slack, the next import into that room adds them in the author's place, and the history keeps its author. It doesn't bring back anyone who was removed from the room after joining it. The exception is someone who was removed before they connected Slack: Smartfire couldn't tell then that they are the person in Slack, so check the room's members after the import.
 
 If your Slack account uses a different email address than your Smartfire account, connect Slack, or add your Slack email under **Profile > Email addresses** and confirm the link in your inbox. Future imports then match that Slack account to yours. If an earlier channel import created an unclaimed placeholder for you, confirming the address or connecting Slack transfers the placeholder's history and memberships to your account. If another import or undo is active, wait for it to finish, then confirm again or start your import.
 
 ## Undo and cleanup
 
 **Undo import** removes only the records that run created: rooms, threads, messages, reactions, pins, and import coverage rows. Pre-existing rooms, matched accounts, your notes room, and rooms or threads that gained newer activity after the import stay intact. Undoing a run clears its coverage rows so those channels or DMs reappear in the modal.
+
+A channel import stops when the administrator who started it is deactivated or loses the administrator role, and a direct message import stops when its owner is deactivated. The run is then marked as cancelled with the reason. An administrator can undo it or start a new import.
 
 After migration, click **Remove Slack credentials** on `/app/admin/slack` to delete the app credentials and disconnect every member. Individual members can also click **Disconnect Slack** at any time. Imported history and run history stay intact.
 

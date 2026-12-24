@@ -246,8 +246,82 @@ fn left_out_ids(conn: &Connection, workspace: i64, conversation: &str) -> Result
         .map(|key| key[conversation.len() + 1..].to_owned())
         .collect())
 }
+/// A deactivated author an import added to a room as this Slack person, who has since connected
+/// Slack as an active member.
+struct InactiveAuthor {
+    slack_id: String,
+    record_id: i64,
+    membership_id: i64,
+    user_id: i64,
+}
+fn inactive_authors(
+    conn: &Connection,
+    workspace: i64,
+    conversation: &str,
+) -> Result<Vec<InactiveAuthor>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT person.slack_key,r.id,m.id,author.id FROM slack_import_records r
+         JOIN memberships m ON m.id=r.record_id
+         JOIN users author ON author.id=m.user_id AND author.status=1
+         JOIN slack_import_records person ON person.record_type='User' AND person.record_id=author.id
+           AND person.slack_kind='user' AND person.slack_workspace_id=r.slack_workspace_id
+         JOIN slack_connections c ON c.slack_workspace_id=r.slack_workspace_id
+           AND c.slack_user_id=person.slack_key
+         JOIN users member ON member.id=c.user_id AND member.status=0
+         WHERE r.slack_workspace_id=?1 AND r.slack_kind='membership'
+           AND r.slack_key>=?2 || ':' AND r.slack_key<?2 || ';'
+         ORDER BY r.id",
+    )?;
+    let authors = statement
+        .query_map(params![workspace, conversation], |row| {
+            Ok(InactiveAuthor {
+                slack_id: row.get(0)?,
+                record_id: row.get(1)?,
+                membership_id: row.get(2)?,
+                user_id: row.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(authors)
+}
+/// Takes the deactivated authors out of the room and remembers them as left out, so that the
+/// members who connected as them are added like anyone else an import left out.
+fn leave_out_inactive_authors(
+    tx: &mut Tx<'_>,
+    run: &SlackImport,
+    conversation: &str,
+    room: &Room,
+    member_ids: &[Value],
+) -> Result<()> {
+    for author in inactive_authors(tx.conn(), run.slack_workspace_id, conversation)? {
+        if !member_ids.iter().any(|id| string(id) == author.slack_id) {
+            continue;
+        }
+        let Some(membership) =
+            Membership::find_by_room_and_user(tx.conn(), room.id, author.user_id)?
+                .filter(|membership| membership.id == author.membership_id)
+        else {
+            continue;
+        };
+        membership.destroy(tx)?;
+        tx.conn().execute(
+            "UPDATE OR REPLACE slack_import_records
+             SET slack_kind=?,slack_key=?,record_type='Room',record_id=?,created_record=0,updated_at=?
+             WHERE id=?",
+            params![
+                LEFT_OUT,
+                format!("{conversation}:{}", author.slack_id),
+                room.id,
+                tx.now(),
+                author.record_id
+            ],
+        )?;
+    }
+    Ok(())
+}
 pub fn has_left_out(conn: &Connection, workspace: i64, conversation: &str) -> Result<bool> {
-    Ok(!left_out_ids(conn, workspace, conversation)?.is_empty())
+    Ok(!left_out_ids(conn, workspace, conversation)?.is_empty()
+        || !inactive_authors(conn, workspace, conversation)?.is_empty())
 }
 /// Adds the people an earlier import left out who are still in the Slack channel and can be
 /// confirmed now, and returns the ones who still can't be.
@@ -259,6 +333,7 @@ pub fn add_left_out(
     member_ids: &[Value],
     users: &IndexMap<String, User>,
 ) -> Result<Vec<LeftOut>> {
+    leave_out_inactive_authors(tx, run, conversation, room, member_ids)?;
     let mut left_out = Vec::new();
     for slack_id in left_out_ids(tx.conn(), run.slack_workspace_id, conversation)? {
         let Some(user) = users

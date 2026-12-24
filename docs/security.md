@@ -173,12 +173,17 @@ absolute links); optional `SMTP_PORT` (default 25), `SMTP_DOMAIN`,
 `SMTP_ENABLE_STARTTLS` (`"false"` disables; on by default). Without
 them the inbox item is the whole alert and nothing is sent.
 
+`SMTP_USER_NAME` needs `SMTP_PASSWORD`, and `SMTP_AUTHENTICATION` must
+then be `plain` (the default), `login`, or `cram_md5`. With any other
+combination no mail can be delivered, so outbound mail counts as not
+configured and the server logs a warning when it starts.
+
 ## Password reset
 
 "Forgot password?" on the sign-in page emails a one-time link to choose a
 new password. It appears only when outbound mail can send a working link:
 `SMTP_ADDRESS`, `MAILER_FROM`, and a valid `APP_URL` (the same settings as
-the alert mail above). Without them the link is hidden and the reset
+the alert mail above, including its rules for the SMTP credentials). Without them the link is hidden and the reset
 endpoints answer 404; an administrator resets passwords instead.
 
 The link is a signed token that expires after 15 minutes. It names the

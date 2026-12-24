@@ -477,12 +477,16 @@ impl Email {
     /// Action Mailbox routes recipients before splitting the body. Non-room mail goes
     /// straight to BounceMailbox, even when its body contains deeply nested MIME.
     pub fn parse_for_routing(raw: &[u8]) -> anyhow::Result<Self> {
-        let (_, body) = mailparse::parse_headers(raw)?;
-        let headers = Self::parse(&raw[..body])?;
+        let headers = Self::parse_headers(raw)?;
         if headers.room_token().is_none() {
             return Ok(headers);
         }
         Self::parse_with_depth_limit(raw, Some(MAX_MIME_DEPTH))
+    }
+    /// The email without its body.
+    pub fn parse_headers(raw: &[u8]) -> anyhow::Result<Self> {
+        let (_, body) = mailparse::parse_headers(raw)?;
+        Self::parse(&raw[..body])
     }
     pub fn parse(raw: &[u8]) -> anyhow::Result<Self> {
         Self::parse_with_depth_limit(raw, None)

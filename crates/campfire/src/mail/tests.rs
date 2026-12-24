@@ -62,6 +62,28 @@ async fn boot(domain: bool, password: bool) -> (crate::server::Booted, tempfile:
     .unwrap();
     (crate::server::boot(cfg).await.unwrap(), dir)
 }
+/// Gives a room the address `RAW` is sent to.
+async fn open_address(b: &crate::server::Booted) {
+    b.app
+        .db
+        .write(|tx| {
+            campfire_db::fixtures::load(
+                tx.conn(),
+                &campfire_db::fixtures::reference_dir(),
+                &campfire_db::fixtures::Options {
+                    now: tx.now(),
+                    bcrypt_cost: 4,
+                },
+            )?;
+            tx.conn().execute(
+                "UPDATE rooms SET inbound_email_token='token' WHERE id=?",
+                [campfire_db::fixtures::identify("designers")],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
 async fn send(
     b: &crate::server::Booted,
     auth: Option<&str>,
@@ -152,6 +174,7 @@ async fn ws8_mail_runtime_posts_with_shared_markdown_and_queue() {
 #[tokio::test]
 async fn ws10_relay_http_auth_matrix_without_parity_seed() {
     let (b, _dir) = boot(true, true).await;
+    open_address(&b).await;
     use base64::Engine as _;
     let wrong = format!(
         "Basic {}",
@@ -236,6 +259,7 @@ async fn ws10_relay_http_disabled_domain_refuses() {
 #[tokio::test]
 async fn ws10_relay_http_enqueue_failure_rolls_back_acceptance() {
     let (b, _dir) = boot(true, true).await;
+    open_address(&b).await;
     b.app.db.write(|tx| {
         tx.conn().execute_batch("CREATE TRIGGER ws10_reject_routing BEFORE INSERT ON background_jobs BEGIN SELECT RAISE(ABORT, 'ws10 routing enqueue rejected'); END")?;
         Ok(())
@@ -284,5 +308,55 @@ async fn ws10_relay_http_enqueue_failure_rolls_back_acceptance() {
         send(&b, Some(&auth), "message/rfc822").await.status(),
         StatusCode::NO_CONTENT
     );
+    b.jobs.shutdown(crate::test_support::WAIT).await;
+}
+
+#[tokio::test]
+async fn mail_with_unusable_smtp_credentials_is_not_attempted() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = crate::config::Config::from_lookup(|key| match key {
+        "SECRET_KEY_BASE" => Some("ws10-isolated-http-reference-secret".repeat(4)),
+        "CAMPFIRE_STORAGE_PATH" => Some(dir.path().to_string_lossy().into_owned()),
+        "DISABLE_SSL" => Some("true".into()),
+        "SMTP_ADDRESS" => Some("smtp.invalid".into()),
+        "SMTP_USER_NAME" => Some("mailer".into()),
+        _ => None,
+    })
+    .unwrap();
+    let b = crate::server::boot(cfg).await.unwrap();
+    open_address(&b).await;
+    let user_id = campfire_db::fixtures::identify("david");
+    b.app
+        .db
+        .write(move |tx| {
+            campfire_mail::jobs::lockout_notice_later(tx, user_id);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // A finished job's row is gone; a failed one stays.
+    let left = tokio::time::timeout(crate::test_support::WAIT, async {
+        loop {
+            let left: Vec<String> = b
+                .app
+                .db
+                .read(|c| {
+                    Ok(c.prepare(
+                        "SELECT status FROM background_jobs WHERE job_class='Smartfire::MailDeliveryJob'",
+                    )?
+                    .query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?)
+                })
+                .await
+                .unwrap();
+            if !left.iter().any(|status| status == "ready" || status == "running") {
+                break left;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the job is performed");
+    assert_eq!(left, Vec::<String>::new());
     b.jobs.shutdown(crate::test_support::WAIT).await;
 }

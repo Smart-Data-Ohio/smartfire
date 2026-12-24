@@ -191,6 +191,9 @@ pub(crate) async fn boot_with_integrations(
 
     // The job classes first: the database's sink enqueues them on their queues.
     let mail = crate::mail::State::new(config.mail.clone());
+    if let Some(problem) = config.mail.smtp_problem() {
+        tracing::warn!(%problem, "no mail will be sent until the SMTP settings are corrected");
+    }
     let registry = jobs::registry();
     let runner_config = crate::queue::runner_config(&config);
     let (jobs, ad_hoc) = crate::queue::Jobs::new(&registry, &runner_config)?;
@@ -372,13 +375,13 @@ fn router(app: &App, kit: Kit) -> Router {
         )
         .route(
             "/google/calendar/notifications",
-            axum::routing::post(campfire_kit::unparsed_action(
+            axum::routing::post(campfire_kit::drained_action(
                 controllers::google_calendar::notifications,
             )),
         )
         .route(
             "/google/calendar/notifications.{format}",
-            axum::routing::post(campfire_kit::unparsed_action(
+            axum::routing::post(campfire_kit::drained_action(
                 controllers::google_calendar::notifications,
             )),
         )

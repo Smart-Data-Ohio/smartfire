@@ -152,6 +152,7 @@ and browser tests exercise the real cookie.
 
 Lockout notices always land in the member's inbox. They are also
 emailed (via `TwoFactorMailer`) once outbound mail is configured, which
-currently means `action_mailer.smtp_settings` is present. The sender
+means `SMTP_ADDRESS` is set and any SMTP credentials follow
+[the rules for them](security.md). The sender
 defaults to `Smartfire <noreply@smartdata.net>`; confirm it with your
 mail provider when enabling SMTP.
