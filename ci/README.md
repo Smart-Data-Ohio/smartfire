@@ -12,7 +12,7 @@ To run OAuth acceptance locally, restore the seeds and build the SPA first:
 ```sh
 python3 parity/bin/frozen-seeds restore
 pnpm --dir frontend build
-SPA_DIST=frontend/dist SMARTFIRE_E2E_PORT=4398 cargo test --locked -j 1 -p campfire --bin campfire controllers::oauth_browser_tests::oauth_browser_acceptance -- --ignored --exact --nocapture
+SPA_DIST=frontend/dist SMARTFIRE_E2E_PORT=4398 cargo test --locked -j 4 -p campfire --bin campfire controllers::oauth_browser_tests::oauth_browser_acceptance -- --ignored --exact --nocapture
 ```
 
 This explicitly selected Rust test launches Playwright and checks its exit status.
