@@ -14,6 +14,9 @@ pub struct Metadata {
     pub image_url: Option<String>,
 }
 
+/// The longest image address a preview keeps, in bytes.
+pub const IMAGE_URL_LIMIT: usize = 4096;
+
 pub fn parse(body: &[u8], base: &str) -> Result<Metadata, String> {
     let decoded = html::decode(body);
     let metas = html::meta_elements(&decoded);
@@ -81,7 +84,8 @@ pub fn parse(body: &[u8], base: &str) -> Result<Metadata, String> {
     let image_url = image
         .and_then(|value| redirect::resolve(&uri::parse(base).ok()?, Some(strip(&value))))
         .filter(|url| url.host.as_ref().is_some_and(|host| !host.is_empty()))
-        .map(|url| url.to_s());
+        .map(|url| url.to_s())
+        .filter(|url| url.len() <= IMAGE_URL_LIMIT);
     Ok(Metadata {
         title: clean(title, 300)?,
         description: clean(description, 1000)?,
@@ -96,6 +100,25 @@ fn strip(value: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_page_keeps_its_text_when_its_image_address_is_too_long() {
+        let image = |length: usize| {
+            let start = "https://example.com/a.png#";
+            format!("{start}{}", "x".repeat(length - start.len()))
+        };
+        for (url, kept) in [
+            (image(super::IMAGE_URL_LIMIT), true),
+            (image(super::IMAGE_URL_LIMIT + 1), false),
+        ] {
+            let html = format!(
+                r#"<meta property="og:title" content="Title"><meta property="og:image" content="{url}">"#
+            );
+            let metadata = super::parse(html.as_bytes(), "https://example.com/").unwrap();
+            assert_eq!(metadata.title.as_deref(), Some("Title"));
+            assert_eq!(metadata.image_url, kept.then_some(url));
+        }
+    }
+
     #[test]
     fn ws15e_link_metadata_matches_rails() {
         let vectors: serde_json::Value =

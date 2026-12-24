@@ -1395,6 +1395,108 @@ async fn a_busy_queue_doesnt_hold_up_the_others() {
     );
 }
 
+/// What waits for other people's servers has workers of its own: link previews, agent webhooks and
+/// MCP deliveries.
+#[tokio::test]
+async fn slow_links_and_agent_endpoints_leave_the_default_queue_free() {
+    use crate::integrations::link_embed::FetchJob;
+    use campfire_db::models::agent_delivery::EventWebhookJob;
+    use campfire_db::models::mcp_events::DeliveryJob;
+
+    let (booted, _dir) = app().await;
+    let app = booted.app.clone();
+    booted.jobs.shutdown(WAIT).await;
+
+    let (performed, mut performed_rx) = mpsc::unbounded_channel();
+    let slow = Arc::new(Notify::new());
+    let mut registry = Registry::new();
+    registry.register(reporting::<FetchJob>(performed.clone(), Some(slow.clone())));
+    registry.register(reporting::<agent_jobs::EventWebhook>(
+        performed.clone(),
+        Some(slow.clone()),
+    ));
+    registry.register(reporting::<mcp_events::Job>(performed.clone(), Some(slow)));
+    registry.register(reporting::<PurgeJob>(performed, None));
+    let config = runner_config(&app.config);
+    let queue = JobQueue::new(&registry, &config).unwrap();
+    let runner = campfire_jobs::start(app.db.clone(), queue.clone(), registry, app.clone(), config);
+
+    for id in 1..=10 {
+        for request in [
+            JobRequest::new(&FetchJob {
+                embed_id: id,
+                sibling: false,
+            }),
+            JobRequest::new(&agent_jobs::EventWebhook::Published(EventWebhookJob {
+                event_id: id,
+                attempt: None,
+            })),
+            JobRequest::new(&mcp_events::Job(DeliveryJob {
+                delivery_id: id,
+                attempt: 0,
+            })),
+        ] {
+            queue.perform_later(&app.db, request).await.unwrap();
+        }
+    }
+    wait_for(&app, "the slow queues to fill", |jobs| {
+        ["links", "agent_webhooks", "mcp_events"]
+            .iter()
+            .all(|queue| {
+                jobs.iter()
+                    .any(|job| job.queue == *queue && job.status == "running")
+            })
+    })
+    .await;
+    queue
+        .perform_later(&app.db, JobRequest::new(&PurgeJob { blob_id: 1 }))
+        .await
+        .unwrap();
+    assert_eq!(next_performed(&mut performed_rx).await, "PurgeJob");
+    runner.shutdown(Duration::from_millis(100)).await;
+}
+
+/// The release that moved these classes to queues of their own still performs what the one before
+/// it queued.
+#[tokio::test]
+async fn jobs_queued_before_their_class_moved_still_run() {
+    // The one class whose arguments changed. (The runner drops a job it can't read.)
+    let earlier = serde_json::json!({"embed_id": 1});
+    let job: crate::integrations::link_embed::FetchJob =
+        serde_json::from_value(earlier.clone()).unwrap();
+    assert!(!job.sibling);
+    assert_eq!(serde_json::to_value(&job).unwrap(), earlier);
+
+    let (booted, _dir) = app().await;
+    let app = booted.app.clone();
+    booted.jobs.shutdown(WAIT).await;
+    app.db
+        .write(|tx| {
+            for (queue, class, arguments) in [
+                ("default", "LinkEmbed::FetchJob", r#"{"embed_id":1}"#),
+                ("default", "Twitter::FetchPostJob", r#"{"post_id":1}"#),
+                ("default", "Fizzy::FetchCardJob", r#"{"card_id":1,"user_id":1}"#),
+                ("default", "Agent::EventWebhookJob", r#"{"event_id":1,"attempt":null}"#),
+                ("webhooks", "Agent::McpEventDeliveryJob", r#"{"delivery_id":1,"attempt":0}"#),
+            ] {
+                tx.conn().execute("INSERT INTO background_jobs(queue_name,job_class,arguments,payload_version,status,attempts,run_at,created_at,updated_at) VALUES(?1,?2,?3,1,'ready',0,?4,?4,?4)", rusqlite::params![queue, class, arguments, tx.now()])?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // The records are gone, so each job ends without a request.
+    let runner = campfire_jobs::start(
+        app.db.clone(),
+        app.jobs.queue.clone(),
+        registry(),
+        app.clone(),
+        runner_config(&app.config),
+    );
+    wait_for(&app, "the earlier jobs to run", <[JobRow]>::is_empty).await;
+    runner.shutdown(WAIT).await;
+}
+
 // --- Ad hoc jobs ----------------------------------------------------------------------------------------
 
 #[tokio::test]

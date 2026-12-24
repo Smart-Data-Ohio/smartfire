@@ -241,3 +241,34 @@ async fn ws15e_ws8_model_create_edit_and_scheduled_send_sync_refs_transactionall
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn an_image_address_has_a_limit_when_it_is_saved_and_none_when_it_is_read() {
+    let mut app = TestApp::boot().await.expect("build parity seed");
+    app.booted
+        .jobs
+        .stop(std::time::Duration::from_secs(1))
+        .await;
+    app.db()
+        .write(|tx| {
+            let embed = Embed::for_reference(tx, "https://example.com/a")?;
+            let metadata = |length| Metadata {
+                title: Some("Title".into()),
+                image_url: Some("x".repeat(length)),
+                ..Default::default()
+            };
+            assert!(embed.save_metadata(tx, &metadata(4097)).is_err());
+            embed.save_metadata(tx, &metadata(4096))?;
+
+            let stored = "x".repeat(10_000);
+            tx.conn().execute(
+                "UPDATE link_embeds SET image_url=?2 WHERE id=?1",
+                params![embed.id, stored],
+            )?;
+            let embed = Embed::find(tx.conn(), embed.id)?;
+            assert_eq!(embed.image_url, Some(stored));
+            embed.save_metadata(tx, &metadata(1))
+        })
+        .await
+        .unwrap();
+}

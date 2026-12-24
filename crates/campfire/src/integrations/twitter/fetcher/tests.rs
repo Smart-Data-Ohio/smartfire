@@ -280,8 +280,10 @@ async fn ws15e_x_claims_are_transactional_and_durable_missing_jobs_discard() {
         })
         .await
         .unwrap();
-    let config =
-        campfire_jobs::RunnerConfig::new(vec![campfire_jobs::QueueConfig::new("default", 1)]);
+    let config = campfire_jobs::RunnerConfig::new(vec![campfire_jobs::QueueConfig::new(
+        crate::queue::LINKS_QUEUE,
+        1,
+    )]);
     let mut registry = campfire_jobs::Registry::new();
     registry.register(perform);
     let queue = campfire_jobs::JobQueue::new(&registry, &config).unwrap();

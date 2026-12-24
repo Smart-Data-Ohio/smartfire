@@ -55,8 +55,12 @@ result outlives its TTL — 24 hours for a usable preview, 1 hour for a
 negative result (login gate, missing page, network failure). Rendering a
 stale card re-enqueues its fetch, so an expired result refreshes on view;
 the fetch-request claim still bounds this to one enqueue per URL per
-10-minute window. The job is idempotent, safe to enqueue concurrently,
-and records failures as `fetch_error` instead of retrying forever.
+10-minute window. When a fetch finishes, it also asks for up to 100
+expired links that share a message with it; those fetches ask for no
+more. The job is idempotent, safe to enqueue concurrently, skips a link
+that was refreshed while it waited, and records failures as `fetch_error`
+instead of retrying forever. Link previews, X posts and Fizzy cards run on
+the `links` queue, so slow sites hold up no other background work.
 
 The fetch client reuses the existing OpenGraph unfurl pipeline, so it
 inherits the SSRF guard (hostnames resolved through the private-network
@@ -64,16 +68,18 @@ guard with the
 resolved address pinned for the connection, redirect targets
 re-resolved), explicit 5 s open/read/write timeouts, the 5 MB body cap,
 and no cookies (no `Cookie` header is ever set). On top of that each
-embed fetch has an overall 10 s deadline across all its redirects and
-reads, with no silent retry that could outlast the deadline, and follows
+embed fetch has an overall 10 s deadline across its name lookups,
+redirects and reads, with no silent retry that could outlast the deadline, and follows
 at most 3 redirects; a slow drip or a
-redirect loop records the usual negative result. The metadata parser reads OpenGraph tags first, then the
+redirect loop records the usual negative result. The page and the check of
+its image share 15 s; when the image takes longer, the card keeps its text
+and goes without the image. The metadata parser reads OpenGraph tags first, then the
 Twitter-card equivalents, then the document `<title>` and meta
 description; `og:site_name` falls back to the page host. There is no
 image proxy, so card images render directly from their `https:` URL
 (`img-src` is already https-wide); only public hosts whose image answers
-a HEAD request with an image content type are kept, and anything else
-renders without its image. Everything from the page is treated as
+a HEAD request with an image content type are kept, at addresses of at
+most 4,096 bytes, and anything else renders without its image. Everything from the page is treated as
 untrusted text: tags are stripped and the values are truncated and
 escaped on render, and the response body is never logged.
 

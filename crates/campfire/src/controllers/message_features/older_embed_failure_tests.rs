@@ -63,12 +63,15 @@ async fn old_embed_deleted_during_fetch_and_failed_writes_match_rails_durable_jo
                     Ok(Outcome::Done)
                 }
             });
-            let config = RunnerConfig::new(vec![QueueConfig::new("default", 1)]);
+            let config = RunnerConfig::new(vec![QueueConfig::new(crate::queue::LINKS_QUEUE, 1)]);
             let queue = JobQueue::new(&registry, &config).unwrap();
             app.db()
                 .write(move |tx| {
                     tx.conn().execute("DELETE FROM background_jobs", [])?;
-                    tx.emit_after_commit(Event::job(&FetchJob { embed_id: id }));
+                    tx.emit_after_commit(Event::job(&FetchJob {
+                        embed_id: id,
+                        sibling: false,
+                    }));
                     Ok(())
                 })
                 .await
