@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { hidePopover, showPopover, supportsPopover } from "../lib/popover.ts";
 import { readDurationMs } from "../motion/durations.ts";
 import { afterExit } from "../motion/presence.ts";
 import { Button } from "./button.tsx";
 import { IconButton } from "./icon-button.tsx";
 import { Icon } from "./icons/icon.tsx";
+import { subscribeModals, topModal } from "./modal.ts";
 import {
   dismissToast,
   removeToast,
@@ -25,14 +27,34 @@ const TONE_ICON = { success: "check", danger: "alert" } as const;
 /**
  * Where toasts appear: bottom-left, newest in front. Collapsed, older toasts peek out behind it as
  * a stack; hovering or focusing the stack fans it out, and pauses every dwell timer.
+ *
+ * A modal dialog makes everything outside it inert, so the region moves into the one on top while
+ * a toast offers an action. Without one it stays out, and taps reach the dialog's controls
+ * underneath. It moves in a `host` of its own, which React doesn't know has moved.
  */
 export function Toaster() {
   const records = useSyncExternalStore(subscribeToasts, toastSnapshot, toastSnapshot);
+  const modal = useSyncExternalStore(subscribeModals, topModal, topModal);
+  const homeRef = useRef<HTMLDivElement | null>(null);
   const regionRef = useRef<HTMLElement | null>(null);
+
+  const [host] = useState(() =>
+    Object.assign(document.createElement("div"), { className: "toaster-host" }),
+  );
+
   const [expanded, setExpanded] = useState(false);
   const [heights, setHeights] = useState<ReadonlyMap<number, number>>(new Map());
 
-  // Re-show the region on each new toast so it sits above any dialog opened since.
+  const dialog = records.some((record) => record.action !== undefined) ? modal : null;
+
+  useLayoutEffect(() => {
+    (dialog ?? homeRef.current)?.append(host);
+
+    return () => host.remove();
+  }, [dialog, host]);
+
+  // Re-show the region on each new toast so it sits above any dialog opened since, and wherever it
+  // moved, which hid it.
   useLayoutEffect(() => {
     const region = regionRef.current;
 
@@ -42,7 +64,7 @@ export function Toaster() {
 
     hidePopover(region);
     showPopover(region);
-  }, [records.length]);
+  }, [records.length, dialog]);
 
   const newestFirst = [...records].reverse();
   const live = newestFirst.filter((record) => !record.closing);
@@ -61,7 +83,7 @@ export function Toaster() {
     });
   };
 
-  return (
+  const region = (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- expand the stack when its controls gain focus or the pointer enters
     <section
       ref={regionRef}
@@ -104,6 +126,13 @@ export function Toaster() {
       </ol>
     </section>
   );
+
+  return (
+    <>
+      <div ref={homeRef} className="toaster-home" />
+      {createPortal(region, host)}
+    </>
+  );
 }
 
 interface ToastItemProps {
@@ -118,7 +147,7 @@ interface ToastItemProps {
 function ToastItem({ record, index, offset, expanded, paused, onHeight }: ToastItemProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const remaining = useRef(-1);
-  const { id, closing } = record;
+  const { id, closing, persist = false } = record;
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -142,7 +171,7 @@ function ToastItem({ record, index, offset, expanded, paused, onHeight }: ToastI
 
   // Dwell, then leave on its own; paused while the stack is hovered or focused.
   useEffect(() => {
-    if (paused || closing) {
+    if (paused || closing || persist) {
       return;
     }
 
@@ -157,7 +186,7 @@ function ToastItem({ record, index, offset, expanded, paused, onHeight }: ToastI
       window.clearTimeout(timer);
       remaining.current -= performance.now() - started;
     };
-  }, [paused, closing, id]);
+  }, [paused, closing, persist, id]);
 
   useEffect(() => {
     const element = ref.current;

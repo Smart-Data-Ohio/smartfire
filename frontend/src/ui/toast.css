@@ -1,4 +1,10 @@
 @layer ui {
+  /* The region draws in the top layer: neither where it lives nor its host takes any room. */
+  .toaster-home,
+  .toaster-host {
+    display: contents;
+  }
+
   .toaster {
     position: fixed;
     inset: auto auto calc(var(--space-4) + var(--viewport-bottom-inset))

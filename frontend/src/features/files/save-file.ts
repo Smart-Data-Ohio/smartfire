@@ -1,7 +1,8 @@
 import type { MouseEvent } from "react";
 import type { Attachment } from "../../gen/Attachment.ts";
 import { gatedFetch } from "../../lib/network-gate.ts";
-import { dismissToast, toast } from "../../ui/toast-store.ts";
+import { isPlainClick } from "../../lib/plain-click.ts";
+import { dismissToast, toast, toastSnapshot } from "../../ui/toast-store.ts";
 
 /** WebKit's name for an app opened from the iPhone or iPad Home Screen; TypeScript has none. */
 type HomeScreenNavigator = Navigator & { readonly standalone?: boolean };
@@ -9,8 +10,9 @@ type HomeScreenNavigator = Navigator & { readonly standalone?: boolean };
 type OpenedFile = Pick<Attachment, "url" | "downloadUrl" | "filename" | "contentType">;
 
 /**
- * What a new view can show. The server sends all but images and PDFs as downloads
- * (`ALLOWED_INLINE` in `crates/storage/src/content_types.rs`).
+ * What a new view shows: the files the server sends to be shown (`ALLOWED_INLINE` in
+ * `crates/storage/src/content_types.rs`) that WebKit has a viewer for. The server sends any other
+ * type as a download.
  */
 const VIEWABLE: ReadonlySet<string> = new Set([
   "image/png",
@@ -24,8 +26,11 @@ const VIEWABLE: ReadonlySet<string> = new Set([
 /** How long a file may take to arrive before the person is told it's on its way. */
 const SLOW_MS = 600;
 
-/** The files on their way to the share sheet, by address: a second tap waits for the first. */
-const underway = new Set<string>();
+/**
+ * The files on their way to the share sheet, by address, each with what says so. Another tap waits
+ * for the first, and gets told again.
+ */
+const underway = new Map<string, () => void>();
 
 /**
  * Whether files leave through the share sheet. An app on the iPhone or iPad Home Screen can't
@@ -60,9 +65,12 @@ export function openFile(file: OpenedFile): void {
   }
 }
 
-/** The click on a link to a file, which opens in a new tab or view unless that would stay blank. */
+/**
+ * The click on a link to a file, which opens in a new tab or view unless that would stay blank. A
+ * click with a modifier key is left to the browser.
+ */
 export function followFileLink(event: MouseEvent<HTMLAnchorElement>, file: OpenedFile): void {
-  if (!event.defaultPrevented && opensBlank(file)) {
+  if (isPlainClick(event) && opensBlank(file)) {
     event.preventDefault();
     saveUrl(file.downloadUrl, file.filename);
   }
@@ -101,18 +109,26 @@ function followDownloadLink(url: string, filename: string): void {
 }
 
 async function fetchAndShare(url: string, filename: string): Promise<void> {
-  if (underway.has(url)) {
+  const sayAgain = underway.get(url);
+
+  if (sayAgain !== undefined) {
+    sayAgain();
+
     return;
   }
 
   const label = filename === "" ? "the file" : filename;
   let waiting: number | null = null;
 
-  const slow = setTimeout(() => {
-    waiting = toast({ title: `Getting ${label}` });
-  }, SLOW_MS);
+  const sayItsComing = () => {
+    if (!toastSnapshot().some((record) => record.id === waiting && !record.closing)) {
+      waiting = toast({ title: `Getting ${label}`, persist: true });
+    }
+  };
 
-  underway.add(url);
+  const slow = setTimeout(sayItsComing, SLOW_MS);
+
+  underway.set(url, sayItsComing);
 
   let file: File;
 
@@ -177,10 +193,12 @@ async function share(file: File): Promise<void> {
       return;
     }
 
-    if (reason === "NotAllowedError") {
-      // The file took longer than the tap counts for: another tap opens the sheet.
+    // The file took longer than the tap counts for, or another file's sheet is still up: another
+    // tap opens the sheet.
+    if (reason === "NotAllowedError" || reason === "InvalidStateError") {
       toast({
         title: `${file.name} is ready`,
+        persist: true,
         action: { label: "Save", onClick: () => void share(file) },
       });
 

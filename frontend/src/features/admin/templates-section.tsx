@@ -229,7 +229,7 @@ function TemplatesForm() {
         >
           Export template
         </Button>
-        {exportState === "success" ? <p role="status">Template downloaded.</p> : null}
+        {exportState === "success" ? <p role="status">Template exported.</p> : null}
         {exportError === null ? null : <p role="alert">{exportError}</p>}
       </SettingsGroup>
       <SettingsGroup

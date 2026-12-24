@@ -99,10 +99,12 @@ log export and templates. Browsers follow a download link. An app opened from th
 Home Screen can't: the link does nothing, or shows an "Open in…" page with no way back
 ([WebKit 290847](https://bugs.webkit.org/show_bug.cgi?id=290847)). There the app fetches the file
 and opens the share sheet, where "Save to Files" or "Save Image" keeps it. When the file takes so
-long that iOS no longer counts the tap, a "Save" button opens the sheet instead.
+long that iOS no longer counts the tap, a toast with a "Save" button opens the sheet instead, and
+stays until it's used or dismissed.
 
-The server sends every file but images and PDFs as a download, so opening one there would leave a
-white page over the app. Its name opens the share sheet too.
+The server sends most files as downloads, so opening one there would leave a white page over the
+app. Only common images and PDFs open in a view of their own (`VIEWABLE`); the name of any other
+file opens the share sheet too.
 
 ## Notifications
 

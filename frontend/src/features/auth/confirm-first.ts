@@ -1,4 +1,5 @@
 import { type MouseEvent, useEffect, useMemo, useRef } from "react";
+import { isPlainClick } from "../../lib/plain-click.ts";
 import { actions } from "../../sync/runtime.ts";
 import { toast } from "../../ui/toast-store.ts";
 import { saveUrl } from "../files/save-file.ts";
@@ -167,14 +168,7 @@ export function useConfirmFirst(active = true) {
  * download menu, is left to the browser.
  */
 export function confirmLink(event: MouseEvent<HTMLAnchorElement>, signal?: AbortSignal): void {
-  if (
-    event.defaultPrevented ||
-    event.button !== 0 ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.shiftKey ||
-    event.altKey
-  ) {
+  if (!isPlainClick(event)) {
     return;
   }
 

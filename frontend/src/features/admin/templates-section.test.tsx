@@ -144,7 +144,7 @@ describe("the templates section", () => {
 
     try {
       await user.click(screen.getByRole("button", { name: "Export template" }));
-      await screen.findByText("Template downloaded.");
+      await screen.findByText("Template exported.");
       expect(makeUrl).toHaveBeenCalledOnce();
       expect(click).toHaveBeenCalledOnce();
       vi.spyOn(templates, "export").mockRejectedValueOnce(new Error("Connection failed"));

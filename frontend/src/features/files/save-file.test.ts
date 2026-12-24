@@ -1,6 +1,8 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { createElement, type MouseEvent } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { removeToast, toastSnapshot } from "../../ui/toast-store.ts";
-import { openFile, saveBlob, saveUrl } from "./save-file.ts";
+import { followFileLink, openFile, saveBlob, saveUrl } from "./save-file.ts";
 
 const URL_PATH = "/rails/active_storage/blobs/redirect/signed/notes.md?disposition=attachment";
 
@@ -94,6 +96,47 @@ describe("opening a file", () => {
     expect(sharedFile()?.name).toBe("notes.md");
     expect(open).not.toHaveBeenCalled();
   });
+
+  /** A click on a link to `contentType`; whether the link was left to the browser. */
+  const followed = (contentType: string, click: MouseEventInit = {}) => {
+    render(
+      createElement(
+        "a",
+        {
+          href: "#notes",
+          onClick: (event: MouseEvent<HTMLAnchorElement>) =>
+            followFileLink(event, file(contentType)),
+        },
+        "notes.md",
+      ),
+    );
+
+    return fireEvent.click(screen.getByRole("link", { name: "notes.md" }), click);
+  };
+
+  it("opens the share sheet from a link in a Home Screen app, instead of following it", async () => {
+    browser({ maxTouchPoints: 5, standalone: true });
+
+    expect(followed("text/markdown")).toBe(false);
+    await vi.waitFor(() => expect(share).toHaveBeenCalledOnce());
+  });
+
+  it.each([
+    ["to a picture", "image/png", {}, { maxTouchPoints: 5, standalone: true }],
+    [
+      "with a key held",
+      "text/markdown",
+      { metaKey: true },
+      { maxTouchPoints: 5, standalone: true },
+    ],
+    ["in a phone's browser", "text/markdown", {}, { maxTouchPoints: 5, standalone: false }],
+    ["in a desktop browser", "text/markdown", {}, { maxTouchPoints: 0 }],
+  ])("leaves a link %s to the browser", (_name, contentType, click, facts) => {
+    browser(facts);
+
+    expect(followed(contentType, click)).toBe(true);
+    expect(fetched).not.toHaveBeenCalled();
+  });
 });
 
 describe("saving a file", () => {
@@ -158,10 +201,14 @@ describe("saving a file", () => {
       expect(titles()).toEqual([]);
     });
 
-    it("offers a second tap when the first no longer counts", async () => {
-      share.mockRejectedValueOnce(new DOMException("Too late", "NotAllowedError"));
+    it.each([
+      ["the first no longer counts", "NotAllowedError"],
+      ["another file's sheet is still up", "InvalidStateError"],
+    ])("waits for a second tap when %s", async (_name, reason) => {
+      share.mockRejectedValueOnce(new DOMException("Not now", reason));
       saveUrl(URL_PATH, "notes.md");
       await vi.waitFor(() => expect(titles()).toEqual(["notes.md is ready"]));
+      expect(toastSnapshot()[0]?.persist).toBe(true);
 
       toastSnapshot()[0]?.action?.onClick();
       await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(2));
@@ -198,7 +245,14 @@ describe("saving a file", () => {
       fetched.mockReturnValue(answer.promise);
       saveUrl(URL_PATH, "notes.md");
       saveUrl(URL_PATH, "notes.md");
+      expect(titles()).toEqual(["Getting notes.md"]);
       vi.advanceTimersByTime(600);
+      expect(titles()).toEqual(["Getting notes.md"]);
+      expect(toastSnapshot()[0]?.persist).toBe(true);
+
+      // Dismissed, then tapped again: it's still coming.
+      removeToast(toastSnapshot()[0]?.id ?? 0);
+      saveUrl(URL_PATH, "notes.md");
       expect(titles()).toEqual(["Getting notes.md"]);
 
       vi.useRealTimers();
