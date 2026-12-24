@@ -269,9 +269,13 @@ async fn step_up_profile(c: &Ctx, purpose: &str) -> campfire_kit::Result<&'stati
 }
 async fn step_up(c: &mut Ctx, flow: &Value, purpose: &str) -> Result {
     let user = concerns::current_user(c).cloned();
-    if user
-        .as_ref()
-        .is_none_or(|u| Some(u.id) != flow["user_id"].as_i64())
+    // A link belongs to the session that confirmed it.
+    let other_session =
+        purpose == "link" && concerns::sudo::session_id(c) != flow["session_id"].as_i64();
+    if other_session
+        || user
+            .as_ref()
+            .is_none_or(|u| Some(u.id) != flow["user_id"].as_i64())
     {
         let path = if user.is_some() {
             if purpose == "sudo" {
@@ -396,7 +400,15 @@ pub async fn link(c: &mut Ctx) -> Result {
         let path = step_up_profile(c, "link").await?;
         redirect(c, path, "Google sign-in is already linked.", true)
     } else {
-        c.app().google.clone().start(c, "link", Some(id))
+        // The linked account signs in as this person from then on.
+        concerns::sudo::require_sudo_mode(c).await?;
+        let response = c.app().google.clone().start(c, "link", Some(id))?;
+        let session_id = concerns::sudo::session_id(c);
+        if let Some(mut flow) = c.session().get(sign_in::FLOW_SESSION_KEY).cloned() {
+            flow["session_id"] = json!(session_id);
+            c.session().insert(sign_in::FLOW_SESSION_KEY, flow);
+        }
+        Ok(response)
     }
 }
 pub async fn admin_allow(c: &mut Ctx) -> Result {
@@ -412,6 +424,7 @@ async fn admin(c: &mut Ctx, allow: bool) -> Result {
         .param_str("user_id")
         .and_then(concerns::cast_integer)
         .ok_or(Error::Status(StatusCode::NOT_FOUND))?;
+    concerns::sudo::require_sudo_mode(c).await?;
     let context = super::two_factor::audit_context(c)?;
     let user = c
         .app()

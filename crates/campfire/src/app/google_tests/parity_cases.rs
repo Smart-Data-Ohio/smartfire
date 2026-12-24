@@ -321,6 +321,16 @@ async fn run_cases(oracle: &Value) {
         // by its boot's alert; the pinned retained page (`follow`) is not served any more.
         row["result"].as_object_mut().unwrap().remove("follow");
         let now = jiff::Timestamp::from_second(oracle["now"].as_i64().unwrap()).unwrap();
+        // Linking needs a fresh confirmation here, where the retained page asked for none: the
+        // confirmation stays in the session cookie until the session ends.
+        if purpose == "link"
+            && !matches!(
+                row["spec"]["scenario"].as_str(),
+                Some("anonymous" | "signed_out" | "other_member")
+            )
+        {
+            row["result"]["markers"]["sudo_verified_at"] = json!(now.as_second());
+        }
         // A completed sign-in proves the member, but sudo waits until this unverified session
         // completes two-step enrollment.
         if purpose == "sign_in" && row["result"]["delta"][1].as_i64().is_some_and(|n| n > 0) {
@@ -474,6 +484,9 @@ async fn run_cases(oracle: &Value) {
         } else {
             b.get("/users/me/profile").await
         };
+        if purpose == "link" && scenario != "anonymous" {
+            b.grant_sudo().await;
+        }
         let device = if matches!(scenario, "consume_device" | "consume_all_devices") {
             Some(
                 a.db()

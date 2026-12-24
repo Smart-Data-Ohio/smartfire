@@ -132,6 +132,7 @@ async fn self_and_unenrolled_resets_change_nothing_and_have_exact_alerts() {
 async fn reset_removes_all_auth_rows_records_actor_target_and_requires_enrollment_next_sign_in() {
     let a = app().await;
     let mut admin = a.sign_in(DAVID).await;
+    admin.grant_sudo().await;
     let id = a
         .db()
         .write(|tx| {
@@ -186,10 +187,38 @@ async fn reset_removes_all_auth_rows_records_actor_target_and_requires_enrollmen
         Some("http://campfire.test/app/two_factor/setup?required=true")
     );
 }
+/// The retained route and the SPA's: an administrator who hasn't confirmed is asked to, and
+/// nothing is reset until they have.
+#[tokio::test]
+async fn reset_waits_for_a_fresh_confirmation() {
+    let a = app().await;
+    let mut admin = a.sign_in(DAVID).await;
+    assert_eq!(
+        admin
+            .write(Req::new(Method::POST, &path(KEVIN)))
+            .await
+            .location(),
+        Some("http://campfire.test/app/sudo/new")
+    );
+    let spa = format!("/api/v1/admin/people/{KEVIN}/two_factor_reset");
+    let held = admin.write(Req::new(Method::POST, &spa)).await;
+    assert_eq!(held.status, StatusCode::FORBIDDEN);
+    assert_eq!(held.json()["error"]["_tag"], "SudoRequired");
+    assert!(enabled(&a, KEVIN).await);
+    assert_eq!(audit(&a).await, 0);
+    assert_eq!(
+        admin.confirm_sudo("secret123456").await.status,
+        StatusCode::OK
+    );
+    let reset = admin.write(Req::new(Method::POST, &spa)).await;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.text());
+    assert!(!enabled(&a, KEVIN).await);
+}
 #[tokio::test]
 async fn failed_audit_rolls_back_reset_credentials_codes_devices_and_sessions() {
     let a = app().await;
     let mut admin = a.sign_in(DAVID).await;
+    admin.grant_sudo().await;
     let before = a
         .db()
         .read(|c| Session::count_for_user(c, KEVIN))
@@ -234,6 +263,7 @@ async fn admin_reset_disconnects_real_sockets_and_reset_still_works_without_a_li
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let member = a.sign_in(KEVIN).await;
     let mut admin = a.sign_in(DAVID).await;
+    admin.grant_sudo().await;
     let cookie = member.cookie_header();
     let mut client = crate::controllers::spa::api_tests::Sync::connect(addr, &cookie, &[]).await;
     client.welcome().await;

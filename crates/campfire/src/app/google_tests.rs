@@ -125,7 +125,12 @@ fn token_with_key(claims: Value, kid: &str, key_bytes: &[u8]) -> String {
     .unwrap();
     format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature))
 }
+/// Linking a Google account, which needs a fresh confirmation first.
+const LINK: &str = "/user/profile/google_sign_in_link";
 async fn start(b: &mut Browser<'_>, path: &str) -> std::collections::BTreeMap<String, String> {
+    if path == LINK {
+        b.grant_sudo().await;
+    }
     let r = b.write(Req::new(Method::POST, path)).await;
     assert_eq!(r.status, StatusCode::FOUND, "{}", r.text());
     let u = url::Url::parse(r.location().unwrap()).unwrap();
@@ -705,6 +710,9 @@ async fn link_owns_flow_and_sudo_and_reauth_require_fresh_matching_subject() {
         Some("http://campfire.test/app/settings/integrations")
     );
     assert_eq!(actions(&a).await, vec!["google.sign_in.link"]);
+    // A session that hasn't confirmed yet.
+    let mut b = a.sign_in(DAVID).await;
+    b.get("/users/me/profile").await;
     a.db()
         .write(|tx| {
             tx.conn()
@@ -828,6 +836,7 @@ async fn admin_trust_and_unlink_audit_only_actual_changes_and_deny_members() {
     );
     let mut admin = a.sign_in(DAVID).await;
     admin.get("/users/me/profile").await;
+    admin.grant_sudo().await;
     for _ in 0..2 {
         assert_eq!(
             admin.write(Req::new(Method::POST, &path)).await.location(),
@@ -921,6 +930,35 @@ async fn enrolled_google_sign_in_is_pending_until_second_factor_and_remembered_d
     assert_eq!(b.get("/api/v1/sudo").await.json()["kind"], "confirmed");
     clock.advance(crate::concerns::session_keys::SUDO_TIMEOUT);
     assert_eq!(b.get("/api/v1/sudo").await.json()["kind"], "ready");
+}
+/// Linking waits for a fresh confirmation, and Google's answer links only in the session that
+/// confirmed.
+#[tokio::test]
+async fn link_waits_for_a_fresh_confirmation_and_stays_with_its_session() {
+    let (a, r) = app().await;
+    let mut b = a.sign_in(DAVID).await;
+    b.get("/app/").await;
+    let held = b.write(Req::new(Method::POST, LINK)).await;
+    assert_eq!(held.location(), Some("http://campfire.test/app/sudo/new"));
+
+    let q = start(&mut b, LINK).await;
+    let flow_cookie = b
+        .cookie_header()
+        .split(';')
+        .find(|pair| pair.trim().starts_with("_campfire_session="))
+        .unwrap()
+        .trim()
+        .to_owned();
+    // The same person, signed in again elsewhere.
+    let mut another = a.sign_in(DAVID).await;
+    another.absorb_cookie_header(&flow_cookie);
+    callback(&mut another, &q["state"]).await;
+    assert!(r.calls.lock().unwrap().is_empty());
+    assert!(actions(&a).await.is_empty());
+
+    answer(&r, claims(&a, &q, "david", "david@smartdata.net"));
+    callback(&mut b, &q["state"]).await;
+    assert_eq!(actions(&a).await, vec!["google.sign_in.link"]);
 }
 #[tokio::test]
 async fn security_link_and_step_up_flow_cannot_move_to_another_signed_in_member() {

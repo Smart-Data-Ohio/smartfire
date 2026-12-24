@@ -807,7 +807,8 @@ async fn deactivate_person(c: &mut Ctx) -> Result {
     c.json(StatusCode::OK, &api::PersonRemoved { id })
 }
 
-/// `accounts/users/two_factor_resets#create`: never yourself, a bot, or someone without it.
+/// `accounts/users/two_factor_resets#create`, with the password confirmed: never yourself, a bot,
+/// or someone without it.
 async fn create_two_factor_reset(c: &mut Ctx) -> Result {
     administrator(c).await?;
     let id = concerns::ruby_to_i(c.param_str("id").unwrap_or(""));
@@ -835,6 +836,7 @@ async fn create_two_factor_reset(c: &mut Ctx) -> Result {
         let message = format!("{} doesn't have two-step sign-in enabled.", user.name);
         return Err(refusal(c, &message));
     }
+    require_sudo(c).await?;
     let name = user.name.clone();
     let audit = audit_context(c)?;
     let reset = user.clone();
@@ -874,10 +876,12 @@ async fn destroy_google_link(c: &mut Ctx) -> Result {
     google_link(c, false).await
 }
 
-/// `accounts/users/google_links#create` and `#destroy` (`google_sign_in::admin`).
+/// `accounts/users/google_links#create` and `#destroy` (`google_sign_in::admin`), with the
+/// password confirmed: they decide which Google account signs in as this person.
 async fn google_link(c: &mut Ctx, allow: bool) -> Result {
     administrator(c).await?;
     let id = record_id(c)?;
+    require_sudo(c).await?;
     let context = audit_context(c)?;
     let user = c
         .app()
