@@ -430,3 +430,38 @@ async fn ws11_webhook_case_dns_unresolvable_refused() {
         webhook::WebhookError::Guard(crate::net::guard::GuardError::Unresolvable)
     ));
 }
+
+/// A delivery whose reply is over its limit went through: it posts nothing and isn't retried.
+async fn long_reply(content_type: &str, length: usize, is_legacy: bool) {
+    let (t, e, bot) = setup("root", is_legacy, false).await;
+    let before = count(&t).await;
+    let (server, net) = respond(
+        Route::new("POST", "*", "/hook", 200)
+            .header("Content-Type", content_type)
+            .body(vec![b'a'; length]),
+    )
+    .await;
+    if is_legacy {
+        legacy(&t, &e, bot, &net).await.unwrap();
+    } else {
+        assert!(matches!(
+            post_event(&t.booted.app, &e, &net).await,
+            AttemptOutcome::Delivered
+        ));
+    }
+    assert_eq!(server.received().len(), 1);
+    assert_eq!(count(&t).await, before);
+}
+#[tokio::test]
+async fn a_text_reply_over_the_limit_posts_nothing() {
+    let over = 4 * campfire_db::message::BODY_LIMIT + 1;
+    for is_legacy in [true, false] {
+        long_reply("text/plain", over, is_legacy).await;
+        long_reply("text/html", over, is_legacy).await;
+    }
+}
+#[tokio::test]
+async fn an_attachment_reply_over_the_limit_posts_nothing() {
+    let limit = campfire_db::models::account::DEFAULT_UPLOAD_LIMIT_BYTES as usize;
+    long_reply("application/pdf", limit + 1, false).await;
+}

@@ -128,7 +128,15 @@ pub struct Posted {
     pub headers: hyper::HeaderMap,
 }
 
+/// The most a text reply may take: a message body's limit, in the longest UTF-8 characters.
+const TEXT_REPLY_LIMIT: usize = 4 * campfire_db::message::BODY_LIMIT;
+
+/// The most a reply that becomes an attachment may take: an upload's usual limit.
+const ATTACHMENT_REPLY_LIMIT: usize =
+    campfire_db::models::account::DEFAULT_UPLOAD_LIMIT_BYTES as usize;
+
 /// `post(payload)` over `Net::HTTP.new(uri.host, uri.port)`: the status, content type and body.
+/// The delivery itself succeeded when the reply is over its limit, so that counts as no reply.
 pub async fn post_payload<F>(
     net: &Network,
     url: &str,
@@ -138,7 +146,19 @@ pub async fn post_payload<F>(
 where
     F: FnOnce(&[u8]) -> Result<Vec<(&'static str, String)>, WebhookError> + Send,
 {
-    post_payload_limited(net, url, payload, headers, usize::MAX).await
+    let limit = |content_type: Option<&str>| match content_type {
+        Some("text/html" | "text/plain") => TEXT_REPLY_LIMIT,
+        _ => ATTACHMENT_REPLY_LIMIT,
+    };
+    let (posted, complete) = exchange_payload(net, url, payload, headers, limit).await?;
+    if complete {
+        return Ok(posted);
+    }
+    tracing::warn!(status = posted.status, "Webhook reply is too large to post");
+    Ok(Posted {
+        content_type: None,
+        ..posted
+    })
 }
 
 pub async fn post_payload_limited<F>(
@@ -148,6 +168,28 @@ pub async fn post_payload_limited<F>(
     headers: F,
     response_limit: usize,
 ) -> Result<Posted, WebhookError>
+where
+    F: FnOnce(&[u8]) -> Result<Vec<(&'static str, String)>, WebhookError> + Send,
+{
+    let (posted, complete) =
+        exchange_payload(net, url, payload, headers, |_| response_limit).await?;
+    if !complete {
+        return Err(WebhookError::Http(HttpError::Http(
+            "response body too large".into(),
+        )));
+    }
+    Ok(posted)
+}
+
+/// The response, and whether its body was within the limit for its content type. The body is empty
+/// when it wasn't.
+async fn exchange_payload<F>(
+    net: &Network,
+    url: &str,
+    payload: String,
+    headers: F,
+    response_limit: impl FnOnce(Option<&str>) -> usize + Send,
+) -> Result<(Posted, bool), WebhookError>
 where
     F: FnOnce(&[u8]) -> Result<Vec<(&'static str, String)>, WebhookError> + Send,
 {
@@ -209,24 +251,21 @@ where
         .map_err(WebhookError::Http)?;
     let (status, content_type) = (response.status, response.content_type());
     let headers = response.headers.clone();
-    let body = match response
-        .read_body(response_limit)
+    let (body, complete) = match response
+        .read_body(response_limit(content_type.as_deref()))
         .await
         .map_err(WebhookError::Http)?
     {
-        Body::Complete(body) => body,
-        Body::TooLarge => {
-            return Err(WebhookError::Http(HttpError::Http(
-                "response body too large".into(),
-            )));
-        }
+        Body::Complete(body) => (body, true),
+        Body::TooLarge => (Vec::new(), false),
     };
-    Ok(Posted {
+    let posted = Posted {
         status,
         content_type,
         body,
         headers,
-    })
+    };
+    Ok((posted, complete))
 }
 
 /// `extract_text_from`, else `extract_attachment_from`.
