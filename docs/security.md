@@ -145,7 +145,8 @@ user and a fingerprint of their current password digest and email
 address, so it stops working once it is used or the address changes;
 nothing is stored. Requesting a link answers the same for every address,
 and the delivery job decides whether to send. Requests are limited to 5
-per IP and 3 per address in 15 minutes. Setting the password signs the
+per IP (per /64 network for IPv6, as in every per-IP limit) and 3 per
+address in 15 minutes. Setting the password signs the
 user out of every session, revokes remembered two-step devices, and is
 audit-logged (`user.password.reset`); the user then signs in again,
 second step included.

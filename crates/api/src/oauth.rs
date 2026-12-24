@@ -209,27 +209,32 @@ fn throttle(c: &mut Ctx, key: &str, limit: u64) -> Result<()> {
     throttle_window(c, key, limit, 60)
 }
 fn throttle_window(c: &mut Ctx, key: &str, limit: u64, seconds: i64) -> Result<()> {
+    if within_limit(c, key, limit, seconds) {
+        Ok(())
+    } else {
+        rate_limited(c, seconds)
+    }
+}
+/// Counts one use of `key`.
+fn within_limit(c: &Ctx, key: &str, limit: u64, seconds: i64) -> bool {
     let now = c.now();
     let bucket = now.as_second().div_euclid(seconds);
     let key = format!(
         "oauth:{bucket}:{}",
         campfire_db::user::digest_bot_token(key)
     );
-    if c.kit()
+    c.kit()
         .rate_limits()
         .increment(&key, jiff::SignedDuration::from_secs(seconds + 5), now)
-        > limit
-    {
-        c.set_header(
-            "retry-after",
-            &(((bucket + 1) * seconds - now.as_second()).max(1)).to_string(),
-        );
-        return campfire_kit::halt(c.json(
-            StatusCode::TOO_MANY_REQUESTS,
-            &json!({"error":"rate_limited"}),
-        )?);
-    }
-    Ok(())
+        <= limit
+}
+fn rate_limited<T>(c: &mut Ctx, seconds: i64) -> Result<T> {
+    let wait = seconds - c.now().as_second().rem_euclid(seconds);
+    c.set_header("retry-after", &wait.to_string());
+    campfire_kit::halt(c.json(
+        StatusCode::TOO_MANY_REQUESTS,
+        &json!({"error":"rate_limited"}),
+    )?)
 }
 fn error_page(c: &mut Ctx, error: &str) -> Result {
     c.no_store();
@@ -252,34 +257,82 @@ fn authorization_error(
         },
     )
 }
+/// Whose session the request carries, before anything about it is checked. It only decides whose
+/// fetch budget [`authorize`] spends.
+async fn session_user_id(c: &Ctx) -> Result<Option<i64>> {
+    let Some(token) = c.cookies.signed("session_token") else {
+        return Ok(None);
+    };
+    c.app()
+        .db
+        .read(move |conn| Ok(campfire_db::Session::find_by_token(conn, &token)?.map(|s| s.user_id)))
+        .await
+        .map_err(Error::internal)
+}
+/// Whether [`authorize`] may fetch a client's metadata document. Members and signed-out visitors
+/// have separate budgets, so visitors can't use up the members'.
+fn may_fetch_metadata(c: &Ctx, user_id: Option<i64>) -> bool {
+    match user_id {
+        Some(id) => {
+            within_limit(c, &format!("cimd-member:{id}"), 10, 60)
+                && within_limit(c, "cimd-members", 60, 60)
+        }
+        None => c.request.remote_ip().is_ok_and(|ip| {
+            let address = campfire_kit::address_key(ip);
+            within_limit(c, &format!("cimd-visitor:{address}"), 10, 60)
+                && within_limit(c, "cimd-visitors", 30, 60)
+        }),
+    }
+}
 async fn authorize(c: &mut Ctx) -> Result {
     c.no_store();
     let overflow = error_page(c, "invalid_request")?;
     c.on_session_cookie_overflow(overflow);
     let client_id = c.param_str("client_id").unwrap_or_default().to_string();
     let app = c.app().clone();
-    let client = match client::identify(&app, &client_id, || throttle(c, "cimd-global", 30)).await {
+    let user_id = session_user_id(c).await?;
+    let client = client::identify(&app, &client_id, user_id.is_some(), || {
+        may_fetch_metadata(c, user_id)
+    });
+    let client = match client.await {
         Ok(client) => client,
-        Err(Error::Halt(response)) => return Err(Error::Halt(response)),
         Err(_) => return error_page(c, "invalid_client"),
     };
-    if !client::has_supported_method(&client) {
-        return error_page(c, "unsupported_client_authentication");
-    }
     let redirect = c.param_str("redirect_uri").unwrap_or_default().to_string();
-    let registered: Vec<String> =
-        serde_json::from_str(&client.redirect_uris).map_err(Error::internal)?;
-    if !registered
-        .iter()
-        .any(|uri| client::redirect_matches(uri, &redirect))
-    {
+    if let Some(client) = &client {
+        if !client::has_supported_method(client) {
+            return error_page(c, "unsupported_client_authentication");
+        }
+        let registered: Vec<String> =
+            serde_json::from_str(&client.redirect_uris).map_err(Error::internal)?;
+        if !registered
+            .iter()
+            .any(|uri| client::redirect_matches(uri, &redirect))
+        {
+            return error_page(c, "invalid_redirect_uri");
+        }
+    } else if user_id.is_some() {
+        return rate_limited(c, 60);
+    } else if client::redirect_url(&redirect).is_none() {
         return error_page(c, "invalid_redirect_uri");
     }
+    // The visitors' fetch budget is spent: the visitor signs in first, and the client is checked
+    // when they come back. Until then its redirect URI is only the request's word.
+    let refuse = {
+        let known = client.is_some();
+        move |c: &mut Ctx, redirect: &str, state: Option<&str>, error: &str| {
+            if known {
+                authorization_error(c, redirect, state, error, None)
+            } else {
+                error_page(c, error)
+            }
+        }
+    };
     let state = c.param_str("state").map(str::to_owned);
     if state.as_deref().is_some_and(|state| state.len() > 8192) {
         return error_page(c, "invalid_request");
     }
-    let overflow = authorization_error(c, &redirect, state.as_deref(), "invalid_request", None)?;
+    let overflow = refuse(c, &redirect, state.as_deref(), "invalid_request")?;
     c.on_session_cookie_overflow(overflow);
     let resource = canonical_resource(&issuer(c));
     let challenge = c
@@ -303,7 +356,7 @@ async fn authorize(c: &mut Ctx) -> Result {
         None
     };
     if let Some(error) = bad {
-        return authorization_error(c, &redirect, state.as_deref(), error, None);
+        return refuse(c, &redirect, state.as_deref(), error);
     }
     let return_url = oauth::AuthorizationReturn {
         client_id: &client_id,
@@ -314,7 +367,7 @@ async fn authorize(c: &mut Ctx) -> Result {
     }
     .url(&c.url_for("/oauth/authorize"));
     let Ok(return_url) = return_url else {
-        return authorization_error(c, &redirect, state.as_deref(), "invalid_request", None);
+        return refuse(c, &redirect, state.as_deref(), "invalid_request");
     };
     // Count exactly the Rails JSON string the session serializer will encode,
     // including HTML escaping, before encryption and the metadata's Base64 layers.
@@ -339,18 +392,21 @@ async fn authorize(c: &mut Ctx) -> Result {
             // Roll back provisional session writes so the refusal emits no `_campfire_session`
             // Set-Cookie and cannot overwrite another tab's concurrent sign-in state.
             c.restore_session(session_checkpoint);
-            return authorization_error(c, &redirect, state.as_deref(), "invalid_request", None);
+            return refuse(c, &redirect, state.as_deref(), "invalid_request");
         } else {
             // Include the sign-in page's CSRF now and reserve wire bytes for flash and
             // pending second-factor fields. The final write still has an overflow refusal.
             c.form_authenticity_token();
             if !c.session_cookie_fits_with_headroom(1024) {
                 c.restore_session(session_checkpoint);
-                return authorization_error(c, &redirect, state.as_deref(), "invalid_request", None);
+                return refuse(c, &redirect, state.as_deref(), "invalid_request");
             }
         }
     }
     before?;
+    let Some(client) = client else {
+        return rate_limited(c, 60);
+    };
     let owner = concerns::require_current_user(c)?.clone();
     if !owner.is_active() || owner.is_bot() {
         return authorization_error(c, &redirect, state.as_deref(), "access_denied", None);
@@ -591,9 +647,9 @@ async fn deny_consent(c: &mut Ctx) -> Result {
 }
 async fn register(c: &mut Ctx) -> Result {
     public(c);
-    let ip = c.request.remote_ip()?.to_string();
+    let address = campfire_kit::address_key(c.request.remote_ip()?);
     // Hosted connectors register from shared egress IPs, as do offices behind one NAT.
-    throttle_window(c, &format!("register:{ip}"), 120, 3600)?;
+    throttle_window(c, &format!("register:{address}"), 120, 3600)?;
     let invalid = "invalid_client_metadata";
     if c.request.content_type().is_none_or(|value| {
         !value
@@ -617,18 +673,34 @@ async fn register(c: &mut Ctx) -> Result {
         Ok(registration) => registration,
         Err(error) => return c.json(StatusCode::BAD_REQUEST, &json!({"error": error})),
     };
-    let response = c.app().db.write(move |tx| {
-        let client_id = oauth::secret();
-        registration.metadata["client_id"] = json!(client_id);
-        registration.metadata["client_id_issued_at"] = json!(tx.now().as_second());
-        tx.conn().execute(
-            "INSERT INTO oauth_clients(client_id,registration,client_name,client_uri,redirect_uris,auth_methods,metadata,created_at,updated_at) VALUES(?,'dcr',?,?,?,'[\"none\"]',?,?,?)",
-            params![client_id, registration.client_name, registration.client_uri,
-                json!(registration.redirect_uris).to_string(), registration.metadata.to_string(),
-                tx.now(), tx.now()],
-        )?;
-        Ok(registration.metadata)
-    }).await.map_err(Error::internal)?;
+    let response = c
+        .app()
+        .db
+        .write(move |tx| {
+            let client_id = oauth::secret();
+            registration.metadata["client_id"] = json!(client_id);
+            registration.metadata["client_id_issued_at"] = json!(tx.now().as_second());
+            OAuthClient {
+                id: 0,
+                client_id,
+                registration: "dcr".into(),
+                client_name: registration.client_name,
+                client_uri: registration.client_uri,
+                redirect_uris: json!(registration.redirect_uris).to_string(),
+                auth_methods: json!(["none"]).to_string(),
+                jwks_uri: None,
+                metadata: Some(registration.metadata.to_string()),
+                fetched_at: None,
+                refetch_after: None,
+                blocked_at: None,
+                created_at: tx.now(),
+                updated_at: tx.now(),
+            }
+            .save(tx)?;
+            Ok(registration.metadata)
+        })
+        .await
+        .map_err(Error::internal)?;
     c.json(StatusCode::CREATED, &response)
 }
 async fn form(c: &mut Ctx) -> Result<Option<BTreeMap<String, String>>> {
@@ -658,6 +730,29 @@ fn none_method(c: &Ctx, input: &BTreeMap<String, String>) -> bool {
             .get("token_endpoint_auth_method")
             .is_none_or(|method| method == "none")
 }
+/// The token and revocation endpoints' limit per address, whatever the request says. Hosted
+/// connectors serve many people from one address.
+fn throttle_address(c: &mut Ctx) -> Result<()> {
+    let address = campfire_kit::address_key(c.request.remote_ip()?);
+    throttle(c, &format!("token-address:{address}"), 600)
+}
+/// The same endpoints' limit per client and address. Every id that names no client shares one
+/// counter, so making ids up gains nothing.
+async fn throttle_client(c: &mut Ctx, client_id: &str) -> Result<()> {
+    let address = campfire_kit::address_key(c.request.remote_ip()?);
+    let id = client_id.to_owned();
+    let stored = c
+        .app()
+        .db
+        .read(move |conn| OAuthClient::stored(conn, &id))
+        .await
+        .map_err(Error::internal)?;
+    if stored {
+        throttle(c, &format!("token:{client_id}:{address}"), 60)
+    } else {
+        throttle(c, &format!("token-unknown:{address}"), 60)
+    }
+}
 struct ClientAuthentication {
     client_id: String,
     method: Option<client::AuthMethod>,
@@ -669,13 +764,12 @@ async fn client_authentication(
     input: &BTreeMap<String, String>,
 ) -> Result<ClientAuthentication> {
     let mut client_id = input.get("client_id").cloned().unwrap_or_default();
-    let ip = c.request.remote_ip()?.to_string();
     let has_assertion =
         input.contains_key("client_assertion") || input.contains_key("client_assertion_type");
     let has_header = c.request.header("authorization").is_some();
     let has_secret = input.contains_key("client_secret");
     if (has_assertion && (has_header || has_secret)) || (has_header && has_secret) {
-        throttle(c, &format!("token:{client_id}:{ip}"), 60)?;
+        throttle_client(c, &client_id).await?;
         return campfire_kit::halt(
             c.json(StatusCode::BAD_REQUEST, &json!({"error":"invalid_request"}))?,
         );
@@ -686,7 +780,7 @@ async fn client_authentication(
                 .get("token_endpoint_auth_method")
                 .is_some_and(|method| method != "private_key_jwt")
         {
-            throttle(c, &format!("token:{client_id}:{ip}"), 60)?;
+            throttle_client(c, &client_id).await?;
             return campfire_kit::halt(
                 c.json(StatusCode::BAD_REQUEST, &json!({"error":"invalid_client"}))?,
             );
@@ -701,7 +795,7 @@ async fn client_authentication(
             Timestamp::from_jiff(c.now()),
         );
         let Ok(parsed) = parsed else {
-            throttle(c, &format!("token:{client_id}:{ip}"), 60)?;
+            throttle_client(c, &client_id).await?;
             return campfire_kit::halt(
                 c.json(StatusCode::BAD_REQUEST, &json!({"error":"invalid_client"}))?,
             );
@@ -711,12 +805,23 @@ async fn client_authentication(
     } else {
         None
     };
-    throttle(c, &format!("token:{client_id}:{ip}"), 60)?;
+    throttle_client(c, &client_id).await?;
     let app = c.app().clone();
     let verified = if let Some(assertion) = assertion {
-        match assertion::verify(&app, assertion, || throttle(c, "cimd-global", 30)).await {
-            Ok(verified) => Some(verified),
-            Err(Error::Halt(response)) => return Err(Error::Halt(response)),
+        let address = campfire_kit::address_key(c.request.remote_ip()?);
+        let verified = assertion::verify(&app, assertion, |fetch| match fetch {
+            // One fetch renews the copy for every caller, so this only runs out while they fail.
+            assertion::Fetch::Expired => {
+                within_limit(c, &format!("cimd-expired:{client_id}"), 30, 60)
+            }
+            assertion::Fetch::UnknownKey => {
+                within_limit(c, &format!("cimd-key:{client_id}:{address}"), 5, 60)
+                    && within_limit(c, &format!("cimd-key:{client_id}"), 10, 60)
+            }
+        });
+        match verified.await {
+            Ok(Some(verified)) => Some(verified),
+            Ok(None) => return rate_limited(c, 60),
             Err(Error::Internal(error)) => return Err(Error::Internal(error)),
             Err(_) => {
                 return campfire_kit::halt(
@@ -743,6 +848,7 @@ async fn client_authentication(
 
 async fn token(c: &mut Ctx) -> Result {
     public(c);
+    throttle_address(c)?;
     let Some(input) = form(c).await? else {
         return c.json(StatusCode::BAD_REQUEST, &json!({"error":"invalid_request"}));
     };
@@ -808,6 +914,7 @@ async fn token(c: &mut Ctx) -> Result {
 
 async fn revoke(c: &mut Ctx) -> Result {
     public(c);
+    throttle_address(c)?;
     if let Some(input) = form(c).await? {
         let ClientAuthentication {
             client_id,

@@ -342,7 +342,7 @@ fn oauth_workspace_data_removal_clears_all_rows_under_enforced_foreign_keys() {
 }
 
 #[test]
-fn oauth_dcr_sweep_removes_only_old_unused_clients_and_keeps_pending_consent() {
+fn oauth_sweep_removes_only_old_unused_clients_and_keeps_pending_consent() {
     let (t, connection) = setup();
     let connection_id = connection.id;
     t.write(move |tx| {
@@ -351,9 +351,10 @@ fn oauth_dcr_sweep_removes_only_old_unused_clients_and_keeps_pending_consent() {
         token(tx, connection_id, "dcr-access", "access", tx.now().since(SignedDuration::from_mins(5)), None)?;
         // A client with a connection survives, even after revocation and token-family cleanup.
         tx.conn().execute("UPDATE oauth_clients SET registration='dcr',created_at=? WHERE id=?", params![old,connection.oauth_client_id])?;
-        for (id, kind, created) in [("old-unused","dcr",old),("fresh-unused","dcr",tx.now()),("boundary-unused","dcr",tx.now().ago(SignedDuration::from_hours(24))),("old-cimd","cimd",old),("pending-unused","dcr",old)] {
+        for (id, kind, created) in [("old-unused","dcr",old),("fresh-unused","dcr",tx.now()),("boundary-unused","dcr",tx.now().ago(SignedDuration::from_hours(24))),("old-cimd","cimd",old),("fresh-cimd","cimd",tx.now()),("blocked-cimd","cimd",old),("pending-unused","dcr",old)] {
             tx.conn().execute("INSERT INTO oauth_clients(client_id,registration,client_name,redirect_uris,created_at,updated_at) VALUES(?,?,'Test client','[]',?,?)", params![id,kind,created,created])?;
         }
+        tx.conn().execute("UPDATE oauth_clients SET blocked_at=? WHERE client_id='blocked-cimd'", [tx.now()])?;
         tx.conn().execute("INSERT INTO oauth_authorizations(public_id,oauth_client_id,user_id,redirect_uri,code_challenge,scope,resource,expires_at,created_at,updated_at) SELECT 'pending-dcr',id,?,'https://client.example/callback','challenge','agent','http://example.com/agents/mcp',?,?,? FROM oauth_clients WHERE client_id='pending-unused'", params![super::id("david"),tx.now().since(SignedDuration::from_mins(10)),tx.now(),tx.now()])?;
         oauth::sweep(tx)
     });
@@ -369,9 +370,10 @@ fn oauth_dcr_sweep_removes_only_old_unused_clients_and_keeps_pending_consent() {
     assert_eq!(
         clients(),
         [
+            "blocked-cimd",
+            "fresh-cimd",
             "fresh-unused",
             "https://client.example/metadata",
-            "old-cimd",
             "pending-unused"
         ]
     );
@@ -384,9 +386,10 @@ fn oauth_dcr_sweep_removes_only_old_unused_clients_and_keeps_pending_consent() {
     assert_eq!(
         clients(),
         [
+            "blocked-cimd",
+            "fresh-cimd",
             "fresh-unused",
             "https://client.example/metadata",
-            "old-cimd",
             "pending-unused"
         ]
     );
@@ -401,9 +404,10 @@ fn oauth_dcr_sweep_removes_only_old_unused_clients_and_keeps_pending_consent() {
     assert_eq!(
         clients(),
         [
+            "blocked-cimd",
+            "fresh-cimd",
             "fresh-unused",
-            "https://client.example/metadata",
-            "old-cimd"
+            "https://client.example/metadata"
         ]
     );
     assert_eq!(token_count(&t), 0);
@@ -413,9 +417,51 @@ fn oauth_dcr_sweep_removes_only_old_unused_clients_and_keeps_pending_consent() {
             .destroy(tx)?;
         oauth::sweep(tx)
     });
-    assert_eq!(clients(), ["fresh-unused", "old-cimd"]);
+    assert_eq!(clients(), ["blocked-cimd", "fresh-cimd", "fresh-unused"]);
     t.clock
         .travel_to(t.now().since(SignedDuration::from_hours(24)));
     t.write(|tx| oauth::sweep(tx));
-    assert_eq!(clients(), ["old-cimd"]);
+    assert_eq!(clients(), ["blocked-cimd"]);
+}
+
+#[test]
+fn oauth_unused_clients_are_capped_by_replacing_the_oldest() {
+    let (t, connection) = setup();
+    t.write(move |tx| {
+        let client = |name: String, registration: &str| oauth::OAuthClient {
+            id: 0,
+            client_id: name,
+            registration: registration.into(),
+            client_name: "Test client".into(),
+            client_uri: None,
+            redirect_uris: "[]".into(),
+            auth_methods: "[]".into(),
+            jwks_uri: None,
+            metadata: None,
+            fetched_at: None,
+            refetch_after: None,
+            blocked_at: None,
+            created_at: tx.now(),
+            updated_at: tx.now(),
+        };
+        let stored = |name: &str| oauth::OAuthClient::stored(tx.conn(), name);
+        client("pending".into(), "dcr").save(tx)?;
+        tx.conn().execute("INSERT INTO oauth_authorizations(public_id,oauth_client_id,user_id,redirect_uri,code_challenge,scope,resource,expires_at,created_at,updated_at) SELECT 'pending',id,?,'https://client.example/callback','challenge','agent','http://example.com/agents/mcp',?,?,? FROM oauth_clients WHERE client_id='pending'", params![super::id("david"),tx.now().since(SignedDuration::from_mins(10)),tx.now(),tx.now()])?;
+        for i in 1..oauth::UNUSED_CLIENT_LIMIT {
+            tx.conn().execute("INSERT INTO oauth_clients(client_id,registration,client_name,redirect_uris,created_at,updated_at) VALUES(?,?,'Test client','[]',?,?)", params![format!("unused-{i}"),if i % 2 == 0 { "dcr" } else { "cimd" },tx.now(),tx.now()])?;
+        }
+        let count = || Ok::<_, crate::Error>(tx.conn().query_row("SELECT COUNT(*) FROM oauth_clients", [], |r| r.get::<_, i64>(0))?);
+        // The connected client doesn't count.
+        assert_eq!(count()?, oauth::UNUSED_CLIENT_LIMIT + 1);
+        client("unused-1".into(), "cimd").save(tx)?;
+        assert!(stored("unused-1")?, "storing a known client again replaces none");
+        client("new-1".into(), "dcr").save(tx)?;
+        client("new-2".into(), "cimd").save(tx)?;
+        assert_eq!(count()?, oauth::UNUSED_CLIENT_LIMIT + 1);
+        for (name, kept) in [("pending", true), ("unused-1", false), ("unused-2", false), ("unused-3", true), ("new-1", true), ("new-2", true)] {
+            assert_eq!(stored(name)?, kept, "{name}");
+        }
+        assert!(oauth::OAuthClient::find(tx.conn(), connection.oauth_client_id)?.is_some());
+        Ok(())
+    });
 }

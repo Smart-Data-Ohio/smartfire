@@ -44,7 +44,7 @@ async fn jwt_fixture(alg: &str) -> Fixture {
 async fn jwt_fixture_with_document(alg: &str, doc: Value) -> Fixture {
     let f = fixture(doc).await;
     // Fetch CIMD first; all subsequent network requests in these cases are JWKS.
-    campfire_app::oauth::client::identify(&f.app.booted.app, CLIENT, || Ok(()))
+    campfire_app::oauth::client::identify(&f.app.booted.app, CLIENT, true, || true)
         .await
         .unwrap();
     f.server.replace_routes(vec![key_route(&keys(alg))]);
@@ -171,6 +171,36 @@ async fn oauth_jwt_invalid_authentication_counts_toward_token_rate_limit() {
     assert_eq!(limited.json()["error"], "rate_limited");
     assert!(limited.header("retry-after").is_some());
     assert_eq!(key_fetches(&f), 0);
+}
+#[tokio::test]
+async fn oauth_jwt_fetches_nothing_for_unknown_clients() {
+    let f = fixture(document()).await;
+    let jwt = sign("RS256", &header("RS256"), &claims(&f, "unknown client"));
+    invalid_client(send(&f.app, &code_form("unknown"), &jwt).await);
+    assert!(f.resolver.lookups().is_empty());
+}
+
+#[tokio::test]
+async fn oauth_jwt_unknown_keys_have_their_own_fetch_budget() {
+    let f = jwt_fixture("RS256").await;
+    let code = code(&f).await;
+    let mut head = header("RS256");
+    head["kid"] = json!("unknown");
+    for i in 0..5 {
+        let jwt = sign("RS256", &head, &claims(&f, &format!("unknown {i}")));
+        invalid_client(send(&f.app, &code_form("unknown"), &jwt).await);
+    }
+    assert_eq!(key_fetches(&f), 6);
+    let jwt = sign("RS256", &head, &claims(&f, "over"));
+    let limited = send(&f.app, &code_form("unknown"), &jwt).await;
+    assert_eq!(limited.status.as_u16(), 429, "{}", limited.text());
+    assert_eq!(limited.json()["error"], "rate_limited");
+    assert_eq!(key_fetches(&f), 6);
+
+    // The connected client's own assertions still work, also once its keys need another fetch.
+    let known = sign("RS256", &header("RS256"), &claims(&f, "known"));
+    let reply = send(&f.app, &code_form(&code), &known).await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
 }
 async fn code(f: &Fixture) -> String {
     approve(&mut f.app.sign_in(DAVID).await, CLIENT, REDIRECT).await
