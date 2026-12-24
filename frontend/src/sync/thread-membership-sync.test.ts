@@ -292,6 +292,7 @@ describe("a list or detail asked for before a thread.read", () => {
       const page: ThreadList = {
         threads: [{ thread: threadFixture(THREAD, { roomId: ROOM }), membership: member() }],
         users: [],
+        nextCursor: null,
       };
 
       yield* fake.route(`GET /rooms/${ROOM}/threads`, () =>
@@ -313,7 +314,14 @@ describe("a list or detail asked for before a thread.read", () => {
       const state = store.getState();
 
       expect(held()).toEqual(member({ unreadAt: null }));
-      expect(state.roomThreads[ROOM]).toEqual({ filter: "active", ids: [THREAD], status: "ready" });
+      expect(state.roomThreads[ROOM]).toEqual({
+        filter: "active",
+        ids: [THREAD],
+        status: "ready",
+        pages: 1,
+        nextCursor: null,
+        more: "idle",
+      });
       expect(state.threads[THREAD]?.name).toBe(`Thread ${THREAD}`);
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
@@ -397,6 +405,7 @@ const heldReplies = Effect.gen(function* () {
           },
         ],
         users: [],
+        nextCursor: null,
       };
 
       return page;
@@ -478,6 +487,9 @@ describe("overlapping replies, nothing changed here between them", () => {
         filter: "all",
         ids: [THREAD],
         status: "ready",
+        pages: 1,
+        nextCursor: null,
+        more: "idle",
       });
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );

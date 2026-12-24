@@ -18,21 +18,54 @@ import type { WorkFilter } from "../gen/WorkFilter.ts";
 import type { WorkStatus } from "../gen/WorkStatus.ts";
 import { mutations, store } from "../store/store.ts";
 import { captureWorkRead, optimisticFacts, workDetailStale, workListOf } from "../store/work.ts";
+import { firstPages } from "./pages.ts";
 import { keyedSerial } from "./serial.ts";
 import { settledDetail } from "./settle.ts";
 
-/** Loads (or reloads) a filter's list; a failure lands as the list's error. */
+/**
+ * Loads (or reloads) a filter's list, as many pages of it as are shown; a failure lands as the
+ * list's error.
+ */
 export const loadList = Effect.fn("work.loadList")(function* (filter: WorkFilter) {
   mutations.setWorkListLoading(filter);
 
   const state = store.getState();
-  const { generation } = workListOf(state, filter);
+  const { generation, pages } = workListOf(state, filter);
   const read = captureWorkRead(state);
 
-  yield* api.workList(filter).pipe(
-    Effect.tap((list) => Effect.sync(() => mutations.landWorkList(filter, list, generation, read))),
+  yield* firstPages(pages, (before) => api.workList(filter, before)).pipe(
+    Effect.tap((loaded) =>
+      Effect.sync(() => {
+        for (const [index, page] of loaded.entries()) {
+          mutations.landWorkList(filter, page, generation, read, index === 0 ? "replace" : "more");
+        }
+      }),
+    ),
     Effect.catch((error) =>
       Effect.sync(() => mutations.setWorkListFailed(filter, error.message, generation)),
+    ),
+  );
+});
+
+/** Loads the next page, if there is one and none is on its way. */
+export const loadMore = Effect.fn("work.loadMore")(function* (filter: WorkFilter) {
+  const state = store.getState();
+  const list = workListOf(state, filter);
+
+  if (list.nextCursor === null || list.loadingMore || list.status !== "ready") {
+    return;
+  }
+
+  const read = captureWorkRead(state);
+
+  mutations.setWorkListLoadingMore(filter);
+
+  yield* api.workList(filter, list.nextCursor).pipe(
+    Effect.tap((page) =>
+      Effect.sync(() => mutations.landWorkList(filter, page, list.generation, read, "more")),
+    ),
+    Effect.catch((error) =>
+      Effect.sync(() => mutations.setWorkListMoreFailed(filter, error.message, list.generation)),
     ),
   );
 });
@@ -217,8 +250,25 @@ export const update = Effect.fn("work.update")(function* (threadId: number, body
   return yield* write(threadId, null, () => api.updateWork(threadId, body));
 });
 
-/** The event picker for adding a link. A read: it doesn't install a thread detail. */
-export const linkForm = links.workLinkForm;
+/**
+ * The event picker for adding a link: the pages that hold its first `rows` events, and one at
+ * least. A read: it doesn't install a thread detail.
+ */
+export const linkForm = Effect.fn("work.linkForm")(function* (threadId: number, rows: number) {
+  let { events, nextCursor } = yield* links.workLinkForm(threadId);
+
+  while (nextCursor !== null && events.length < rows) {
+    const page = yield* links.workLinkForm(threadId, nextCursor);
+
+    events = events.concat(page.events);
+    nextCursor = page.nextCursor;
+  }
+
+  return { events, nextCursor };
+});
+
+/** The picker's events after `before`. */
+export const moreLinkEvents = links.workLinkForm;
 
 /** Adds one link and lands the detail the server answers. Not optimistic. */
 export const addLink = Effect.fn("work.addLink")(function* (

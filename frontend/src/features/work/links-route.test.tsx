@@ -77,7 +77,7 @@ function RouteHarness() {
 }
 
 beforeEach(() => {
-  vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [] });
+  vi.spyOn(actions.work, "linkForm").mockResolvedValue({ events: [], nextCursor: null });
 });
 
 afterEach(() => {

@@ -1,5 +1,4 @@
 import { Effect, Exit, Layer, ManagedRuntime } from "effect";
-import { workList } from "../api/board-endpoints.ts";
 import type { GithubCardScope } from "../api/cards-endpoints.ts";
 import { ApiClient, ApiConfig, endpointUrl } from "../api/client.ts";
 import {
@@ -9,10 +8,10 @@ import {
   shareDriveFile,
 } from "../api/drive-endpoints.ts";
 import { browseChannels, type ChannelFilter } from "../api/endpoints.ts";
-import type { EventPrefill } from "../api/event-endpoints.ts";
+import type { EventPrefill, EventSection } from "../api/event-endpoints.ts";
 import type { FizzyMessageScope } from "../api/fizzy-endpoints.ts";
 import { prepareGooglePicker } from "../api/google-picker.ts";
-import { readMessage } from "../api/message-endpoints.ts";
+import { type ForwardSearch, readMessage } from "../api/message-endpoints.ts";
 import * as swarmApi from "../api/swarm-endpoints.ts";
 import { welcome as readWelcome } from "../api/welcome-endpoints.ts";
 import type { ActivityItem } from "../gen/ActivityItem.ts";
@@ -97,7 +96,6 @@ import type { UpdateThread } from "../gen/UpdateThread.ts";
 import type { UpdateWork } from "../gen/UpdateWork.ts";
 import type { WorkFilter } from "../gen/WorkFilter.ts";
 import type { WorkLinkForm } from "../gen/WorkLinkForm.ts";
-import type { WorkList } from "../gen/WorkList.ts";
 import type { WorkspaceCategory } from "../gen/WorkspaceCategory.ts";
 import type { WorkspaceWelcome } from "../gen/WorkspaceWelcome.ts";
 import type { WorkStatus } from "../gen/WorkStatus.ts";
@@ -155,7 +153,9 @@ export type {
 
 export { afterConfirming, spaReturnPath } from "./reauthentication.ts";
 
-export type { ChannelFilter, EventPrefill, GithubCardScope };
+export type { ChannelFilter, EventPrefill, EventSection, GithubCardScope };
+
+export { withMoreEvents } from "./event-actions.ts";
 
 const API_BASE = "/api/v1";
 
@@ -248,8 +248,9 @@ const messages = {
   save: (messageId: number, remindAt: string | null = null): Promise<SavedItem> =>
     runAction(messageActions.save(messageId, remindAt)),
   unsave: (messageId: number): Promise<void> => runAction(messageActions.unsave(messageId)),
-  forwardDestinations: (): Promise<ForwardDestinationList> =>
-    runAction(messageActions.forwardDestinations()),
+  /** Rooms and threads to forward to; `search` narrows them, or asks for more of one room. */
+  forwardDestinations: (search: ForwardSearch = {}): Promise<ForwardDestinationList> =>
+    runAction(messageActions.forwardDestinations(search)),
   forward: (
     messageId: number,
     note: string | null,
@@ -310,6 +311,9 @@ const threads = {
   markRead: (threadId: number): Promise<void> => runAction(threadActions.markRead(threadId)),
   list: (roomId: number, filter: ThreadFilter): Promise<void> =>
     runAction(threadActions.list(roomId, filter)),
+  /** The next page of the list the Threads pane shows. */
+  loadMoreThreads: (roomId: number): Promise<void> =>
+    runAction(threadActions.loadMoreThreads(roomId)),
   /** The viewer's memberships in the room's active threads, so reply indicators can show unread. */
   prefetchMemberships: (roomId: number): Promise<void> => runAction(prefetchMemberships(roomId)),
   /** Who a private thread is shared with (access, not following). */
@@ -436,14 +440,19 @@ const work = {
     runAction(boardActions.update(threadId, body)),
   handoff: (threadId: number, body: CreateWorkHandoff): Promise<void> =>
     runAction(boardActions.handoff(threadId, body)),
-  linkForm: (threadId: number): Promise<WorkLinkForm> => runAction(workActions.linkForm(threadId)),
+  /** The events a post can link to: the pages that hold the first `rows`, and one at least. */
+  linkForm: (threadId: number, rows: number): Promise<WorkLinkForm> =>
+    runAction(workActions.linkForm(threadId, rows)),
+  moreLinkEvents: (threadId: number, before: string): Promise<WorkLinkForm> =>
+    runAction(workActions.moreLinkEvents(threadId, before)),
   addLink: (threadId: number, input: CreateWorkLink): Promise<ThreadDetail> =>
     runAction(workActions.addLink(threadId, input)),
   removeLink: (threadId: number, linkId: number): Promise<ThreadDetail> =>
     runAction(workActions.removeLink(threadId, linkId)),
-  list: (state: WorkFilter): Promise<WorkList> => runAction(workList(state)),
   /** Loads (or reloads) a filter of the work list. */
   loadList: (filter: WorkFilter): Promise<void> => runAction(workActions.loadList(filter)),
+  /** Loads the next page of a filter of the work list. */
+  loadMore: (filter: WorkFilter): Promise<void> => runAction(workActions.loadMore(filter)),
   /** Refetches a thread's detail after live work facts moved past the pane's. */
   refresh: (threadId: number): Promise<void> => runAction(workActions.refresh(threadId)),
   /** Moves, starts (on an untracked thread) or stops (`null`) tracking; optimistic. */
@@ -671,7 +680,12 @@ const cards = {
 
 /** Calendar reads and writes return current facts; failures reject with field-aware ActionError. */
 const events = {
-  list: (roomId: number): Promise<EventList> => runAction(eventActions.list(roomId)),
+  /** The room's events: of each section, the pages that hold its first `rows`, and one at least. */
+  list: (roomId: number, rows: Readonly<Record<EventSection, number>>): Promise<EventList> =>
+    runAction(eventActions.list(roomId, rows)),
+  /** A section's page after `before`, for `withMoreEvents`. */
+  more: (roomId: number, section: EventSection, before: string): Promise<EventList> =>
+    runAction(eventActions.more(roomId, section, before)),
   /** The new-event form, with a prefilled link's values if any. */
   newForm: (roomId: number, prefill: EventPrefill | null = null): Promise<EventForm> =>
     runAction(eventActions.newForm(roomId, prefill)),

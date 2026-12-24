@@ -194,6 +194,12 @@ export interface RoomThreadList {
   /** Thread ids, most recently active first. */
   readonly ids: readonly number[];
   readonly status: LoadStatus;
+  /** How many pages are loaded, so a reload reads as many. */
+  readonly pages: number;
+  /** The `before` cursor for the next page; `null` when the last page is loaded. */
+  readonly nextCursor: string | null;
+  /** The next page: not asked for, on its way, or failed. */
+  readonly more: "idle" | "loading" | "failed";
 }
 
 export type SidebarRowById = Readonly<Record<number, SidebarRow>>;

@@ -550,7 +550,7 @@ describe("work in the store", () => {
     const landed = landWorkList(
       loading,
       "all",
-      { threads: [rowFixture(THREAD)], users: [] },
+      { threads: [rowFixture(THREAD)], users: [], nextCursor: null },
       workListOf(loading, "all").generation,
       read,
     );
@@ -563,14 +563,21 @@ describe("work in the store", () => {
 
     expect(workListOf(loading, "open")).toMatchObject({ status: "loading", generation: 1 });
 
-    const landed = landWorkList(loading, "open", { threads: [rowFixture(1)], users: [] }, 1);
+    const landed = landWorkList(
+      loading,
+      "open",
+      { threads: [rowFixture(1)], users: [], nextCursor: null },
+      1,
+    );
 
     expect(workListOf(landed, "open").status).toBe("ready");
 
     const reloading = setWorkListLoading(landed, "open");
 
     expect(workListOf(reloading, "open")).toMatchObject({ status: "ready", generation: 2 });
-    expect(landWorkList(reloading, "open", { threads: [], users: [] }, 1)).toBe(reloading);
+    expect(landWorkList(reloading, "open", { threads: [], users: [], nextCursor: null }, 1)).toBe(
+      reloading,
+    );
 
     const failed = setWorkListFailed(reloading, "open", "Down", 2);
 

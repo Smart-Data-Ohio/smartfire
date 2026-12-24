@@ -29,7 +29,16 @@ export interface WorkListState {
   readonly status: LoadStatus;
   /** Most recently updated first, as the server sent them. */
   readonly rows: readonly WorkListRow[];
+  /** How many pages `rows` are, so a reload reads as many. */
+  readonly pages: number;
+  /** The `before` cursor for the next page; `null` when the last page is loaded. */
+  readonly nextCursor: string | null;
+  /** A next page is on its way. */
+  readonly loadingMore: boolean;
+  /** Why the list couldn't be read again; the rows shown may be old. */
   readonly error: string | null;
+  /** Why the next page didn't load. */
+  readonly moreError: string | null;
   /** Bumped by every load; older replies still merge records but cannot replace this list. */
   readonly generation: number;
 }
@@ -442,7 +451,11 @@ export const WORK_FILTERS: readonly WorkFilter[] = ["open", "done", "all", "agen
 export const emptyWorkList: WorkListState = {
   status: "idle",
   rows: [],
+  pages: 0,
+  nextCursor: null,
+  loadingMore: false,
   error: null,
+  moreError: null,
   generation: 0,
 };
 
@@ -738,14 +751,40 @@ function updateList(
   });
 }
 
+/** The rows of `rows` that `held` doesn't show yet. */
+function unlisted(rows: readonly WorkListRow[], held: readonly WorkListRow[]) {
+  const shown = new Set(held.map((row) => row.thread.id));
+
+  return rows.filter((row) => !shown.has(row.thread.id));
+}
+
 /** A load started: a list never shown says loading; a shown one keeps its rows. */
 export function setWorkListLoading(state: State, filter: WorkFilter): State {
   return updateList(state, filter, (list) => ({
     ...list,
     status: list.status === "ready" ? "ready" : "loading",
+    loadingMore: false,
     error: null,
+    moreError: null,
     generation: list.generation + 1,
   }));
+}
+
+/** The next page is on its way. */
+export function setWorkListLoadingMore(state: State, filter: WorkFilter): State {
+  return updateList(state, filter, (list) => ({ ...list, loadingMore: true, moreError: null }));
+}
+
+/** The next page failed: the rows stay, with why. */
+export function setWorkListMoreFailed(
+  state: State,
+  filter: WorkFilter,
+  error: string,
+  generation: number,
+): State {
+  return updateList(state, filter, (list) =>
+    list.generation === generation ? { ...list, loadingMore: false, moreError: error } : list,
+  );
 }
 
 /** A load failed: a list never shown says so; a shown one keeps its rows and the message. */
@@ -762,13 +801,18 @@ export function setWorkListFailed(
   );
 }
 
-/** Merge each row's facts and users; only the current load replaces the list's rows. */
+/**
+ * Merge each row's facts and users; only the current load changes the list's rows. `replace` makes
+ * the page the list, and `more` adds it at the end, without the rows already held (one updated
+ * since moved to an earlier page).
+ */
 export function landWorkList(
   state: State,
   filter: WorkFilter,
   list: WorkList,
   generation: number,
   read?: WorkRead,
+  mode: "replace" | "more" = "replace",
 ): State {
   const users = mergeUserList(state.users, list.users);
 
@@ -789,7 +833,11 @@ export function landWorkList(
     : updateList(next, filter, (held) => ({
         ...held,
         status: "ready",
-        rows,
+        rows: mode === "replace" ? rows : [...held.rows, ...unlisted(rows, held.rows)],
+        pages: mode === "replace" ? 1 : held.pages + 1,
+        nextCursor: list.nextCursor,
+        loadingMore: false,
         error: null,
+        moreError: null,
       }));
 }

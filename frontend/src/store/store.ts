@@ -732,12 +732,19 @@ export const mutations = {
     apply((state) => threads.setThreadListLoading(state, roomId, filter)),
   setThreadListFailed: (roomId: number, filter: ThreadFilter) =>
     apply((state) => threads.setThreadListFailed(state, roomId, filter)),
+  setThreadListMore: (
+    roomId: number,
+    filter: ThreadFilter,
+    before: string,
+    more: "loading" | "failed",
+  ) => apply((state) => threads.setThreadListMore(state, roomId, filter, before, more)),
   loadThreadList: (
     roomId: number,
     filter: ThreadFilter,
     list: ThreadList,
     since: number = store.getState().removalCount,
     read?: work.WorkRead,
+    before: string | null = null,
   ) =>
     apply((state) => {
       let next = state;
@@ -762,6 +769,7 @@ export const mutations = {
         { ...list, threads: summaries },
         since,
         read,
+        before,
       );
     }),
   setHuddlePresence: (presence: HuddlePresence) =>
@@ -890,8 +898,17 @@ export const mutations = {
     apply((state) => work.setWorkListLoading(state, filter)),
   setWorkListFailed: (filter: WorkFilter, error: string, generation: number) =>
     apply((state) => work.setWorkListFailed(state, filter, error, generation)),
-  landWorkList: (filter: WorkFilter, list: WorkList, generation: number, read?: work.WorkRead) =>
-    apply((state) => work.landWorkList(state, filter, list, generation, read)),
+  setWorkListLoadingMore: (filter: WorkFilter) =>
+    apply((state) => work.setWorkListLoadingMore(state, filter)),
+  setWorkListMoreFailed: (filter: WorkFilter, error: string, generation: number) =>
+    apply((state) => work.setWorkListMoreFailed(state, filter, error, generation)),
+  landWorkList: (
+    filter: WorkFilter,
+    list: WorkList,
+    generation: number,
+    read?: work.WorkRead,
+    mode?: "replace" | "more",
+  ) => apply((state) => work.landWorkList(state, filter, list, generation, read, mode)),
   // --- S4: agents ---
   setAgentDirectoryLoading: () => apply((state) => agents.setDirectoryLoading(state)),
   landAgentDirectory: (page: AgentDirectory, generation: number, read?: agents.AgentRead) =>

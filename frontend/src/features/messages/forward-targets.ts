@@ -35,3 +35,31 @@ export function filterDestinations(
     return threads.length === 0 ? [] : [{ ...destination, threads }];
   });
 }
+
+/**
+ * `destinations` with the room's threads after `before` (`page`, the server's answer about that
+ * room) at the end of its own; unchanged when the room's list no longer ends there.
+ */
+export function withMoreThreads(
+  destinations: readonly ForwardDestination[],
+  roomId: number,
+  before: string,
+  page: readonly ForwardDestination[],
+): readonly ForwardDestination[] {
+  const more = page.find((destination) => destination.roomId === roomId);
+
+  return destinations.map((destination) => {
+    if (destination.roomId !== roomId || destination.nextCursor !== before) {
+      return destination;
+    }
+
+    const held = new Set(destination.threads.map((thread) => thread.id));
+    const added = (more?.threads ?? []).filter((thread) => !held.has(thread.id));
+
+    return {
+      ...destination,
+      threads: [...destination.threads, ...added],
+      nextCursor: more?.nextCursor ?? null,
+    };
+  });
+}

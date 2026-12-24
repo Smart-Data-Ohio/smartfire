@@ -76,14 +76,16 @@ describe("forward destinations", () => {
         { id: 7, name: "Launch checklist", status: "active" },
         { id: 8, name: "Pricing", status: "active" },
       ],
+      nextCursor: null,
     },
     {
       roomId: 2,
       name: "design",
       direct: false,
       threads: [{ id: 9, name: "Launch visuals", status: "active" }],
+      nextCursor: null,
     },
-    { roomId: 3, name: "Maya Okafor", direct: true, threads: [] },
+    { roomId: 3, name: "Maya Okafor", direct: true, threads: [], nextCursor: null },
   ];
 
   it("keys rooms and threads apart", () => {

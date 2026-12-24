@@ -5,6 +5,7 @@ import { field, intField, type Json, stringField } from "../json.ts";
 import { firstId, route, type S2Context } from "../s2/context.ts";
 import { type ThreadRecord, threadDto } from "../s2/model.ts";
 import type { Threads } from "../s2/threads.ts";
+import { beforeOf, EVENTS_PER_PAGE, keysetPage } from "../s3/model.ts";
 import { VIEWER_ID } from "../seed.ts";
 
 export interface WorkLinkEvent {
@@ -86,24 +87,35 @@ export function createWorkLinks(
     return thread;
   };
 
-  const form = (threadId: number): WorkLinkForm => {
+  const form = (threadId: number, query: URLSearchParams): WorkLinkForm => {
     const thread = scope(threadId);
 
     const linked = new Set(
       thread.work?.links.filter(({ kind }) => kind === "event").map(({ url }) => url),
     );
 
+    const page = keysetPage(
+      [...ctx.world().workLinkEvents.values()].filter(
+        (event) =>
+          event.roomId === thread.roomId &&
+          !event.cancelled &&
+          Date.parse(event.endsAt ?? event.startsAt) >= ctx.now() &&
+          !linked.has(`/rooms/${thread.roomId}/events/${event.id}`),
+      ),
+      (event) => ({ at: event.startsAt, id: event.id }),
+      beforeOf(query),
+      EVENTS_PER_PAGE,
+      true,
+    );
+
     return {
-      events: [...ctx.world().workLinkEvents.values()]
-        .filter(
-          (event) =>
-            event.roomId === thread.roomId &&
-            !event.cancelled &&
-            Date.parse(event.endsAt ?? event.startsAt) >= ctx.now() &&
-            !linked.has(`/rooms/${thread.roomId}/events/${event.id}`),
-        )
-        .sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.id - b.id)
-        .map(({ id, title, startsAt, timeZone }) => ({ id, title, startsAt, timeZone })),
+      events: page.rows.map(({ id, title, startsAt, timeZone }) => ({
+        id,
+        title,
+        startsAt,
+        timeZone,
+      })),
+      nextCursor: page.nextCursor,
     };
   };
 
@@ -199,7 +211,9 @@ export function createWorkLinks(
 
   return {
     routes: [
-      route("GET", /^\/threads\/(\d+)\/work\/links\/new$/, (request) => ok(form(firstId(request)))),
+      route("GET", /^\/threads\/(\d+)\/work\/links\/new$/, (request) =>
+        ok(form(firstId(request), request.query)),
+      ),
       route("POST", /^\/threads\/(\d+)\/work\/links$/, (request) =>
         ok(add(firstId(request), request.body), 201),
       ),

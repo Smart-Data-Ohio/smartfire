@@ -60,22 +60,23 @@ export function mergeThreadSummaries(
   };
 }
 
-/** Loads the room's active threads and merges the viewer's memberships; failures are quiet. */
+/** Loads the room's active threads, page by page, and merges the viewer's memberships; failures are quiet. */
 export const prefetchMemberships = Effect.fn("threads.prefetchMemberships")(function* (
   roomId: number,
 ) {
-  const asked = store.getState();
-  const read = captureWorkRead(asked);
+  yield* Effect.gen(function* () {
+    let before: string | null = null;
 
-  yield* api.threads(roomId, "active").pipe(
-    Effect.tap((list) =>
-      Effect.sync(() =>
-        store.setState(
-          (state) => mergeThreadSummaries(state, list, read.since, read, asked.threadMemberships),
-          true,
-        ),
-      ),
-    ),
-    Effect.catch((error) => Effect.logDebug("thread prefetch failed", error.message)),
-  );
+    do {
+      const asked = store.getState();
+      const read = captureWorkRead(asked);
+      const list: ThreadList = yield* api.threads(roomId, "active", before);
+
+      store.setState(
+        (state) => mergeThreadSummaries(state, list, read.since, read, asked.threadMemberships),
+        true,
+      );
+      before = list.nextCursor;
+    } while (before !== null);
+  }).pipe(Effect.catch((error) => Effect.logDebug("thread prefetch failed", error.message)));
 });

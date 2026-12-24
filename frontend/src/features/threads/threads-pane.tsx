@@ -6,6 +6,7 @@ import { actions } from "../../sync/runtime.ts";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { SkeletonReveal } from "../../ui/skeleton.tsx";
 import { Tabs } from "../../ui/tabs.tsx";
+import { NextPage } from "../destinations/next-page.tsx";
 import { PaneFrame, RoomName } from "../panes/pane-frame.tsx";
 import { PaneEmpty, PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import { usePaneNavigation } from "../panes/use-right-pane.ts";
@@ -21,7 +22,6 @@ import {
 import {
   EMPTY_TAB_TEXT,
   isThreadTab,
-  serverFilter,
   THREAD_TABS,
   type ThreadTab,
   visibleThreads,
@@ -127,8 +127,8 @@ export function ThreadRow({
 /**
  * The Threads pane: the room's threads by tab (Active, Following, Closed, All), most recently
  * active first, each with its starter, reply count, last activity, status, unread dot and, for
- * a private thread (listed only to the people who can see it), a lock. The
- * list follows thread events live; choosing one opens it on top of the pane.
+ * a private thread (listed only to the people who can see it), a lock. More load as the end nears.
+ * The list follows thread events live; choosing one opens it on top of the pane.
  */
 export function ThreadsPane({ roomId }: { readonly roomId: number }) {
   const [tab, setTab] = useState<ThreadTab>(lastTab);
@@ -136,12 +136,11 @@ export function ThreadsPane({ roomId }: { readonly roomId: number }) {
   const list = useStore((state) => state.roomThreads[roomId]);
   const threads = useStore((state) => state.threads);
   const memberships = useStore((state) => state.threadMemberships);
-  const view = visibleThreads(tab, { list, threads, memberships });
-  const filter = serverFilter(tab);
+  const view = visibleThreads(tab, { roomId, list, threads, memberships });
 
   useEffect(() => {
-    void actions.threads.list(roomId, filter).catch(() => undefined);
-  }, [roomId, filter]);
+    void actions.threads.list(roomId, tab).catch(() => undefined);
+  }, [roomId, tab]);
 
   const choose = (value: string) => {
     if (isThreadTab(value)) {
@@ -150,7 +149,8 @@ export function ThreadsPane({ roomId }: { readonly roomId: number }) {
     }
   };
 
-  const retry = () => void actions.threads.list(roomId, filter).catch(() => undefined);
+  const retry = () => void actions.threads.list(roomId, tab).catch(() => undefined);
+  const loadMore = () => void actions.threads.loadMoreThreads(roomId).catch(() => undefined);
 
   return (
     <PaneFrame
@@ -163,7 +163,7 @@ export function ThreadsPane({ roomId }: { readonly roomId: number }) {
       ) : (
         <SkeletonReveal loading={view.status === "loading"} skeleton={<PaneListSkeleton />}>
           {view.threads.length === 0 ? (
-            view.status === "loading" ? null : (
+            view.status === "loading" || view.more !== null ? null : (
               <PaneEmpty icon="thread" title="Nothing here" text={EMPTY_TAB_TEXT[tab]} />
             )
           ) : (
@@ -175,6 +175,15 @@ export function ThreadsPane({ roomId }: { readonly roomId: number }) {
                 <ThreadRow key={thread.id} thread={thread} onOpen={() => openThread(thread.id)} />
               ))}
             </ul>
+          )}
+          {view.more === null ? null : (
+            <NextPage
+              key={view.more.cursor}
+              state={view.more.state}
+              what="threads"
+              root=".pane-body"
+              onLoad={loadMore}
+            />
           )}
         </SkeletonReveal>
       )}

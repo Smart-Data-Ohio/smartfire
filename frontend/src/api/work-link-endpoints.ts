@@ -4,8 +4,15 @@ import type { ThreadDetail } from "../gen/ThreadDetail.ts";
 import type { WorkLinkForm } from "../gen/WorkLinkForm.ts";
 import { call, get, wire } from "./call.ts";
 
-export const workLinkForm = Effect.fn("api.workLinkForm")(function* (threadId: number) {
-  return yield* call(get(`/threads/${threadId}/work/links/new`), wire<WorkLinkForm>());
+/** `GET /threads/:id/work/links/new?before=`: a page of the events the thread can link to. */
+export const workLinkForm = Effect.fn("api.workLinkForm")(function* (
+  threadId: number,
+  before: string | null = null,
+) {
+  return yield* call(
+    get(`/threads/${threadId}/work/links/new`, before === null ? undefined : { before }),
+    wire<WorkLinkForm>(),
+  );
 });
 
 export const createWorkLink = Effect.fn("api.createWorkLink")(function* (

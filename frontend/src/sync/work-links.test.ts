@@ -32,6 +32,27 @@ function linked() {
 afterEach(() => mutations.reset());
 
 describe("work link actions", () => {
+  it.effect("reads the picker's events again up to as many as were offered", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+      const event = (id: number) => ({ id, title: "Review", startsAt: "", timeZone: "UTC" });
+
+      yield* fake.route("GET /threads/1/work/links/new", (request) =>
+        Effect.succeed(
+          request.query?.before === undefined
+            ? { events: [event(9)], nextCursor: "c1" }
+            : { events: [event(10)], nextCursor: "c2" },
+        ),
+      );
+
+      expect(yield* work.linkForm(1, 0)).toEqual({ events: [event(9)], nextCursor: "c1" });
+      expect(yield* work.linkForm(1, 2)).toEqual({
+        events: [event(9), event(10)],
+        nextCursor: "c2",
+      });
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
   it.effect("returns the form, installs write details and returns them with exact requests", () =>
     Effect.gen(function* () {
       const fake = yield* FakeApi;
@@ -40,10 +61,11 @@ describe("work link actions", () => {
         events: [
           { id: 9, title: "Review", startsAt: link.eventStartsAt, timeZone: "America/New_York" },
         ],
+        nextCursor: null,
       };
 
       yield* fake.reply("GET /threads/1/work/links/new", form);
-      expect(yield* work.linkForm(1)).toEqual(form);
+      expect(yield* work.linkForm(1, 0)).toEqual(form);
       expect(store.getState().threadPanes).toEqual({});
       yield* fake.reply("POST /threads/1/work/links", linked());
       expect(yield* work.addLink(1, { kind: "event", eventId: 9 })).toEqual(linked());

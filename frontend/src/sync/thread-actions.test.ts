@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Layer } from "effect";
 import { ServerError, ThreadAccess } from "../api/errors.ts";
 import { FakeApi, messageFixture, pageFixture, userFixture } from "../api/testing.ts";
+import { threadFixture } from "../features/threads/test-fixtures.ts";
 import { threadDetailFixture } from "../features/work/test-fixtures.ts";
 import { mutations, store } from "../store/store.ts";
 import { SyncLink } from "./link.ts";
@@ -645,6 +646,63 @@ describe("thread reply paging", () => {
       }).pipe(Effect.provide(FakeApi.layerClient)),
     );
   }
+});
+
+describe("the Threads pane's list", () => {
+  afterEach(() => mutations.reset());
+
+  const page = (id: number, nextCursor: string | null) => ({
+    threads: [{ thread: threadFixture(id, { roomId: ROOM }), membership: null }],
+    users: [],
+    nextCursor,
+  });
+
+  const listed = () => store.getState().roomThreads[ROOM];
+
+  it.effect("loads page by page, and reads as many pages again", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+
+      yield* fake.route(`GET /rooms/${ROOM}/threads`, (request) =>
+        Effect.succeed(request.query?.before === "c1" ? page(OTHER, null) : page(THREAD, "c1")),
+      );
+      yield* threads.list(ROOM, "active");
+
+      expect(listed()).toMatchObject({ ids: [THREAD], pages: 1, nextCursor: "c1" });
+
+      yield* threads.loadMoreThreads(ROOM);
+
+      expect(listed()?.ids.toSorted()).toEqual([THREAD, OTHER]);
+      expect(listed()).toMatchObject({ pages: 2, nextCursor: null, more: "idle" });
+
+      yield* threads.loadMoreThreads(ROOM);
+      yield* threads.list(ROOM, "active");
+
+      expect(listed()?.ids.toSorted()).toEqual([THREAD, OTHER]);
+      expect((yield* fake.requests).map((request) => request.query)).toEqual([
+        { state: "active" },
+        { state: "active", before: "c1" },
+        { state: "active" },
+        { state: "active", before: "c1" },
+      ]);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("keeps the list when the next page fails", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeApi;
+
+      yield* fake.route(`GET /rooms/${ROOM}/threads`, (request) =>
+        request.query?.before === undefined
+          ? Effect.succeed(page(THREAD, "c1"))
+          : Effect.fail(new ServerError({ status: 500, message: "Down" })),
+      );
+      yield* threads.list(ROOM, "active");
+      yield* threads.loadMoreThreads(ROOM);
+
+      expect(listed()).toMatchObject({ ids: [THREAD], status: "ready", more: "failed" });
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
 });
 
 describe("private threads", () => {

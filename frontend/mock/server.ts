@@ -50,6 +50,7 @@ import {
   stringArrayField,
   stringField,
 } from "./json.ts";
+import { addManyRows, MANY_ROWS_FROM } from "./many-rows.ts";
 import { type Mentionable, mentionsUser, renderMarkdown } from "./markdown.ts";
 import { createRandom, type Random } from "./random.ts";
 import { createAccount } from "./s2/account.ts";
@@ -1933,6 +1934,16 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
             intField(body, "actorId") ?? USER_IDS.maya,
           ),
         };
+      }
+
+      case "many-rows": {
+        const count = int("count");
+
+        addManyRows(ctx, int("roomId"), count);
+        events.addMany(int("roomId"), MANY_ROWS_FROM, count, "upcoming");
+        events.addMany(int("roomId"), MANY_ROWS_FROM + count, count, "past");
+
+        return ok;
       }
 
       case "agent-status":

@@ -1,9 +1,3 @@
-/**
- * Work tracking: the work list, the work fields of a thread (status, owner, result) and the
- * human handoff to an agent, with the server's permission checks, validation messages and the
- * `thread.updated` each change publishes (`work_threads#index`, `#create_handoff`,
- * `channel_threads#update`).
- */
 import type { ThreadDetail } from "../../src/gen/ThreadDetail.ts";
 import type { WorkFilter } from "../../src/gen/WorkFilter.ts";
 import type { WorkHistoryEntry } from "../../src/gen/WorkHistoryEntry.ts";
@@ -24,6 +18,13 @@ import { renderMarkdown } from "../markdown.ts";
 import { firstId, type Route, route, type S2Context } from "../s2/context.ts";
 import { canAccessThread, iso, type ThreadRecord, threadDto } from "../s2/model.ts";
 import type { Threads } from "../s2/threads.ts";
+/**
+ * Work tracking: the work list, the work fields of a thread (status, owner, result) and the
+ * human handoff to an agent, with the server's permission checks, validation messages and the
+ * `thread.updated` each change publishes (`work_threads#index`, `#create_handoff`,
+ * `channel_threads#update`).
+ */
+import { beforeOf, keysetPage, THREADS_PER_PAGE } from "../s3/model.ts";
 import { autoAssignedBoardOwner } from "../s6/automations.ts";
 import { tagsOf } from "../s6/work.ts";
 import { rowTimestamp, touchedRow, VIEWER_ID } from "../seed.ts";
@@ -114,12 +115,13 @@ export function createWork(ctx: S2Context, threads: Threads): Work {
   const list = (query: URLSearchParams): WorkList => {
     const world = ctx.world();
 
-    if (world.users.get(VIEWER_ID)?.role === "bot") return { threads: [], users: [] };
+    if (world.users.get(VIEWER_ID)?.role === "bot") {
+      return { threads: [], users: [], nextCursor: null };
+    }
 
     const raw = query.get("state");
     const filter = FILTERS.find((candidate) => candidate === raw) ?? "open";
     const rows: WorkListRow[] = [];
-    const userIds: number[] = [];
 
     const add = (thread: ThreadRecord, roomName: string, board: boolean) => {
       if (!isTracked(thread) || !keep(filter, thread, board)) return;
@@ -130,7 +132,6 @@ export function createWork(ctx: S2Context, threads: Threads): Work {
         board,
         updatedAt: updatedAt(thread),
       });
-      userIds.push(thread.creatorId);
     };
 
     for (const thread of world.threads.values()) {
@@ -141,11 +142,18 @@ export function createWork(ctx: S2Context, threads: Threads): Work {
       add(thread, ctx.displayName(record), record.room.kind === "board");
     }
 
-    rows.sort(
-      (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || b.thread.id - a.thread.id,
+    const page = keysetPage(
+      rows,
+      (row) => ({ at: new Date(row.updatedAt).toISOString(), id: row.thread.id }),
+      beforeOf(query),
+      THREADS_PER_PAGE,
     );
 
-    return { threads: rows, users: ctx.usersFor(userIds) };
+    return {
+      threads: [...page.rows],
+      users: ctx.usersFor(page.rows.map((row) => row.thread.creatorId)),
+      nextCursor: page.nextCursor,
+    };
   };
 
   const record = (
