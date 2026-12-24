@@ -1778,9 +1778,9 @@ async fn rate_limit_hits_the_limit_then_resets() {
                 .header("x-user", user)
                 .body(AxumBody::empty())
                 .unwrap();
-            request.extensions_mut().insert(ConnectInfo(
-                format!("{ip}:5000").parse::<SocketAddr>().unwrap(),
-            ));
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(SocketAddr::new(ip.parse().unwrap(), 5000)));
             send(&app, request).await
         }
     };
@@ -1808,6 +1808,14 @@ async fn rate_limit_hits_the_limit_then_resets() {
         StatusCode::NO_CONTENT,
         "another IP has its own count"
     );
+    for (ip, user, status) in [
+        ("2001:db8:1:2::1", "v6-1", StatusCode::NO_CONTENT),
+        ("2001:db8:1:2::2", "v6-2", StatusCode::NO_CONTENT),
+        ("2001:db8:1:2:a::3", "v6-3", StatusCode::TOO_MANY_REQUESTS),
+        ("2001:db8:1:3::1", "v6-4", StatusCode::NO_CONTENT),
+    ] {
+        assert_eq!(hit(ip, user).await.status, status, "{ip}: counts by /64");
+    }
 
     // The named limit counts by user: "a" has made 3 requests that got past the first limit.
     let by_user = hit("10.0.0.3", "a").await;
