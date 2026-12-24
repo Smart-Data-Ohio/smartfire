@@ -8,7 +8,8 @@
 //! (`server::router` mounts it), and it's rate-limited per IP in a store of its own, so a report
 //! flood never touches the shared one. Its body is its own to read (`unparsed_action`): Rails
 //! parses a JSON body only when something asks for `params`, which nothing here does, so a
-//! malformed or oversized report is logged as nothing rather than refused.
+//! malformed or oversized report is logged as nothing rather than refused (up to the limit every
+//! request has).
 
 use std::sync::{Arc, LazyLock};
 
