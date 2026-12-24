@@ -12,14 +12,23 @@ impl Identified for User {
     }
 }
 
+/// Told when a `session_token=slow` starts to be checked.
+pub static SLOW_CHECK: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
 /// `Cookie: session_token=<user id>`; users 1 and 2 exist, and both are members of room 1 only.
+/// Checking `session_token=slow` never ends.
 struct CookieAuth;
 
 #[async_trait::async_trait]
 impl Authenticate<User> for CookieAuth {
     async fn connect(&self, request: &ConnectRequest) -> Option<User> {
         let cookie = request.headers.get("cookie")?.to_str().ok()?;
-        let id: u64 = cookie.strip_prefix("session_token=")?.parse().ok()?;
+        let token = cookie.strip_prefix("session_token=")?;
+        if token == "slow" {
+            SLOW_CHECK.notify_one();
+            return std::future::pending().await;
+        }
+        let id: u64 = token.parse().ok()?;
         (id == 1 || id == 2).then(|| User {
             id,
             room_ids: vec![1],

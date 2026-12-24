@@ -96,6 +96,15 @@ struct Bye {
     reason: &'static str,
 }
 
+impl Bye {
+    fn frame(&self) -> Frame {
+        encode(&ServerFrame::Bye {
+            reconnect: self.reconnect,
+            reason: self.reason.to_string(),
+        })
+    }
+}
+
 pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
     server: Server<U>,
     engine: Arc<Engine<U>>,
@@ -103,21 +112,15 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
     deflate: bool,
     request: ConnectRequest,
 ) {
-    let _open = SyncObserver::new(&engine);
     let (read, write) = tokio::io::split(io);
     let mut sink = Writer::new(write, deflate);
-    let (reader, mut incoming) = spawn_reader(crate::socket::Reader::new(read, deflate));
     let config = engine.ring.config().clone();
     let close_timeout = server.config().close_timeout;
     let internal_capacity = server.config().stream_capacity;
 
-    let unauthorized = Bye {
-        reconnect: false,
-        reason: "unauthorized",
-    };
+    // Until the person is known, the socket isn't read, and doesn't count as open.
     let Some(user) = server.authenticator().connect(&request).await else {
-        say_bye(&mut sink, &mut incoming, unauthorized, close_timeout).await;
-        return reader.abort();
+        return turn_away(read, &mut sink, close_timeout).await;
     };
     let mut internal = InternalMessages::new();
     let identifier = user.connection_identifier();
@@ -130,11 +133,12 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
         );
         // A sign-out or ban between the check above and that subscription went unheard.
         if server.authenticator().connect(&request).await.is_none() {
-            say_bye(&mut sink, &mut incoming, unauthorized, close_timeout).await;
-            return reader.abort();
+            return turn_away(read, &mut sink, close_timeout).await;
         }
     }
     drop(request);
+    let _open = SyncObserver::new(&engine);
+    let (reader, mut incoming) = spawn_reader(Reader::new(read, deflate));
 
     // `hello` comes first; nothing else is accepted before it.
     let hello_deadline = Instant::now() + config.hello_timeout;
@@ -217,8 +221,13 @@ pub(crate) async fn run<U: Identified + Send + Sync + 'static>(
         flushed_at: None,
         cursor: 0,
         last_sent: Instant::now(),
+        checks: TopicChecks::new(Instant::now()),
     };
-    connection.follow(topics, Some(start.0)).await;
+    if let Some(bye) = connection.follow(topics, Some(start.0)).await {
+        say_bye(&mut sink, &mut incoming, bye, close_timeout).await;
+        reader.abort();
+        return connection.session.close().await;
+    }
 
     let welcome = connection.welcome(start);
     let mut bye = None;
@@ -332,12 +341,25 @@ async fn say_bye(
     bye: Bye,
     timeout: std::time::Duration,
 ) {
-    let frame = encode(&ServerFrame::Bye {
-        reconnect: bye.reconnect,
-        reason: bye.reason.to_string(),
-    });
-    let _ = sink.send(&[frame]).await;
+    let _ = sink.send(&[bye.frame()]).await;
     close_socket(sink, incoming, timeout).await;
+}
+
+/// Says `bye` to a client that isn't signed in and closes the socket. What the client sent is
+/// taken off the socket without being decoded: closing with some of it unread would reset the
+/// connection, and the client could lose the `bye`.
+async fn turn_away(mut read: ReadHalf<Io>, sink: &mut Sink, timeout: std::time::Duration) {
+    let bye = Bye {
+        reconnect: false,
+        reason: "unauthorized",
+    };
+    let farewell = async {
+        sink.send(&[bye.frame()]).await?;
+        sink.close(1000).await?;
+        sink.shutdown().await?;
+        tokio::io::copy(&mut read, &mut tokio::io::sink()).await
+    };
+    let _ = tokio::time::timeout(timeout, farewell).await;
 }
 
 fn encode(frame: &ServerFrame) -> Frame {
@@ -391,6 +413,33 @@ impl<U: Send + Sync + 'static> Drop for SyncObserver<U> {
     }
 }
 
+/// How many topics a connection had checked in the current minute, allowed or not.
+struct TopicChecks {
+    since: Instant,
+    count: usize,
+}
+
+impl TopicChecks {
+    fn new(now: Instant) -> Self {
+        Self {
+            since: now,
+            count: 0,
+        }
+    }
+
+    /// Counts `count` more checks, unless that passes `limit` for the minute.
+    fn take(&mut self, count: usize, limit: usize, now: Instant) -> bool {
+        if now.duration_since(self.since) >= std::time::Duration::from_secs(60) {
+            *self = Self::new(now);
+        }
+        let allowed = self.count + count <= limit;
+        if allowed {
+            self.count += count;
+        }
+        allowed
+    }
+}
+
 struct Connection<U> {
     wake: Arc<Wake>,
     engine: Arc<Engine<U>>,
@@ -412,6 +461,7 @@ struct Connection<U> {
     /// The latest sequence read from the ring.
     cursor: u64,
     last_sent: Instant,
+    checks: TopicChecks,
 }
 
 impl<U> Drop for Connection<U> {
@@ -634,28 +684,63 @@ impl<U> Connection<U> {
         sink.send(frames).await
     }
 
-    /// Adds the topics this connection may follow; the rest are dropped.
-    async fn follow(&mut self, topics: Vec<String>, hello: Option<u64>) {
-        for topic in topics {
-            if self.topics.contains_key(&topic) || !conversation_topic(&topic) {
-                continue;
-            }
-            if self.topics.len() >= self.engine.ring.config().max_topics {
-                tracing::warn!("sync: topic limit reached");
-                break;
-            }
-            let authorized_at = self.engine.ring.head();
-            if self.session.authorize(&topic).await {
-                self.engine.ring.watch(
-                    Audience::Topic(topic.clone()),
-                    &self.wake,
-                    hello.unwrap_or(authorized_at),
-                );
-                self.topics.insert(topic, authorized_at);
-            } else {
-                tracing::info!(topic, "sync: subscription refused");
-            }
+    /// Adds the topics this connection may follow; the rest are dropped. When a limit or a failed
+    /// read would leave the client without a topic it asked for, the connection ends with the
+    /// returned `bye` instead: the client's next `hello` names every topic it still wants.
+    async fn follow(&mut self, topics: Vec<String>, hello: Option<u64>) -> Option<Bye> {
+        let reconnect = |reason| {
+            Some(Bye {
+                reconnect: true,
+                reason,
+            })
+        };
+        let mut topics = self.new_topics(topics);
+        if topics.is_empty() {
+            return None;
         }
+        let config = self.engine.ring.config();
+        let (max_topics, max_checks) = (config.max_topics, config.topic_checks_per_minute);
+        if self.topics.len() + topics.len() > max_topics {
+            tracing::warn!(user_id = self.user_id, "sync: topic limit reached");
+            if hello.is_none() {
+                return reconnect("too_many_topics");
+            }
+            // Reconnecting would only repeat this `hello`, so it keeps the first ones.
+            topics.truncate(max_topics);
+        }
+        if !self.checks.take(topics.len(), max_checks, Instant::now()) {
+            tracing::warn!(user_id = self.user_id, "sync: too many topics checked");
+            return reconnect("too_many_topics");
+        }
+        let authorized_at = self.engine.ring.head();
+        let Some(allowed) = self.session.authorize(&topics).await else {
+            return reconnect("unavailable");
+        };
+        let asked = topics.len();
+        topics.retain(|topic| allowed.contains(topic));
+        if topics.len() < asked {
+            let refused = asked - topics.len();
+            tracing::info!(refused, "sync: subscriptions refused");
+        }
+        for topic in topics {
+            self.engine.ring.watch(
+                Audience::Topic(topic.clone()),
+                &self.wake,
+                hello.unwrap_or(authorized_at),
+            );
+            self.topics.insert(topic, authorized_at);
+        }
+        None
+    }
+
+    /// The conversation topics in a frame that aren't followed yet, each once.
+    fn new_topics(&self, topics: Vec<String>) -> Vec<String> {
+        let mut seen = HashSet::new();
+        topics
+            .into_iter()
+            .filter(|topic| conversation_topic(topic) && !self.topics.contains_key(topic))
+            .filter(|topic| seen.insert(topic.clone()))
+            .collect()
     }
 
     /// Handles a client frame; the `bye` to end with if the connection must close.
@@ -669,7 +754,7 @@ impl<U> Connection<U> {
         };
         match frame {
             ClientFrame::Hello { .. } => tracing::debug!("sync: repeated hello ignored"),
-            ClientFrame::Sub { topics } => self.follow(topics, None).await,
+            ClientFrame::Sub { topics } => return self.follow(topics, None).await,
             ClientFrame::Unsub { topics } => {
                 for topic in topics {
                     self.unfollow(&topic);
@@ -714,8 +799,8 @@ mod tests {
 
     #[async_trait::async_trait]
     impl SyncSession for Nobody {
-        async fn authorize(&mut self, _: &str) -> bool {
-            true
+        async fn authorize(&mut self, topics: &[String]) -> Option<HashSet<String>> {
+            Some(topics.iter().cloned().collect())
         }
         async fn typing(&mut self, _: &str, _: bool) {}
         async fn present(&mut self, _: i64) {}
@@ -762,6 +847,7 @@ mod tests {
             flushed_at: None,
             cursor: 0,
             last_sent: Instant::now(),
+            checks: TopicChecks::new(Instant::now()),
         }
     }
 
@@ -771,6 +857,17 @@ mod tests {
             .engine
             .ring
             .push(seq, SyncPublication::new(audience, payload));
+    }
+
+    #[test]
+    fn topic_checks_are_counted_by_the_minute() {
+        let start = Instant::now();
+        let mut checks = TopicChecks::new(start);
+        assert!(checks.take(3, 4, start));
+        assert!(!checks.take(2, 4, start));
+        assert!(checks.take(1, 4, start + Duration::from_secs(59)));
+        assert!(!checks.take(1, 4, start + Duration::from_secs(59)));
+        assert!(checks.take(4, 4, start + Duration::from_secs(60)));
     }
 
     #[tokio::test]

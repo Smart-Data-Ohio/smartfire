@@ -54,8 +54,11 @@ pub struct SyncConfig {
     pub hello_timeout: Duration,
     /// A connection that sends nothing (the client heartbeats every 25 s) for this long is closed.
     pub client_timeout: Duration,
-    /// Conversation topics one connection may hold at most.
+    /// Conversation topics one connection may hold at most, and have checked per frame. The app
+    /// asks for the open room, thread and call, and the few rooms opened last.
     pub max_topics: usize,
+    /// Conversation topics one connection may have checked per minute, refused ones included.
+    pub topic_checks_per_minute: usize,
 }
 
 impl Default for SyncConfig {
@@ -71,6 +74,7 @@ impl Default for SyncConfig {
             hello_timeout: Duration::from_secs(10),
             client_timeout: Duration::from_secs(90),
             max_topics: 256,
+            topic_checks_per_minute: 1024,
         }
     }
 }
@@ -504,8 +508,9 @@ fn new_epoch() -> String {
 /// What the app decides for one sync connection.
 #[async_trait::async_trait]
 pub trait SyncSession: Send {
-    /// Whether this connection may follow `topic` (`room:<id>` or `thread:<id>`).
-    async fn authorize(&mut self, topic: &str) -> bool;
+    /// Which of `topics` (`room:<id>` or `thread:<id>`) this connection may follow, or `None`
+    /// when that couldn't be read.
+    async fn authorize(&mut self, topics: &[String]) -> Option<HashSet<String>>;
     /// Apply current viewer permissions to a batch before live delivery or replay.
     /// Omit events this connection may no longer receive, retaining sequence order.
     async fn events_for_viewer<'a>(&mut self, events: &[Wire<'a>]) -> Vec<Cow<'a, str>> {

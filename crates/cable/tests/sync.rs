@@ -2,6 +2,7 @@
 //! resume, typing coalescing, and the ways a connection ends.
 mod support;
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,6 +15,9 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 
 type Log = Arc<Mutex<Vec<String>>>;
+
+/// A topic whose check fails, as when the database can't be read.
+const UNREADABLE: &str = "room:500";
 
 /// Members of room 1 only (like the support app's users); logs what sessions are told.
 struct Handler(Log);
@@ -46,11 +50,21 @@ impl SyncHandler<User> for Handler {
 
 #[async_trait::async_trait]
 impl SyncSession for Session {
-    async fn authorize(&mut self, topic: &str) -> bool {
-        topic
-            .strip_prefix("room:")
-            .and_then(|id| id.parse().ok())
-            .is_some_and(|id| self.user.room_ids.contains(&id))
+    /// A test lets everyone into a topic by logging `allow <topic>`.
+    async fn authorize(&mut self, topics: &[String]) -> Option<HashSet<String>> {
+        let mut log = self.log.lock().unwrap();
+        log.push(format!("check {}", topics.join(" ")));
+        if topics.iter().any(|topic| topic == UNREADABLE) {
+            return None;
+        }
+        let allowed = |topic: &&String| {
+            topic
+                .strip_prefix("room:")
+                .and_then(|id| id.parse().ok())
+                .is_some_and(|id| self.user.room_ids.contains(&id))
+                || log.contains(&format!("allow {topic}"))
+        };
+        Some(topics.iter().filter(allowed).cloned().collect())
     }
     async fn typing(&mut self, conversation: &str, on: bool) {
         self.log
@@ -116,6 +130,10 @@ struct Client(support::Socket);
 
 impl App {
     async fn connect(&self, user_id: Option<u64>) -> Client {
+        self.connect_with(user_id.map(|id| id.to_string())).await
+    }
+
+    async fn connect_with(&self, token: Option<String>) -> Client {
         let mut request = self.url.as_str().into_client_request().unwrap();
         let origin = self
             .url
@@ -124,10 +142,10 @@ impl App {
         request
             .headers_mut()
             .insert("origin", HeaderValue::from_str(&origin).unwrap());
-        if let Some(id) = user_id {
+        if let Some(token) = token {
             request.headers_mut().insert(
                 "cookie",
-                HeaderValue::from_str(&format!("session_token={id}")).unwrap(),
+                HeaderValue::from_str(&format!("session_token={token}")).unwrap(),
             );
         }
         Client(
@@ -155,6 +173,13 @@ impl App {
             .server
             .sync_publish(SyncPublication::new(audience, payload))
             .unwrap()
+    }
+
+    /// The topic checks so far, in order.
+    fn checks(&self) -> Vec<String> {
+        let mut checks = self.logged();
+        checks.retain(|line| line.starts_with("check "));
+        checks
     }
 
     fn logged(&self) -> Vec<String> {
@@ -398,7 +423,9 @@ async fn coalesces_typing_and_never_echoes_it() {
         "{logged:?}"
     );
     assert!(
-        !logged.iter().any(|line| line.contains("room:2")),
+        !logged
+            .iter()
+            .any(|line| line.starts_with("typing") && line.contains("room:2")),
         "{logged:?}"
     );
     assert!(logged.contains(&"present 1 1".to_string()), "{logged:?}");
@@ -701,6 +728,147 @@ async fn unauthenticated_and_unsupported_clients_are_turned_away() {
         json!({ "t": "bye", "reconnect": false, "reason": "unsupported_version" })
     );
     future.closed().await;
+}
+
+#[tokio::test]
+async fn a_client_counts_as_connected_once_it_is_signed_in() {
+    let app = app(fast()).await;
+    let _checking = app.connect_with(Some("slow".into())).await;
+    support::SLOW_CHECK.notified().await;
+    assert!(!app.cable.server.sync_wanted());
+
+    let (_client, _) = app.hello(1, Value::Null, &[]).await;
+    assert!(app.cable.server.sync_wanted());
+}
+
+#[tokio::test]
+async fn a_client_that_is_not_signed_in_hears_so_whatever_it_sent() {
+    let app = app(fast()).await;
+    let mut anonymous = app.connect(None).await;
+    // The server may turn it away while this is still being written.
+    let _ = anonymous
+        .0
+        .send(Message::Text("x".repeat(1 << 20).into()))
+        .await;
+    assert_eq!(
+        anonymous.next().await,
+        json!({ "t": "bye", "reconnect": false, "reason": "unauthorized" })
+    );
+    let close = anonymous.0.next().await;
+    let Some(Ok(Message::Close(Some(close)))) = close else {
+        panic!("{close:?}")
+    };
+    assert_eq!(u16::from(close.code), 1000);
+}
+
+#[tokio::test]
+async fn a_frames_topics_are_checked_together_and_once_each() {
+    let app = app(fast()).await;
+    let (mut client, _) = app
+        .hello(1, Value::Null, &["room:1", "room:2", "room:1", "bogus"])
+        .await;
+    client
+        .send(json!({ "t": "sub", "topics": ["room:1", "bogus"] }))
+        .await;
+    client
+        .send(json!({ "t": "sub", "topics": ["room:3", "room:1", "room:3", "room:2"] }))
+        .await;
+    client.send(json!({ "t": "hb", "active": true })).await;
+    wait_for(&app, "hb 1 true").await;
+    assert_eq!(app.checks(), ["check room:1 room:2", "check room:3 room:2"]);
+}
+
+#[tokio::test]
+async fn a_topic_refused_before_can_be_followed_once_allowed() {
+    let app = app(fast()).await;
+    let (mut client, _) = app.hello(1, Value::Null, &["room:2"]).await;
+    app.log.lock().unwrap().push("allow room:2".into());
+    client
+        .send(json!({ "t": "sub", "topics": ["room:2"] }))
+        .await;
+    client.send(json!({ "t": "hb", "active": true })).await;
+    wait_for(&app, "hb 1 true").await;
+    let joined = app.publish(Audience::Topic("room:2".into()), json!("joined"));
+    assert_eq!(
+        client.batch().await,
+        [(joined, "room:2".into(), json!("joined"))]
+    );
+}
+
+#[tokio::test]
+async fn a_client_asking_for_too_many_topics_is_told_to_reconnect() {
+    let app = app(SyncConfig {
+        max_topics: 3,
+        topic_checks_per_minute: 6,
+        ..fast()
+    })
+    .await;
+    let bye = json!({ "t": "bye", "reconnect": true, "reason": "too_many_topics" });
+
+    // More at once than a connection may hold.
+    let (mut client, _) = app.hello(1, Value::Null, &["room:1"]).await;
+    client
+        .send(json!({ "t": "sub", "topics": ["room:2", "room:3", "room:4"] }))
+        .await;
+    assert_eq!(client.next().await, bye);
+    client.closed().await;
+
+    // One at a time, all refused: those count too.
+    let (mut client, _) = app.hello(1, Value::Null, &["room:1"]).await;
+    for id in 2..=7 {
+        client
+            .send(json!({ "t": "sub", "topics": [format!("room:{id}")] }))
+            .await;
+    }
+    assert_eq!(client.next().await, bye);
+    client.closed().await;
+    assert_eq!(app.checks().last().unwrap(), "check room:6");
+
+    // Reconnecting gives it live updates again.
+    let (mut client, _) = app.hello(1, Value::Null, &["room:1"]).await;
+    let event = app.publish(Audience::Topic("room:1".into()), json!("live"));
+    assert_eq!(
+        client.batch().await,
+        [(event, "room:1".into(), json!("live"))]
+    );
+}
+
+#[tokio::test]
+async fn a_hello_with_too_many_topics_keeps_the_first_ones() {
+    let app = app(SyncConfig {
+        max_topics: 2,
+        ..fast()
+    })
+    .await;
+    let (mut client, _) = app
+        .hello(1, Value::Null, &["room:1", "room:2", "room:3"])
+        .await;
+    assert_eq!(app.checks(), ["check room:1 room:2"]);
+    let event = app.publish(Audience::Topic("room:1".into()), json!("live"));
+    assert_eq!(
+        client.batch().await,
+        [(event, "room:1".into(), json!("live"))]
+    );
+}
+
+#[tokio::test]
+async fn a_client_whose_topics_cannot_be_checked_is_told_to_reconnect() {
+    let app = app(fast()).await;
+    let bye = json!({ "t": "bye", "reconnect": true, "reason": "unavailable" });
+    let mut greeting = app.connect(Some(1)).await;
+    greeting
+        .send(json!({ "t": "hello", "v": 1, "resume": null, "topics": [UNREADABLE] }))
+        .await;
+    assert_eq!(greeting.next().await, bye);
+    greeting.closed().await;
+    wait_for(&app, "close 1").await;
+
+    let (mut client, _) = app.hello(1, Value::Null, &["room:1"]).await;
+    client
+        .send(json!({ "t": "sub", "topics": [UNREADABLE] }))
+        .await;
+    assert_eq!(client.next().await, bye);
+    client.closed().await;
 }
 
 #[tokio::test]
