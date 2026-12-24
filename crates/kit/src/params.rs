@@ -1084,7 +1084,7 @@ mod tests {
             .collect();
         assert!(from_pairs(form_pairs(shared.join("&").as_bytes()).unwrap()).is_ok());
         let arrays = "a[][b][]=1&".repeat(NESTED_PARAMS_LIMIT);
-        assert!(matches!(from_query_string(&arrays), Ok(_)));
+        assert!(from_query_string(&arrays).is_ok());
         let hashes = "a[][b]=1&".repeat(NESTED_PARAMS_LIMIT);
         assert!(matches!(
             from_query_string(&hashes),
