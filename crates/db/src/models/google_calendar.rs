@@ -193,6 +193,21 @@ pub fn message_number(value: &str) -> Result<i64> {
     }
 }
 
+/// The channel a notification is for, or the status that refuses it.
+pub fn notified_channel(
+    conn: &Connection,
+    channel_id: &str,
+    token: &str,
+) -> Result<std::result::Result<PushChannel, u16>> {
+    let Some(channel) = PushChannel::for_channel(conn, channel_id)? else {
+        return Ok(Err(404));
+    };
+    Ok(if channel.token_matches(token) {
+        Ok(channel)
+    } else {
+        Err(403)
+    })
+}
 pub fn notification(
     tx: &mut Tx<'_>,
     channel_id: &str,
@@ -200,12 +215,10 @@ pub fn notification(
     state: &str,
     number: &str,
 ) -> Result<u16> {
-    let Some(channel) = PushChannel::for_channel(tx.conn(), channel_id)? else {
-        return Ok(404);
+    let channel = match notified_channel(tx.conn(), channel_id, token)? {
+        Ok(channel) => channel,
+        Err(status) => return Ok(status),
     };
-    if !channel.token_matches(token) {
-        return Ok(403);
-    }
     match state {
         "exists" if channel.claim(tx, number)? => {
             tx.emit_after_commit(Event::job(&InboundSyncJob((channel.user_id,))));

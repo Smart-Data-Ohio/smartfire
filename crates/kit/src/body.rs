@@ -374,6 +374,15 @@ pub(crate) async fn validate_unparsed(
     Ok(Some(file))
 }
 
+/// Read a body to its end without keeping it, for an action that never reads its own.
+pub(crate) async fn drain(body: Body, limit: usize) -> Result<(), BodyError> {
+    let mut body = Body::new(http_body_util::Limited::new(body, limit));
+    while let Some(frame) = body.frame().await {
+        frame.map_err(|error| read_error(&error))?;
+    }
+    Ok(())
+}
+
 /// A complete body: its last bytes, and everything before them if they outgrew
 /// [`RECEIVE_BUFFER`].
 struct Received {

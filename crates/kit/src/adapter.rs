@@ -58,6 +58,7 @@ enum BodyParser {
     Unparsed,
     Spooled,
     Streaming,
+    Drained,
 }
 
 /// A request-specific JSON cast, after the ordinary body-size bound. Forms and
@@ -120,6 +121,19 @@ where
     ActionHandler {
         action: f,
         body_parser: BodyParser::Streaming,
+        json_body_parser: None,
+    }
+}
+
+/// [`unparsed_action`] for one that never reads its body: the same limit and errors, but the body
+/// is dropped as it arrives.
+pub fn drained_action<F>(f: F) -> ActionHandler<F>
+where
+    F: for<'a> ActionFn<'a> + Clone,
+{
+    ActionHandler {
+        action: f,
+        body_parser: BodyParser::Drained,
         json_body_parser: None,
     }
 }
@@ -222,6 +236,9 @@ where
             streaming = Some(body);
             Ok(ParsedBody::empty())
         }
+        None if matches!(body_parser, BodyParser::Drained) => body::drain(body, body_limit)
+            .await
+            .map(|()| ParsedBody::empty()),
         None if !matches!(body_parser, BodyParser::Buffered) => {
             match body::validate_unparsed(body, body_limit).await {
                 Ok(mut body) => {

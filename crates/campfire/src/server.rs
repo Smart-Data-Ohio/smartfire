@@ -372,13 +372,13 @@ fn router(app: &App, kit: Kit) -> Router {
         )
         .route(
             "/google/calendar/notifications",
-            axum::routing::post(campfire_kit::unparsed_action(
+            axum::routing::post(campfire_kit::drained_action(
                 controllers::google_calendar::notifications,
             )),
         )
         .route(
             "/google/calendar/notifications.{format}",
-            axum::routing::post(campfire_kit::unparsed_action(
+            axum::routing::post(campfire_kit::drained_action(
                 controllers::google_calendar::notifications,
             )),
         )

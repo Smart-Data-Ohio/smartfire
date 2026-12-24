@@ -43,8 +43,8 @@ pub mod session;
 pub mod testing;
 
 pub use adapter::{
-    ActionFn, OriginalMethod, RequestId, action, app, delete, get, patch, post, put,
-    spooled_action, streamed_action, unparsed_action,
+    ActionFn, OriginalMethod, RequestId, action, app, delete, drained_action, get, patch, post,
+    put, spooled_action, streamed_action, unparsed_action,
 };
 pub use app::{Kit, KitConfig};
 pub use clock::{Clock, FrozenClock, SharedClock, SystemClock};
