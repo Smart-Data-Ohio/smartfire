@@ -663,7 +663,10 @@ fn kit_app() -> Router {
         .route("/spooled", post(campfire_kit::spooled_action(file)))
         .route("/parsed", post(campfire_kit::action(parsed)));
     let kit = campfire_kit::Kit::new(
-        campfire_kit::KitConfig::default(),
+        campfire_kit::KitConfig {
+            default_body_bytes: usize::MAX,
+            ..Default::default()
+        },
         campfire_kit::testing::crypto(),
         campfire_kit::testing::frozen_clock(),
         (),

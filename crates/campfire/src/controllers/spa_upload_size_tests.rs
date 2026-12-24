@@ -2,7 +2,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use super::api_tests::{app, get, json_body};
-use crate::controllers::presenters::test_support::{ALL_TALK, DAVID, KEVIN, Req};
+use crate::controllers::presenters::test_support::{ALL_TALK, BENDER_KEY, DAVID, KEVIN, Req};
 
 const MB: i64 = 1024 * 1024;
 
@@ -191,25 +191,31 @@ async fn upload_size_http2_rejects_a_101_mb_put_without_content_length() {
 }
 
 #[tokio::test]
-async fn upload_size_multipart_enforces_icon_and_branding_limits_before_staging() {
+async fn upload_size_multipart_enforces_icon_and_default_limits_before_staging() {
     use axum::body::Body;
     use futures_util::StreamExt;
     use tower::ServiceExt;
     let a = app(true).await.expect("restored default seed");
     let mut david = a.sign_in(DAVID).await;
     let csrf = david.authenticity_token().await;
-    for (field, limit) in [
-        ("workspace_icon[image]", 256 * 1024),
-        ("account[logo]", 10 * MB),
-        ("account[banner]", 10 * MB),
+    // A small form is received whole before it's parsed; a larger one is refused as it arrives.
+    for (field, limit, unfinished) in [
+        ("workspace_icon[image]", 256 * 1024, false),
+        ("account[logo]", 2 * MB, true),
+        ("account[banner]", 2 * MB, true),
     ] {
         let prefix = bytes::Bytes::from(format!(
             "--B\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"large.png\"\r\nContent-Type: image/png\r\n\r\n"
         ));
         let chunks = std::iter::once(prefix)
             .chain((0..(limit / 1024 + 1)).map(|_| bytes::Bytes::from_static(&[0; 1024])));
-        let stream = futures_util::stream::iter(chunks.map(Ok::<_, std::io::Error>))
-            .chain(futures_util::stream::pending());
+        let stream = futures_util::stream::iter(chunks.map(Ok::<_, std::io::Error>));
+        let stream = if unfinished {
+            stream.chain(futures_util::stream::pending()).boxed()
+        } else {
+            let end = bytes::Bytes::from_static(b"\r\n--B--\r\n");
+            stream.chain(futures_util::stream::iter([Ok(end)])).boxed()
+        };
         let request = axum::http::Request::builder()
             .method(Method::POST)
             .uri("/account")
@@ -279,8 +285,6 @@ async fn upload_size_multipart_stops_reading_each_attachment_at_the_workspace_li
         })
         .await
         .unwrap();
-    let mut david = a.sign_in(DAVID).await;
-    let csrf = david.authenticity_token().await;
     for field in [
         "message[attachment]",
         "attachment",
@@ -300,10 +304,8 @@ async fn upload_size_multipart_stops_reading_each_attachment_at_the_workspace_li
         }));
         let request = axum::http::Request::builder()
             .method(Method::POST)
-            .uri(format!("/rooms/{ALL_TALK}/messages"))
+            .uri(format!("/rooms/{ALL_TALK}/{BENDER_KEY}/messages"))
             .header("host", "campfire.test")
-            .header("cookie", david.cookie_header())
-            .header("x-csrf-token", &csrf)
             .header("content-type", "multipart/form-data; boundary=B")
             .body(Body::from_stream(stream))
             .unwrap();

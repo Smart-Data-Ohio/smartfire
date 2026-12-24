@@ -443,6 +443,11 @@ impl Account {
         AccountSettings::from_column(self.settings_json.as_deref())
     }
 
+    /// Whether `code` is the workspace's join code or its vanity slug.
+    pub fn accepts_join_code(&self, code: &str) -> bool {
+        code == self.join_code || self.settings().vanity_slug() == Some(code)
+    }
+
     /// `Account.create!(name:)`: a fresh join code, and the settings defaults written out.
     pub fn create(tx: &mut Tx<'_>, name: &str) -> Result<Self> {
         let now = tx.now();

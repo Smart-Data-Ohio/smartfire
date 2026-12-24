@@ -161,7 +161,7 @@ impl Ctx {
             let body = body
                 .into_inner()
                 .map_err(|error| Error::internal(anyhow::anyhow!(error.to_string())))?;
-            self.unread_body = crate::body::validate_unparsed(body, Some(limit))
+            self.unread_body = crate::body::validate_unparsed(body, limit)
                 .await
                 .map_err(|error| Error::Status(error.status()))?;
             self.defer_spooled_params();

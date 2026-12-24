@@ -20,6 +20,22 @@ pub enum Authentication {
     Unavailable,
 }
 
+/// The largest payload GitHub delivers.
+pub const MAX_PAYLOAD_BYTES: usize = 25 * 1024 * 1024;
+
+/// Whether a delivery's headers could authenticate it, before its body is read.
+pub fn well_formed(signature: Option<&str>, guid: &str) -> bool {
+    !blank(guid)
+        && signature
+            .and_then(|signature| signature.strip_prefix("sha256="))
+            .is_some_and(|hex| {
+                hex.len() == 64
+                    && hex
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            })
+}
+
 pub fn authenticate(
     secret: Option<&str>,
     signature: Option<&str>,
@@ -29,7 +45,9 @@ pub fn authenticate(
     let Some(secret) = secret.filter(|secret| !blank(secret)) else {
         return Authentication::Unavailable;
     };
-    if !rails_compat::webhook::verify_github_signature(secret, raw, signature) || blank(guid) {
+    if !well_formed(signature, guid)
+        || !rails_compat::webhook::verify_github_signature(secret, raw, signature)
+    {
         return Authentication::Unauthorized;
     }
     Authentication::Accepted

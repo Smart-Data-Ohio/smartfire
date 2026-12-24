@@ -147,6 +147,39 @@ async fn webhook_security_authenticates_exact_raw_bytes_and_lowercase_prefix() {
 }
 
 #[tokio::test]
+async fn webhook_deliveries_have_githubs_size_limit() {
+    use crate::integrations::github::webhooks::MAX_PAYLOAD_BYTES;
+
+    let app = Fresh::new(Some("fixture-webhook-secret")).await;
+    let largest = " ".repeat(MAX_PAYLOAD_BYTES);
+    let signed = signature("fixture-webhook-secret", &largest);
+    let post = async |body: &str, signature: Option<&str>, guid: Option<&str>| {
+        app.post(body, signature, guid, Some("ping")).await.0
+    };
+    assert_eq!(
+        post(&largest, Some(&signed), Some("largest")).await,
+        StatusCode::OK
+    );
+    let larger = format!("{largest} ");
+    let resigned = signature("fixture-webhook-secret", &larger);
+    assert_eq!(
+        post(&larger, Some(&resigned), Some("larger")).await,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    // A delivery that can't be authenticated isn't read that far.
+    for (signature, guid) in [
+        (None, Some("unsigned")),
+        (Some("sha256=deadbeef"), Some("short")),
+        (Some(signed.as_str()), None),
+    ] {
+        assert_eq!(
+            post(&largest, signature, guid).await,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+    }
+}
+
+#[tokio::test]
 async fn webhook_security_requires_a_nonblank_delivery_guid() {
     let app = Fresh::new(Some("fixture-webhook-secret")).await;
     let signed = signature("fixture-webhook-secret", "{}");

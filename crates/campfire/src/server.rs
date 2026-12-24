@@ -26,6 +26,7 @@ use crate::{channels, controllers, jobs};
 use crate::app::{App, AppState};
 use crate::controllers::presenters::agent_payload::StateExt as _;
 
+mod body_limits;
 pub(crate) mod json_params;
 
 /// A booted app: its state, the HTTP service, and the job runner (with the periodic loops).
@@ -455,10 +456,10 @@ fn router(app: &App, kit: Kit) -> Router {
         .route("/{*path}", dispatch())
         .layer(axum::middleware::from_fn(public_files));
     // config.ru: `use Rack::Deflater` around the whole app.
-    campfire_kit::app(routes, kit)
+    campfire_kit::app(routes, kit.clone())
         .layer(axum::middleware::from_fn_with_state(
-            app.clone(),
-            campfire_runtime::active_storage::limit_multipart_uploads,
+            kit,
+            body_limits::set_body_limits,
         ))
         .layer(axum::middleware::from_fn(campfire_kit::deflater::deflater))
 }

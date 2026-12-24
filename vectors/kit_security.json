@@ -2696,8 +2696,8 @@
         429
       ],
       "seventeen_mib_statuses": {
-        "application/csp-report": 204,
-        "application/json": 204
+        "application/csp-report": 413,
+        "application/json": 413
       }
     }
   },

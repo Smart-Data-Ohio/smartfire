@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use axum::http::{HeaderName, HeaderValue};
 
+use crate::body::{DEFAULT_BODY_LIMIT, RequestBodyLimit};
 use crate::clock::SharedClock;
 use crate::crypto::SharedCrypto;
 use crate::csp::ContentSecurityPolicy;
@@ -30,7 +31,9 @@ pub struct KitConfig {
     pub content_security_policy: Option<Arc<ContentSecurityPolicy>>,
     /// `public/404.html`, `422.html`, `500.html`, ... (`ActionDispatch::PublicExceptions`).
     pub error_pages: ErrorPages,
-    /// Largest request body accepted; `None` is unlimited, like Puma.
+    /// Largest body accepted from a request without a [`RequestBodyLimit`] of its own.
+    pub default_body_bytes: usize,
+    /// Largest body accepted from any request; `None` leaves only the limits above.
     pub max_body_bytes: Option<usize>,
     /// Per-request timeout (`408` when exceeded); `None` disables it.
     pub request_timeout: Option<Duration>,
@@ -47,6 +50,7 @@ impl Default for KitConfig {
             default_headers: rails_default_headers(),
             content_security_policy: None,
             error_pages: ErrorPages::default(),
+            default_body_bytes: DEFAULT_BODY_LIMIT,
             max_body_bytes: None,
             request_timeout: None,
         }
@@ -130,6 +134,15 @@ impl Kit {
 
     pub fn config(&self) -> &KitConfig {
         &self.inner.config
+    }
+
+    /// The most of a request's body to read, given its extensions.
+    pub(crate) fn body_limit(&self, extensions: &axum::http::Extensions) -> usize {
+        let config = self.config();
+        let limit = extensions
+            .get::<RequestBodyLimit>()
+            .map_or(config.default_body_bytes, |limit| limit.0);
+        limit.min(config.max_body_bytes.unwrap_or(usize::MAX))
     }
 
     pub fn crypto(&self) -> &SharedCrypto {
