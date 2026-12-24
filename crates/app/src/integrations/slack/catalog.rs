@@ -646,7 +646,9 @@ pub fn peers(
     directory: &[SlackWorkspaceProfile],
     eligible: &[User],
 ) -> Result<HashMap<String, campfire_api_types::SlackCatalogPeer>> {
-    use campfire_db::user::email_addresses::{ExternalEmailMatch, match_external_addresses};
+    use campfire_db::user::email_addresses::{
+        EmailAddress, ExternalEmailMatch, match_external_addresses,
+    };
 
     let users_by_id: HashMap<_, _> = eligible.iter().map(|user| (user.id, user)).collect();
     let directory: HashMap<_, _> = directory
@@ -698,26 +700,35 @@ pub fn peers(
             let mapped = if verified.is_none()
                 && let Some(uid) = users::mapped_id(conn, grant.slack_workspace_id, "user", id)?
                 && users_by_id.contains_key(&uid)
+                && users::identity_proven(conn, grant.slack_workspace_id, id, uid)?
             {
                 Some(uid)
             } else {
                 None
             };
-            let matched_email = || match emails.get(email.as_deref()?)? {
-                ExternalEmailMatch::Existing(users) => {
+            let matched_email = match email.as_deref().and_then(|email| emails.get_key_value(email))
+            {
+                Some((address, ExternalEmailMatch::Existing(users))) => {
                     let mut ids = users
                         .iter()
                         .filter(|user| users_by_id.contains_key(&user.id))
                         .map(|user| user.id);
-                    let first = ids.next()?;
-                    ids.all(|other| other == first).then_some(first)
+                    match ids.next() {
+                        Some(first)
+                            if ids.all(|other| other == first)
+                                && EmailAddress::ownership_proven(conn, first, address)? =>
+                        {
+                            Some(first)
+                        }
+                        _ => None,
+                    }
                 }
-                ExternalEmailMatch::Taken => None,
+                _ => None,
             };
             let suggestion = verified
                 .or(mapped)
                 .map(|id| (id, "verified"))
-                .or_else(|| matched_email().map(|id| (id, "email")))
+                .or(matched_email.map(|id| (id, "email")))
                 .or_else(|| {
                     names
                         .get(&super::payload::downcase(&cached?.display_name))

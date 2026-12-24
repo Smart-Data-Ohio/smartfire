@@ -272,7 +272,7 @@ async fn slack_review_email_matching_keeps_sqlite_lower_and_ruby_downcase() {
         db.write(move |tx| {
             // Use Rails-recorded ids to compare the actual mapping and placeholder row.
             review_owner_id(tx)?;
-            tx.conn().execute("INSERT INTO users(id,name,email_address,created_at,updated_at) VALUES(812,'Existing',?,?,?)",params![case["existing"].as_str().unwrap(),tx.now(),tx.now()])?;
+            tx.conn().execute("INSERT INTO users(id,name,email_address,google_email_link_allowed,created_at,updated_at) VALUES(812,'Existing',?,1,?,?)",params![case["existing"].as_str().unwrap(),tx.now(),tx.now()])?;
             let members = json!([{"id":"UREVIEW","name":"Incoming","profile":{"email":case["incoming"]}}]);
             if case["smartfire_email_in_use"] == true {
                 for dry in [true, false] {
@@ -425,6 +425,153 @@ async fn slack_import_maps_a_confirmed_secondary_to_the_existing_user() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         assert_eq!(record, (user.id, false));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+fn member_with_address(tx: &Tx<'_>, id: i64, name: &str, address: &str) -> Result<()> {
+    tx.conn().execute(
+        "INSERT INTO users (id,name,email_address,created_at,updated_at) VALUES (?,?,?,?,?)",
+        params![id, name, address, tx.now(), tx.now()],
+    )?;
+    Ok(())
+}
+
+fn connect_to_slack(tx: &Tx<'_>, user: i64, slack_id: &str) -> Result<()> {
+    tx.conn().execute(
+        "INSERT INTO slack_connections (slack_workspace_id,user_id,slack_user_id,access_token,created_at,updated_at)
+         VALUES (1,?,?,'token',?,?)",
+        params![user, slack_id, tx.now(), tx.now()],
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn slack_import_matches_only_addresses_known_to_belong_to_the_member() {
+    let (db, _, _dir) = setup().await;
+    let job = start(&db).await;
+    let run = run(&db, job).await;
+    db.write(move |tx| {
+        for (id, name) in [
+            (10, "typed"),
+            (11, "google"),
+            (12, "allowed"),
+            (13, "changed"),
+            (14, "connected"),
+        ] {
+            member_with_address(tx, id, name, &format!("{name}@example.test"))?;
+        }
+        tx.conn().execute(
+            "INSERT INTO google_identities (user_id,subject,email,created_at,updated_at)
+             VALUES (11,'subject','google@example.test',?1,?1)",
+            [tx.now()],
+        )?;
+        tx.conn().execute(
+            "UPDATE users SET google_email_link_allowed=1 WHERE id IN (12, 13)",
+            [],
+        )?;
+        tx.conn().execute(
+            "UPDATE users SET email_self_changed_at=? WHERE id=13",
+            [tx.now()],
+        )?;
+        connect_to_slack(tx, 14, "UCONNECTED")?;
+        let page: Value = ["typed", "google", "allowed", "changed", "connected"]
+            .iter()
+            .map(|name| {
+                json!({"id":format!("U{}", name.to_uppercase()),"profile":{
+                    "real_name":name,"email":format!("{name}@example.test")
+                }})
+            })
+            .collect::<Vec<_>>()
+            .into();
+        let expected = json!({"matched":3,"placeholders":2,"deactivated":0,"bots":0,"total":5});
+        let domains = ["example.test".to_owned()].into();
+        assert_eq!(map_page(tx, &run, &page, true, &domains)?, expected);
+        assert_eq!(map_page(tx, &run, &page, false, &domains)?, expected);
+
+        for (key, member) in [("UGOOGLE", 11), ("UALLOWED", 12), ("UCONNECTED", 14)] {
+            assert_eq!(mapped_id(tx.conn(), 1, "user", key)?, Some(member), "{key}");
+        }
+        for (key, member) in [("UTYPED", 10), ("UCHANGED", 13)] {
+            let id = mapped_id(tx.conn(), 1, "user", key)?.unwrap();
+            assert_ne!(id, member);
+            let placeholder = campfire_db::User::find(tx.conn(), id)?;
+            assert!(placeholder.is_active());
+            assert_eq!(placeholder.email_address, None);
+            assert!(
+                campfire_db::user::slack_placeholder::is_unclaimed_slack_placeholder(
+                    tx.conn(),
+                    id
+                )?,
+                "{key} can still be claimed"
+            );
+            let issues: i64 = tx.conn().query_row(
+                "SELECT count(*) FROM slack_import_issues WHERE slack_ref=?",
+                [format!("user:{key}")],
+                |row| row.get(0),
+            )?;
+            assert_eq!(issues, 1);
+        }
+        let repeated = map_page(tx, &run, &page, false, &domains)?;
+        assert_eq!(repeated["total"], 0);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn slack_suggestions_use_only_addresses_known_to_belong_to_the_member() {
+    use campfire_app::integrations::slack::catalog;
+    use campfire_db::models::slack::SlackConnection;
+    use campfire_db::models::slack_catalog::SlackWorkspaceProfile;
+
+    let (db, _, _dir) = setup().await;
+    let job = start(&db).await;
+    let run = run(&db, job).await;
+    db.write(move |tx| {
+        member_with_address(tx, 10, "Typed", "typed@example.test")?;
+        member_with_address(tx, 11, "Allowed", "allowed@example.test")?;
+        member_with_address(tx, 12, "Mapped", "mapped@example.test")?;
+        member_with_address(tx, 13, "Imported", "imported@example.test")?;
+        tx.conn().execute(
+            "UPDATE users SET google_email_link_allowed=1 WHERE id=11",
+            [],
+        )?;
+        record(tx, &run, "user", "UMAPPED", "User", 12, false)?;
+        record(tx, &run, "user", "UIMPORTED", "User", 13, true)?;
+        // The imported account has since been claimed.
+        tx.conn().execute(
+            "UPDATE users SET password_digest='digest' WHERE id=13",
+            [],
+        )?;
+        let directory: Vec<_> = ["typed", "allowed", "mapped", "imported"]
+            .iter()
+            .map(|name| SlackWorkspaceProfile {
+                slack_user_id: format!("U{}", name.to_uppercase()),
+                display_name: format!("{name} in Slack"),
+                email: Some(format!("{name}@example.test")),
+                is_bot: false,
+                is_deleted: false,
+            })
+            .collect();
+        let ids: HashSet<&str> = directory
+            .iter()
+            .map(|user| user.slack_user_id.as_str())
+            .collect();
+        let grant = SlackConnection::find(tx.conn(), 1)?.unwrap();
+        let eligible = catalog::human_users(tx.conn())?;
+        let peers = catalog::peers(tx.conn(), &grant, &ids, &directory, &eligible)?;
+        let suggested = |id: &str| {
+            let peer = &peers[id];
+            (peer.suggested_user_id, peer.match_source.clone())
+        };
+        assert_eq!(suggested("UTYPED"), (None, None));
+        assert_eq!(suggested("UMAPPED"), (None, None));
+        assert_eq!(suggested("UALLOWED"), (Some(11), Some("email".into())));
+        assert_eq!(suggested("UIMPORTED"), (Some(13), Some("verified".into())));
         Ok(())
     })
     .await
