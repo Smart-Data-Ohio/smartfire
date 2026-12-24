@@ -2,7 +2,7 @@
 //! Smartfire's expected Undo and reimport rows reflect placeholder retention in kept rooms.
 use super::client::tests::fake;
 use super::jobs::tests::setup_sequence;
-use super::store::tests::{import, routes};
+use super::store::tests::{import, routes, save_directory};
 use super::undoer::tests::undo;
 use campfire_db::Database;
 use campfire_db::models::slack_import::{Kind, Mode, NewImport, SlackImport};
@@ -194,6 +194,15 @@ async fn compare_sequence(personal: bool, path: &'static str) {
         snapshot(&db, oracle["json_columns"].clone()).await,
         oracle["initial"]
     );
+    let workspace = oracle["initial"]["slack_workspaces"][0]["id"]
+        .as_i64()
+        .unwrap();
+    db.write(move |tx| {
+        let users: Value = serde_json::from_str(include_str!("fixtures/users.json")).unwrap();
+        save_directory(tx, workspace, &users["members"])
+    })
+    .await
+    .unwrap();
     let (_server, network) = fake(routes(personal)).await;
     let options = oracle["imported"]["slack_imports"][0]["options"].clone();
     let id = create(&db, personal, options).await;

@@ -111,7 +111,10 @@ async fn slack_ordering_membership_alias_uses_last_rails_hash_entry() {
     db.write(move |tx| {
         let alice = User::create(tx, campfire_db::NewUser { name: "Alice".into(), ..Default::default() })?;
         let other = User::create(tx, campfire_db::NewUser { name: "alice".into(), ..Default::default() })?;
-        let users = [("UZ".to_owned(), alice.clone()), ("UA".to_owned(), alice), ("UB".to_owned(), other)].into_iter().collect();
+        let users = [("UZ".to_owned(), alice.clone()), ("UA".to_owned(), alice), ("UB".to_owned(), other)].into_iter().collect::<IndexMap<_, _>>();
+        for (key, user) in &users {
+            users::record(tx, &run, "user", key, "User", user.id, true)?;
+        }
         resolve(tx, &run, &json!({"id":"CALIAS","name":"alias","is_private":true}),
             oracle["alias_keys"].as_array().unwrap(), &users, false)?;
         let mut stmt = tx.conn().prepare("SELECT slack_key FROM slack_import_records WHERE slack_kind='membership' ORDER BY slack_key")?;
@@ -291,8 +294,20 @@ async fn slack_conversations_directs_reuse_member_sets_import_self_and_skip_slac
             },
         )?;
         let owner = User::find(tx.conn(), 1)?;
+        let peer_id = peer.id;
         let users: IndexMap<_, _> = [("UOWNER".into(), owner), ("UPEER".into(), peer)].into();
         let members = vec![json!("UOWNER"), json!("UPEER")];
+        let unconfirmed = resolve(
+            tx,
+            &run,
+            &json!({"id":"D1","is_im":true}),
+            &members,
+            &users,
+            false,
+        )?;
+        assert_eq!(unconfirmed.reason, Some("DM peer is not confirmed"));
+        assert!(Room::find_direct_for(tx.conn(), &[1, peer_id])?.is_none());
+        users::record(tx, &run, "user", "UPEER", "User", peer_id, true)?;
         let first = resolve(
             tx,
             &run,

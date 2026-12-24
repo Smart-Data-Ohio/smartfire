@@ -68,6 +68,10 @@ An address typed at sign-up or on the profile page isn't enough. The import then
 
 In workspace channel imports, active Slack humans without a Smartfire account become claimable placeholders with their Slack email address. They claim the account by signing in with Google using the same email address (when the domain is allowlisted for Google sign-in), or an administrator can send them the transfer link from their profile. Deleted Slack users, guests, and bots become deactivated authors whose names stay on the history but who cannot sign in.
 
+Matches from earlier imports are kept, so nobody's imported history is split between two authors. Access to rooms is stricter: an import adds a matched member to a private channel's room only if Smartfire can confirm the match at that moment, by the rules above. If it can't, but someone else has connected that Slack account, the import adds them instead. Rooms open to everyone aren't affected, and nobody loses access they already have.
+
+The run lists each person it left out in one warning, with the channels. An administrator can add them to the room by hand, or they can connect Slack and you can import the channel again into the same room. That import adds the people an earlier one left out if they are still in the Slack channel. It doesn't bring back anyone who was removed from the room after joining it.
+
 If your Slack account uses a different email address than your Smartfire account, add your Slack email under **Profile > Email addresses** and confirm the link in your inbox. Future imports match that email to your account. If an earlier channel import created an unclaimed placeholder for you, confirming the address or connecting Slack transfers the placeholder's history and memberships to your account. If another import or undo is active, wait for it to finish, then confirm again or start your import.
 
 ## Undo and cleanup

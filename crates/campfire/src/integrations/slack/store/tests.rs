@@ -922,3 +922,35 @@ async fn slack_file_only_parents_are_anchored_only_for_importable_replies() {
     .await
     .unwrap();
 }
+
+/// The directory a catalog scan saved a while before the import.
+pub(crate) fn save_directory(
+    tx: &campfire_db::Tx<'_>,
+    workspace: i64,
+    members: &Value,
+) -> campfire_db::Result<()> {
+    let scanned = tx.now().ago(jiff::SignedDuration::from_hours(1));
+    for member in members.as_array().unwrap() {
+        tx.conn().execute(
+            "INSERT INTO slack_workspace_users
+             (slack_workspace_id,slack_user_id,display_name,email,is_bot,is_deleted,raw_json,synced_at)
+             VALUES (?,?,?,?,?,?,?,?)",
+            rusqlite::params![
+                workspace,
+                member["id"].as_str(),
+                "Slack user",
+                member["profile"]["email"].as_str(),
+                member["is_bot"] == true,
+                member["deleted"] == true,
+                member.to_string(),
+                scanned,
+            ],
+        )?;
+    }
+    // Rails had no such table, and the recorded rows include every table's sequence.
+    tx.conn().execute(
+        "DELETE FROM sqlite_sequence WHERE name='slack_workspace_users'",
+        [],
+    )?;
+    Ok(())
+}

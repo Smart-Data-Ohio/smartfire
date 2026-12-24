@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::sql::{query_all, query_one};
-use crate::{Error, Errors, Event, Job, Result, Timestamp, Tx};
+use crate::{CachedStatements, Error, Errors, Event, Job, Result, Timestamp, Tx};
 
 pub const STALE_HEARTBEAT: SignedDuration = SignedDuration::from_secs(300);
 pub const ISSUE_CAP: i64 = 1000;
@@ -507,4 +507,21 @@ fn require_transaction(tx: &Tx<'_>) -> Result<()> {
             "Slack import mutations require a transaction".into(),
         ))
     }
+}
+
+/// Someone who was in a room and left it no longer waits for an import to add them to it.
+pub(crate) fn forget_left_out(conn: &Connection, room_id: i64, user_id: i64) -> Result<()> {
+    conn.execute_cached(
+        "DELETE FROM slack_import_records AS r
+         WHERE record_type='Room' AND record_id=?1 AND slack_kind='left_out_member'
+           AND substr(slack_key, instr(slack_key, ':') + 1) IN (
+             SELECT slack_key FROM slack_import_records
+             WHERE record_type='User' AND record_id=?2 AND slack_kind='user'
+               AND slack_workspace_id=r.slack_workspace_id
+             UNION ALL
+             SELECT slack_user_id FROM slack_connections
+             WHERE user_id=?2 AND slack_workspace_id=r.slack_workspace_id)",
+        [room_id, user_id],
+    )?;
+    Ok(())
 }
