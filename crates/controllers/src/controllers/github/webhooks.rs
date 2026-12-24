@@ -9,12 +9,15 @@ pub async fn create(c: &mut Ctx) -> Result {
     if app.config.github_webhook_secret.is_none() {
         return Ok(c.head(StatusCode::SERVICE_UNAVAILABLE));
     }
-    let raw = c.read_body(usize::MAX).await;
     let guid = c
         .request
         .header("X-GitHub-Delivery")
         .unwrap_or("")
         .to_owned();
+    if !webhooks::well_formed(c.request.header("X-Hub-Signature-256"), &guid) {
+        return Ok(c.head(StatusCode::UNAUTHORIZED));
+    }
+    let raw = c.read_body(webhooks::MAX_PAYLOAD_BYTES).await;
     match webhooks::authenticate(
         app.config.github_webhook_secret.as_deref(),
         c.request.header("X-Hub-Signature-256"),
