@@ -1003,6 +1003,8 @@ impl TreeSink for Sink {
 
     fn add_attrs_if_missing(&self, target: &NodeId, attrs: Vec<Attribute>) {
         if let Some(e) = self.dom.borrow_mut().element_mut(*target) {
+            // The root takes the attributes of every <html> tag, however many it already has
+            self.add_work(e.attrs.len() * attrs.len());
             for a in attrs {
                 if !e.attrs.iter().any(|existing| existing.name == a.name) {
                     e.attrs.push(Attr {
@@ -1147,6 +1149,20 @@ mod tests {
         let long_value = format!("<p><b title={}>", "x".repeat(50_000));
         let copied = format!("{long_value}</p>{}", "<p>x</p>".repeat(2_000));
         assert_eq!(parse_error(&copied), Some(ParseError::TooComplex));
+    }
+
+    #[test]
+    fn stops_when_the_root_collects_too_many_attributes() {
+        let html = |tags: usize| -> String {
+            (0..tags)
+                .map(|tag| {
+                    let names: String = (0..300).map(|n| format!(" a{tag}-{n}")).collect();
+                    format!("<html{names}>")
+                })
+                .collect()
+        };
+        assert_eq!(parse_error(&html(2)), None);
+        assert_eq!(parse_error(&html(100)), Some(ParseError::TooComplex));
     }
 
     #[test]
