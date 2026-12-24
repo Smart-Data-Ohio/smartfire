@@ -243,6 +243,21 @@ async fn administrators_can_send_templates_larger_than_the_default_body() {
             let refused = other.write(request(DEFAULT_BODY_LIMIT + 1)).await;
             assert_eq!(refused.status, TOO_LARGE, "{path}");
         }
+        // Neither can he once banned, or before finishing two-step verification.
+        for change in [
+            format!("UPDATE users SET status=2 WHERE id={DAVID}"),
+            format!(
+                "UPDATE users SET status=0 WHERE id={DAVID};
+                 UPDATE sessions SET two_factor_verified_at=NULL WHERE user_id={DAVID}"
+            ),
+        ] {
+            app.db()
+                .write(move |tx| Ok(tx.conn().execute_batch(&change)?))
+                .await
+                .unwrap();
+            let refused = david.write(request(DEFAULT_BODY_LIMIT + 1)).await;
+            assert_eq!(refused.status, TOO_LARGE, "{path}");
+        }
     }
 }
 

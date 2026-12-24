@@ -295,6 +295,21 @@ async fn mcp(app: &TestApp, token: &str) -> Reply {
         )
         .await
 }
+#[tokio::test]
+async fn oauth_tokens_do_not_raise_the_body_limit_of_other_agent_routes() {
+    let f = fixture(metadata()).await;
+    let pair = tokens(&f).await;
+    let token = pair["access_token"].as_str().unwrap();
+    let file = vec![b'x'; campfire_kit::body::DEFAULT_BODY_LIMIT + 1];
+    let request = Req::new(Method::POST, "/rooms/1/agents/messages")
+        .header("authorization", &["Bearer", token].join(" "))
+        .multipart(
+            &[],
+            ("message[attachment]", "large.txt", "text/plain", &file),
+        );
+    let reply = f.app.anonymous().send(request).await;
+    assert_eq!(reply.status.as_u16(), 413, "{}", reply.text());
+}
 fn invalid(reply: Reply) {
     assert_eq!(reply.status.as_u16(), 400, "{}", reply.text());
     assert_eq!(reply.json()["error"], "invalid_grant");

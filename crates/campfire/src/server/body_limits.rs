@@ -267,8 +267,11 @@ impl Head {
             let Some(session) = Session::find_by_token(conn, &token)? else {
                 return Ok(None);
             };
-            Ok(User::find_by_id(conn, session.user_id)?
-                .filter(|user| !concerns::session_expired(&session, user, timeout, now)))
+            Ok(User::find_by_id(conn, session.user_id)?.filter(|user| {
+                user.is_active()
+                    && (!user.requires_two_factor() || session.two_factor_verified())
+                    && !concerns::session_expired(&session, user, timeout, now)
+            }))
         })
         .await
     }
@@ -282,7 +285,9 @@ impl Head {
         let app_url = self.app.db.env().default_url_origin.clone();
         let now = self.now();
         self.read(move |conn| {
-            Ok(agent_access::verify_identity(conn, &secret, now, &app_url)?.is_some())
+            // OAuth tokens are only for `/agents/mcp`, which reads its own body.
+            Ok(agent_access::verify_identity(conn, &secret, now, &app_url)?
+                .is_some_and(|identity| !identity.oauth))
         })
         .await
     }

@@ -912,16 +912,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn files_without_a_limit_of_their_own_get_the_default() {
+    async fn files_get_the_smaller_of_the_default_and_their_own_limit() {
         let limits = MultipartFileLimits {
             default: Some(4),
-            fields: vec![("wide".into(), 8)],
+            fields: vec![("wide".into(), 8), ("narrow".into(), 2)],
         };
         for (name, size, accepted) in [
             ("any", 4, true),
             ("any", 5, false),
-            ("wide", 8, true),
-            ("a[wide]", 9, false),
+            ("wide", 4, true),
+            ("wide", 5, false),
+            ("a[wide]", 5, false),
+            ("narrow", 2, true),
+            ("narrow", 3, false),
+            ("a[narrow]", 3, false),
         ] {
             let part = format!("Content-Disposition: form-data; name=\"{name}\"; filename=\"f\"");
             let body = multipart_body("B", &[(&part, &"x".repeat(size))]);
