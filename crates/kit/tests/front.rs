@@ -605,15 +605,19 @@ async fn read_reply(stream: &mut TcpStream) -> std::io::Result<Reply> {
             let reply = parse(&raw);
             let length: usize = reply.get("content-length").unwrap().parse().unwrap();
             if n == 0 || reply.body.len() >= length {
+                assert_eq!(reply.body.len(), length, "one whole reply");
                 return Ok(reply);
             }
         }
     }
 }
 
-/// An app that answers without reading the body.
+/// An app that answers without reading the body, which it lets go of a little earlier.
 fn refusing_app() -> Router {
-    let refuse = || async { (axum::http::StatusCode::UNAUTHORIZED, "no") };
+    let refuse = || async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        (axum::http::StatusCode::UNAUTHORIZED, "no")
+    };
     let size = |body: axum::body::Bytes| async move { body.len().to_string() };
     Router::new()
         .route("/refuse", post(refuse))
@@ -719,8 +723,8 @@ async fn the_idle_timeout_waits_for_the_rest_of_an_answered_body() {
     let server = Server::start(&timeouts, refusing_app()).await;
     let mut stream = refused(server.http, "").await;
     for _ in 0..20 {
-        stream.write_all(&[b'x'; 50_000]).await.unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
+        stream.write_all(&[b'x'; 50_000]).await.unwrap();
     }
     let next = b"POST /refuse HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n";
     stream.write_all(next).await.unwrap();
