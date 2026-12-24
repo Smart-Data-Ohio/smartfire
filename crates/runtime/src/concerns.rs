@@ -56,7 +56,9 @@ pub struct CurrentAgent {
 }
 
 use campfire_db::models::agent_access;
-use campfire_db::{Ban, Membership, NewSession, PasswordDigest, Room, Session, User};
+use campfire_db::{
+    Ban, Membership, NewSession, PasswordDigest, PushSubscription, Room, Session, User,
+};
 use campfire_kit::{Cookie, Ctx, Error, Result, SameSite, StatusCode, halt};
 
 use crate::app::AppCtx;
@@ -1286,13 +1288,17 @@ fn set_authentication_cookie(c: &mut Ctx, session: &Session) -> Result<()> {
     c.cookies.set_signed("session_token", cookie)
 }
 
-/// `terminate_current_session`: destroy the session, reset the Rails session, drop the cookie,
-/// and disconnect the user's sockets (`reset_remote_connections`, errors only logged).
+/// `terminate_current_session`: destroy the session with the push subscriptions it enrolled,
+/// reset the Rails session, drop the cookie, and disconnect the user's sockets
+/// (`reset_remote_connections`, errors only logged).
 pub async fn terminate_current_session(c: &mut Ctx) -> Result<()> {
     if let Some(session) = current_session(c).cloned() {
         c.app()
             .db
-            .write(move |tx| session.destroy(tx))
+            .write(move |tx| {
+                session.destroy(tx)?;
+                PushSubscription::destroy_enrolled_by(tx, session.id, None)
+            })
             .await
             .map_err(Error::internal)?;
     }

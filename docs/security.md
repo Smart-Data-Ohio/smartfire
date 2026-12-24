@@ -119,8 +119,10 @@ all end the member's other sessions, push subscriptions, and open sign-in links
 in the same change. The browser making the change names its own push endpoint
 (`push_subscription_endpoint`) and keeps its session and notifications; other
 devices sign in again and turn notifications on again. A push subscription
-doesn't record its session, so signing out one session removes the ones made
-while that session was in use. Notifications and account mail go only to active
+records the session that last enrolled it, so signing out one session removes
+exactly its own. One saved before sessions were recorded, or whose session has
+already ended, goes when it was made while the session being signed out was in
+use. Notifications and account mail go only to active
 members.
 
 Administrator sessions expire after 7 days idle (members never

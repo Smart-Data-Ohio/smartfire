@@ -31,6 +31,8 @@ pub struct PushSubscription {
     pub auth_key: Option<String>,
     pub user_agent: Option<String>,
     pub device_class: Option<DeviceClass>,
+    /// The session that last enrolled it; `None` for one saved before sessions were recorded.
+    pub session_id: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -98,6 +100,7 @@ impl PushSubscription {
             auth_key: row.get("auth_key")?,
             user_agent: row.get("user_agent")?,
             device_class: row.get("device_class")?,
+            session_id: row.get("session_id")?,
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,
         })
@@ -119,6 +122,7 @@ impl PushSubscription {
             auth_key: auth_key.map(Into::into),
             user_agent: user_agent.map(Into::into),
             device_class: None,
+            session_id: None,
             created_at: Timestamp::from_second(0),
             updated_at: Timestamp::from_second(0),
         }
@@ -203,8 +207,8 @@ impl PushSubscription {
         subscription.validate(resolve).into_result()?;
         let now = tx.now();
         let id: i64 = tx.conn().query_row_cached(
-            r#"INSERT INTO "push_subscriptions" ("auth_key", "created_at", "endpoint", "p256dh_key", "updated_at", "user_agent", "user_id", "device_class") VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING "id""#,
-            params![subscription.auth_key, now, subscription.endpoint, subscription.p256dh_key, now, subscription.user_agent, subscription.user_id, subscription.device_class],
+            r#"INSERT INTO "push_subscriptions" ("auth_key", "created_at", "endpoint", "p256dh_key", "updated_at", "user_agent", "user_id", "device_class", "session_id") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING "id""#,
+            params![subscription.auth_key, now, subscription.endpoint, subscription.p256dh_key, now, subscription.user_agent, subscription.user_id, subscription.device_class, subscription.session_id],
             |r| r.get(0),
         )?;
         Ok(Self {
@@ -215,19 +219,27 @@ impl PushSubscription {
         })
     }
 
-    /// Enrolled again, by the session that started at `signed_in_at`. A subscription older than
+    /// Enrolled again, by `session`, which it goes with from now on. A subscription older than
     /// that session counts as made now, for [`Self::destroy_for_session`].
     pub fn touch_for_device(
         &self,
         tx: &mut Tx<'_>,
         device_class: Option<DeviceClass>,
-        signed_in_at: Option<Timestamp>,
+        session: Option<&crate::Session>,
     ) -> Result<()> {
         tx.conn().execute_cached(
             "UPDATE push_subscriptions SET updated_at=?1, device_class=COALESCE(?2,device_class), \
+             session_id=COALESCE(?5,session_id), \
              created_at=CASE WHEN created_at < ?4 THEN ?1 ELSE created_at END \
-             WHERE id=?3 AND (?2 IS NULL OR device_class IS NOT ?2 OR created_at < ?4)",
-            params![tx.now(), device_class, self.id, signed_in_at],
+             WHERE id=?3 AND (?2 IS NULL OR device_class IS NOT ?2 OR created_at < ?4 \
+               OR session_id IS NOT COALESCE(?5,session_id))",
+            params![
+                tx.now(),
+                device_class,
+                self.id,
+                session.map(|session| session.created_at),
+                session.map(|session| session.id)
+            ],
         )?;
         Ok(())
     }
@@ -274,20 +286,35 @@ impl PushSubscription {
         )?)
     }
 
-    /// As [`Self::destroy_for_user`], for the subscriptions `session` may have registered. A
-    /// subscription doesn't name its session, so this takes every one made while the session was
-    /// in use: from its sign-in until its last recorded activity could next have moved.
+    /// As [`Self::destroy_for_user`], for the subscriptions `session` enrolled.
+    pub fn destroy_enrolled_by(
+        tx: &mut Tx<'_>,
+        session_id: i64,
+        kept_endpoint: Option<&str>,
+    ) -> Result<usize> {
+        Ok(tx.conn().execute_cached(
+            "DELETE FROM push_subscriptions WHERE session_id = ?1 AND (?2 IS NULL OR endpoint IS NOT ?2)",
+            params![session_id, kept_endpoint],
+        )?)
+    }
+
+    /// Delete what `session` enrolled, and what it may have: a subscription that names no session,
+    /// or one that ended, goes when it was made while this session was in use, from its sign-in
+    /// until its last recorded activity could next have moved. Returns how many of those uncertain
+    /// ones went, as they may be other devices'.
     pub fn destroy_for_session(
         tx: &mut Tx<'_>,
         session: &crate::Session,
         kept_endpoint: Option<&str>,
     ) -> Result<usize> {
+        Self::destroy_enrolled_by(tx, session.id, kept_endpoint)?;
         let until = session
             .last_active_at
             .since(super::session::ACTIVITY_REFRESH_RATE);
         Ok(tx.conn().execute_cached(
             "DELETE FROM push_subscriptions WHERE user_id = ?1 AND (?2 IS NULL OR endpoint IS NOT ?2) \
-             AND created_at >= ?3 AND created_at <= ?4",
+             AND created_at >= ?3 AND created_at <= ?4 \
+             AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.id = push_subscriptions.session_id)",
             params![session.user_id, kept_endpoint, session.created_at, until],
         )?)
     }
