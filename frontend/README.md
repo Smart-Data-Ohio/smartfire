@@ -107,8 +107,11 @@ python3 parity/bin/frozen-seeds restore
 cargo test -j 4 -p campfire url_contract_tests -- --nocapture
 ```
 
-CI runs the mock suite in three Frontend e2e shards. The first shard also runs
-production-preview tests, including the PWA checks. Ordinary Rust tests retain
+CI runs the mock suite in five Frontend e2e shards. Each shard runs two workers at once:
+`SMARTFIRE_E2E_WORKERS` sets how many (default 1), and every worker gets its own mock server on
+the ports from `SMARTFIRE_E2E_PORT` up. The first shard also runs the inline layout specs against
+the production build. The required `Frontend` check runs the production-preview tests, including
+the PWA checks. Ordinary Rust tests retain
 the URL contract, manifests, worker selection and response-header checks.
 The separate real-server SPA and PWA browser suites have been removed.
 Deploy verifies public auth pages and the enabled SPA's built offline shell and
