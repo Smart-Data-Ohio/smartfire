@@ -120,3 +120,39 @@ codegen-units = 1
 # CI restores this from its cache. See plans/build-speed-report.md.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 1
+
+# Key derivation, bcrypt and regexes at -O2 in dev/test builds: they dominate a test's app boot
+# when unoptimized. rails_compat is here because the generic crypto code is compiled into it.
+# CI optimizes every dependency instead (ci/cargo-config.toml).
+[profile.dev.package.aho-corasick]
+opt-level = 2
+
+[profile.dev.package.bcrypt]
+opt-level = 2
+
+[profile.dev.package.blowfish]
+opt-level = 2
+
+[profile.dev.package.digest]
+opt-level = 2
+
+[profile.dev.package.hmac]
+opt-level = 2
+
+[profile.dev.package.memchr]
+opt-level = 2
+
+[profile.dev.package.pbkdf2]
+opt-level = 2
+
+[profile.dev.package.regex-automata]
+opt-level = 2
+
+[profile.dev.package.sha1]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 2
+
+[profile.dev.package.rails_compat]
+opt-level = 2
