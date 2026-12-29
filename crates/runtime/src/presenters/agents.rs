@@ -143,7 +143,6 @@ pub fn budget_usage_line(
     let window = agent_posting::daily_window(now, zone.tz())?;
     [
         (Cap::Messages, agent.daily_message_cap, "messages"),
-        (Cap::BoardPosts, agent.daily_board_post_cap, "board posts"),
         (
             Cap::ExternalActions,
             agent.daily_external_action_cap,

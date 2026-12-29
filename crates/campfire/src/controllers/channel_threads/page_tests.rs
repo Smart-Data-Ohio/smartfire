@@ -55,29 +55,89 @@ async fn fixture() -> (TestApp, i64, Vec<i64>) {
     let app = TestApp::boot_with_test_clock(Arc::new(FrozenClock::new(SEED_NOW.parse().unwrap())))
         .await
         .unwrap();
-    let (parent, threads) = app.db().write(|tx| {
-        let parent = Message::create(tx, NewMessage { room_id: ALL_TALK, creator_id: DAVID,
-            markdown_source: Some("Page starter".into()), client_message_id: Some("pages-parent".into()), ..Default::default() })?;
-        let names = ["Pages <&> thread", "Empty thread", "Stale thread", "Closed thread", "Locked thread", "Work thread"];
-        let threads = names.iter().enumerate().map(|(index, name)| ChannelThread::create(tx, NewChannelThread {
-            room_id: ALL_TALK, creator_id: JASON, name: Some((*name).into()), parent_message_id: (index == 0).then_some(parent.id),
-            auto_archive_after_minutes: (index == 2).then_some(60), work_status: (index == 5).then_some("planned".into()), ..Default::default()
-        })).collect::<campfire_db::Result<Vec<_>>>()?;
-        let stale = tx.now().since(jiff::SignedDuration::from_hours(-2));
-        tx.conn().execute("UPDATE channel_threads SET last_activity_at = ? WHERE id = ?", (stale, threads[2].id))?;
-        tx.conn().execute("UPDATE channel_threads SET closed_at = ? WHERE id = ?", (tx.now(), threads[3].id))?;
-        tx.conn().execute("UPDATE channel_threads SET closed_at = ?, locked_at = ? WHERE id = ?", (tx.now(), tx.now(), threads[4].id))?;
-        tx.conn().execute("UPDATE channel_threads SET work_owner_id = ? WHERE id = ?", (DAVID, threads[5].id))?;
-        let ids = (0..45).map(|index| Message::create(tx, NewMessage { room_id: ALL_TALK, creator_id: JASON,
-            thread_id: Some(threads[0].id), markdown_source: Some(format!("Page reply {index}")),
-            client_message_id: Some(format!("pages-{index}")), ..Default::default() }).map(|message| message.id)).collect::<campfire_db::Result<Vec<_>>>()?;
-        assert_eq!(serde_json::json!(ids), oracle()["message_ids"]);
-        tx.conn().execute("UPDATE channel_threads SET last_activity_at = ?, closed_at = NULL WHERE id = ?", (stale, threads[2].id))?;
-        ThreadMembership::join(tx, threads[0].id, JASON)?;
-        tx.conn().execute("INSERT INTO work_thread_events (id, channel_thread_id, actor_id, event_type, from_status, to_status, to_owner_id, to_owner_name, metadata, created_at, updated_at) VALUES (?, ?, ?, 'work_assignment', 'planned', 'planned', ?, 'David', ?, ?, ?)",
-            (oracle()["work_event_id"].as_i64().unwrap(), threads[5].id, DAVID, DAVID, r#"{"note":"Assigned <&>"}"#, tx.now(), tx.now()))?;
-        Ok((parent.id, threads.into_iter().map(|thread| thread.id).collect::<Vec<_>>()))
-    }).await.unwrap();
+    let (parent, threads) = app
+        .db()
+        .write(|tx| {
+            let parent = Message::create(
+                tx,
+                NewMessage {
+                    room_id: ALL_TALK,
+                    creator_id: DAVID,
+                    markdown_source: Some("Page starter".into()),
+                    client_message_id: Some("pages-parent".into()),
+                    ..Default::default()
+                },
+            )?;
+            let names = [
+                "Pages <&> thread",
+                "Empty thread",
+                "Stale thread",
+                "Closed thread",
+                "Locked thread",
+                "Work thread",
+            ];
+            let threads = names
+                .iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    ChannelThread::create(
+                        tx,
+                        NewChannelThread {
+                            room_id: ALL_TALK,
+                            creator_id: JASON,
+                            name: Some((*name).into()),
+                            parent_message_id: (index == 0).then_some(parent.id),
+                            auto_archive_after_minutes: (index == 2).then_some(60),
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect::<campfire_db::Result<Vec<_>>>()?;
+            let stale = tx.now().since(jiff::SignedDuration::from_hours(-2));
+            tx.conn().execute(
+                "UPDATE channel_threads SET last_activity_at = ? WHERE id = ?",
+                (stale, threads[2].id),
+            )?;
+            tx.conn().execute(
+                "UPDATE channel_threads SET closed_at = ? WHERE id = ?",
+                (tx.now(), threads[3].id),
+            )?;
+            tx.conn().execute(
+                "UPDATE channel_threads SET closed_at = ?, locked_at = ? WHERE id = ?",
+                (tx.now(), tx.now(), threads[4].id),
+            )?;
+            let ids = (0..45)
+                .map(|index| {
+                    Message::create(
+                        tx,
+                        NewMessage {
+                            room_id: ALL_TALK,
+                            creator_id: JASON,
+                            thread_id: Some(threads[0].id),
+                            markdown_source: Some(format!("Page reply {index}")),
+                            client_message_id: Some(format!("pages-{index}")),
+                            ..Default::default()
+                        },
+                    )
+                    .map(|message| message.id)
+                })
+                .collect::<campfire_db::Result<Vec<_>>>()?;
+            assert_eq!(serde_json::json!(ids), oracle()["message_ids"]);
+            tx.conn().execute(
+                "UPDATE channel_threads SET last_activity_at = ?, closed_at = NULL WHERE id = ?",
+                (stale, threads[2].id),
+            )?;
+            ThreadMembership::join(tx, threads[0].id, JASON)?;
+            Ok((
+                parent.id,
+                threads
+                    .into_iter()
+                    .map(|thread| thread.id)
+                    .collect::<Vec<_>>(),
+            ))
+        })
+        .await
+        .unwrap();
     assert_eq!(parent, oracle()["parent_id"].as_i64().unwrap());
     assert_eq!(serde_json::json!(threads), oracle()["thread_ids"]);
     (app, parent, threads)

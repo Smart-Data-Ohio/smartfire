@@ -1,6 +1,5 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
-import { parseBoardSearch } from "../../lib/board-search.ts";
 import type { ThreadPermissions } from "../../store/model.ts";
 import { useStore } from "../../store/store.ts";
 import { THREAD_ACCESS_LOST } from "../../store/threads.ts";
@@ -12,13 +11,9 @@ import { Icon } from "../../ui/icons/icon.tsx";
 import { Menu, MenuItem, MenuSeparator } from "../../ui/menu.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
-import { PostWork } from "../boards/post-work.tsx";
 import { Composer } from "../composer/composer.tsx";
 import { PaneFrame, RoomName } from "../panes/pane-frame.tsx";
 import { PaneEmpty, PaneError } from "../panes/pane-states.tsx";
-import { HandoffArrival } from "../work/handoff-arrival.tsx";
-import { LinksArrival } from "../work/links-arrival.tsx";
-import { TrackAsWorkItem, WorkBar, WorkLive } from "../work/work-bar.tsx";
 import { PrivateTag, usePrivateThread } from "./private-thread.tsx";
 import {
   accessRights,
@@ -49,19 +44,6 @@ function autoArchiveLabel(minutes: number): string {
   return (
     AUTO_ARCHIVE_OPTIONS.find((option) => option.minutes === minutes)?.label ?? `${minutes} minutes`
   );
-}
-
-/** "thread", or "post" in a board, whose threads are posts. */
-type Noun = "thread" | "post";
-
-function useNoun(roomId: number): Noun {
-  return useStore((state) =>
-    state.rooms[roomId]?.detail?.room.kind === "board" ? "post" : "thread",
-  );
-}
-
-function capitalized(noun: Noun): string {
-  return noun === "post" ? "Post" : "Thread";
 }
 
 /** The absolute URL of a thread, for "Copy link". */
@@ -157,7 +139,6 @@ interface ThreadMenuProps {
   readonly roomId: number;
   readonly threadId: number;
   readonly permissions: ThreadPermissions | null;
-  readonly noun: Noun;
   readonly onRename: () => void;
   readonly onAutoArchive: () => void;
   readonly onDelete: () => void;
@@ -170,13 +151,12 @@ interface ThreadMenuProps {
 /**
  * Copy link and, in a private thread, its members and leaving it; then what the viewer's
  * permissions allow: rename, set how long an idle thread stays open, close or reopen, lock or
- * unlock, delete, and track as work.
+ * unlock and delete.
  */
 function ThreadMenu({
   roomId,
   threadId,
   permissions,
-  noun,
   onRename,
   onAutoArchive,
   onDelete,
@@ -198,28 +178,16 @@ function ThreadMenu({
   const canUnlock = permissions?.canUnlock === true && status === "locked";
 
   const canDelete = permissions?.canDelete === true;
-  const canConvert = permissions?.canConvertWork === true;
 
   const moderates =
-    permissions?.canRename === true ||
-    canClose ||
-    canReopen ||
-    canLock ||
-    canUnlock ||
-    canDelete ||
-    canConvert;
+    permissions?.canRename === true || canClose || canReopen || canLock || canUnlock || canDelete;
 
   return (
     <Menu
       placement="bottom-end"
-      label={`${capitalized(noun)} actions`}
+      label={`Thread actions`}
       trigger={(props) => (
-        <IconButton
-          {...props}
-          icon="more"
-          label={`${capitalized(noun)} actions`}
-          tooltipPlacement="bottom"
-        />
+        <IconButton {...props} icon="more" label={`Thread actions`} tooltipPlacement="bottom" />
       )}
     >
       <MenuItem icon="link" onSelect={() => copyLink(roomId, threadId)}>
@@ -238,10 +206,10 @@ function ThreadMenu({
       {moderates ? <MenuSeparator /> : null}
       {permissions?.canRename === true ? (
         <MenuItem icon="pencil" onSelect={onRename}>
-          Rename {noun}…
+          Rename thread…
         </MenuItem>
       ) : null}
-      {permissions?.canRename === true && noun !== "post" ? (
+      {permissions?.canRename === true ? (
         <MenuItem icon="timer" detail={autoArchiveLabel(autoArchive)} onSelect={onAutoArchive}>
           Auto-archive after…
         </MenuItem>
@@ -252,11 +220,11 @@ function ThreadMenu({
           onSelect={() =>
             update(
               { name: null, autoArchiveAfterMinutes: null, status: "closed" },
-              `Couldn't close the ${noun}`,
+              `Couldn't close the thread`,
             )
           }
         >
-          Close {noun}
+          Close thread
         </MenuItem>
       ) : null}
       {canReopen ? (
@@ -265,11 +233,11 @@ function ThreadMenu({
           onSelect={() =>
             update(
               { name: null, autoArchiveAfterMinutes: null, status: "active" },
-              `Couldn't reopen the ${noun}`,
+              `Couldn't reopen the thread`,
             )
           }
         >
-          Reopen {noun}
+          Reopen thread
         </MenuItem>
       ) : null}
       {canLock ? (
@@ -278,11 +246,11 @@ function ThreadMenu({
           onSelect={() =>
             update(
               { name: null, autoArchiveAfterMinutes: null, status: "locked" },
-              `Couldn't lock the ${noun}`,
+              `Couldn't lock the thread`,
             )
           }
         >
-          Lock {noun}
+          Lock thread
         </MenuItem>
       ) : null}
       {canUnlock ? (
@@ -291,20 +259,19 @@ function ThreadMenu({
           onSelect={() =>
             update(
               { name: null, autoArchiveAfterMinutes: null, status: "active" },
-              `Couldn't unlock the ${noun}`,
+              `Couldn't unlock the thread`,
             )
           }
         >
-          Unlock {noun}
+          Unlock thread
         </MenuItem>
       ) : null}
       {canDelete ? <MenuSeparator /> : null}
       {canDelete ? (
         <MenuItem icon="trash" tone="danger" onSelect={onDelete}>
-          Delete {noun}…
+          Delete thread…
         </MenuItem>
       ) : null}
-      {canConvert ? <TrackAsWorkItem threadId={threadId} /> : null}
     </Menu>
   );
 }
@@ -312,12 +279,10 @@ function ThreadMenu({
 /** Renames the thread: 1 to 100 characters. */
 function RenameDialog({
   threadId,
-  noun,
   open,
   onOpenChange,
 }: {
   readonly threadId: number;
-  readonly noun: Noun;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) {
@@ -344,7 +309,7 @@ function RenameDialog({
     const trimmed = name.trim();
 
     if (trimmed === "" || trimmed.length > 100) {
-      setError(trimmed === "" ? `Give the ${noun} a name.` : "Keep it to 100 characters.");
+      setError(trimmed === "" ? `Give the thread a name.` : "Keep it to 100 characters.");
       setAttempts((count) => count + 1);
 
       return;
@@ -374,7 +339,7 @@ function RenameDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title={`Rename ${noun}`}
+      title={`Rename thread`}
       size="sm"
       dirty={name !== opening}
       footer={
@@ -517,7 +482,7 @@ function AutoArchiveDialog({
  * A locked thread refuses every reply, moderators' too, so the composer gives way to a disabled
  * bar that says why; whoever may unlock it gets the button right there.
  */
-function LockedComposer({ threadId, noun }: { readonly threadId: number; readonly noun: Noun }) {
+function LockedComposer({ threadId }: { readonly threadId: number }) {
   const canUnlock = useStore(
     (state) => state.threadPanes[threadId]?.permissions?.canUnlock === true,
   );
@@ -532,7 +497,7 @@ function LockedComposer({ threadId, noun }: { readonly threadId: number; readonl
         autoArchiveAfterMinutes: null,
         status: "active",
       }),
-      `Couldn't unlock the ${noun}`,
+      `Couldn't unlock the thread`,
     ).then(() => setBusy(false));
   };
 
@@ -540,7 +505,7 @@ function LockedComposer({ threadId, noun }: { readonly threadId: number; readonl
     <div className="thread-locked" role="note">
       <Icon name="lock" size={16} />
       <span className="thread-locked-text">
-        <strong>This {noun} is locked.</strong>{" "}
+        <strong>This thread is locked.</strong>{" "}
         {canUnlock ? "Unlock it to allow replies." : "No one can reply."}
       </span>
       {canUnlock ? (
@@ -556,16 +521,14 @@ function LockedComposer({ threadId, noun }: { readonly threadId: number; readonl
 function ThreadFooter({
   roomId,
   threadId,
-  noun,
 }: {
   readonly roomId: number;
   readonly threadId: number;
-  readonly noun: Noun;
 }) {
   const status = useStore((state) => state.threads[threadId]?.status ?? "active");
 
   if (status === "locked") {
-    return <LockedComposer threadId={threadId} noun={noun} />;
+    return <LockedComposer threadId={threadId} />;
   }
 
   return (
@@ -573,7 +536,7 @@ function ThreadFooter({
       {status === "closed" ? (
         <p className="thread-composer-note">
           <Icon name="archive" size={12} />
-          This {noun} is closed. Replying reopens it.
+          This thread is closed. Replying reopens it.
         </p>
       ) : null}
       <Composer roomId={roomId} threadId={threadId} placeholder="Reply…" />
@@ -581,17 +544,14 @@ function ThreadFooter({
   );
 }
 
-/** "Delete post": confirms, deletes, and goes back to the room (the board keeps its filters). */
 function DeleteDialog({
   roomId,
   threadId,
-  noun,
   open,
   onOpenChange,
 }: {
   readonly roomId: number;
   readonly threadId: number;
-  readonly noun: Noun;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) {
@@ -600,13 +560,13 @@ function DeleteDialog({
 
   const remove = () => {
     setBusy(true);
-    void attempt(actions.threads.remove(threadId), `Couldn't delete the ${noun}`).then((done) => {
+    void attempt(actions.threads.remove(threadId), `Couldn't delete the thread`).then((done) => {
       setBusy(false);
 
       if (done) {
         onOpenChange(false);
-        toast({ title: `${capitalized(noun)} deleted`, tone: "success" });
-        void navigate({ to: "/r/$roomId", params: { roomId }, search: parseBoardSearch });
+        toast({ title: `Thread deleted`, tone: "success" });
+        void navigate({ to: "/r/$roomId", params: { roomId } });
       }
     });
   };
@@ -617,19 +577,15 @@ function DeleteDialog({
       onOpenChange={onOpenChange}
       role="alertdialog"
       size="sm"
-      title={`Delete ${noun}`}
-      description={
-        noun === "post"
-          ? "Delete this post and its discussion? This can't be undone."
-          : "Delete this thread and its replies? This can't be undone."
-      }
+      title={`Delete thread`}
+      description={"Delete this thread and its replies? This can't be undone."}
       footer={
         <>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button variant="danger" loading={busy} onClick={remove}>
-            Delete {noun}
+            Delete thread
           </Button>
         </>
       }
@@ -664,7 +620,6 @@ export function ThreadPane({
     parentId === null ? null : (state.messages[parentId] ?? null),
   );
 
-  const tracked = useStore((state) => (state.threads[threadId]?.work ?? null) !== null);
   const viewerId = useStore((state) => state.me?.user.id ?? state.boot?.user.id ?? null);
   const administrator = useStore((state) => state.me?.user.role === "administrator");
   const [renaming, setRenaming] = useState(false);
@@ -673,7 +628,6 @@ export function ThreadPane({
   const [showingMembers, setShowingMembers] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const navigate = useNavigate();
-  const noun = useNoun(roomId);
   const status = pane?.status ?? "loading";
   const secret = usePrivateThread(threadId);
   const access = useThreadAccess(threadId, secret && status === "ready");
@@ -737,7 +691,7 @@ export function ThreadPane({
 
     if (message === THREAD_ACCESS_LOST) {
       return (
-        <PaneFrame title={capitalized(noun)} subtitle={<RoomName roomId={roomId} />}>
+        <PaneFrame title={"Thread"} subtitle={<RoomName roomId={roomId} />}>
           <PaneEmpty
             icon="lock"
             title={message}
@@ -748,10 +702,7 @@ export function ThreadPane({
     }
 
     return (
-      <PaneFrame
-        title={capitalized(noun)}
-        subtitle={<ThreadSubtitle roomId={roomId} threadId={threadId} />}
-      >
+      <PaneFrame title={"Thread"} subtitle={<ThreadSubtitle roomId={roomId} threadId={threadId} />}>
         <PaneError
           message={message}
           onRetry={
@@ -766,7 +717,7 @@ export function ThreadPane({
 
   return (
     <PaneFrame
-      title={thread === undefined ? capitalized(noun) : threadTitle(thread)}
+      title={thread === undefined ? "Thread" : threadTitle(thread)}
       subtitle={<ThreadSubtitle roomId={roomId} threadId={threadId} />}
       tools={
         status === "ready" ? (
@@ -782,7 +733,6 @@ export function ThreadPane({
               roomId={roomId}
               threadId={threadId}
               permissions={pane?.permissions ?? null}
-              noun={noun}
               onRename={() => setRenaming(true)}
               onAutoArchive={() => setArchiving(true)}
               onDelete={() => setDeleting(true)}
@@ -792,12 +742,7 @@ export function ThreadPane({
           </>
         ) : null
       }
-      toolbar={
-        status === "ready" && tracked && noun !== "post" ? (
-          <WorkBar threadId={threadId} />
-        ) : undefined
-      }
-      footer={<ThreadFooter roomId={roomId} threadId={threadId} noun={noun} />}
+      footer={<ThreadFooter roomId={roomId} threadId={threadId} />}
     >
       <ThreadTimeline
         threadId={threadId}
@@ -805,14 +750,12 @@ export function ThreadPane({
         replyCount={thread?.replyCount ?? 0}
         ready={status === "ready"}
         focusMessageId={focusMessageId}
-        intro={noun === "post" ? <PostWork threadId={threadId} /> : undefined}
       />
-      <RenameDialog threadId={threadId} noun={noun} open={renaming} onOpenChange={setRenaming} />
+      <RenameDialog threadId={threadId} open={renaming} onOpenChange={setRenaming} />
       <AutoArchiveDialog threadId={threadId} open={archiving} onOpenChange={setArchiving} />
       <DeleteDialog
         roomId={roomId}
         threadId={threadId}
-        noun={noun}
         open={deleting}
         onOpenChange={setDeleting}
       />
@@ -833,15 +776,10 @@ export function ThreadPane({
             threadId={threadId}
             open={leaving}
             onOpenChange={setLeaving}
-            onLeft={() =>
-              void navigate({ to: "/r/$roomId", params: { roomId }, search: parseBoardSearch })
-            }
+            onLeft={() => void navigate({ to: "/r/$roomId", params: { roomId } })}
           />
         </>
       ) : null}
-      <WorkLive threadId={threadId} />
-      <HandoffArrival threadId={threadId} />
-      <LinksArrival threadId={threadId} />
     </PaneFrame>
   );
 }

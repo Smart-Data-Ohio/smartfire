@@ -47,7 +47,7 @@ export const TAB_TYPES: Readonly<
   Record<Exclude<ActivityTab, "all">, readonly ActivityEventType[]>
 > = {
   mentions: ["mention", "reply", "keyword_alert"],
-  threads: ["thread_activity", "work_update", "work_assignment", "work_sla"],
+  threads: ["thread_activity"],
   events: ["event_invitation", "event_update", "event_cancelled", "event_reminder"],
   agents: ["agent_approval_request", "agent_budget_exceeded"],
   github: ["pr_review_request"],
@@ -62,8 +62,6 @@ const ACTIONS: readonly ActivityAction[] = ["read", "unread", "handled", "unhand
 const MUTED_ROOM_SOURCE_TYPES = new Set<ActivitySourceType>([
   "message",
   "saved_item",
-  "work_thread_event",
-  "board_sla_nudge",
   "huddle_grant",
   "event",
 ]);

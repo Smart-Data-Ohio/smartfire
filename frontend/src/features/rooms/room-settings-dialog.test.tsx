@@ -21,26 +21,24 @@ import { actions } from "../../sync/runtime.ts";
 import { resetIntegrationSessions } from "./integration-session.ts";
 import RoomSettingsDialog from "./room-settings-dialog.tsx";
 
-const BOARD = 900;
-
 const CLOSED = 7;
 
 const BOT = 99;
 
-function boardForm(patch: Partial<RoomForm> = {}): RoomForm {
+function closedForm(patch: Partial<RoomForm> = {}): RoomForm {
   return {
-    type: "board",
-    roomId: BOARD,
-    name: "Roadmap",
+    type: "closed",
+    roomId: CLOSED,
+    name: "launch-planning",
     iconName: null,
-    displayName: "Roadmap",
+    displayName: "launch-planning",
     userIds: [1, 2],
     memberIds: [1, 2],
     candidateIds: [1, 2, 3],
     displayMemberIds: [],
     users: [],
-    allowedTypes: ["open", "closed", "direct", "voice", "stage", "board"],
-    conversionTypes: [],
+    allowedTypes: ["open", "closed", "direct", "voice", "stage"],
+    conversionTypes: ["open", "closed"],
     canSubmit: true,
     canDelete: true,
     canLeave: false,
@@ -50,20 +48,6 @@ function boardForm(patch: Partial<RoomForm> = {}): RoomForm {
     topic: null,
     voiceBitrate: null,
     voiceUserLimit: null,
-    ...patch,
-  };
-}
-
-function closedForm(patch: Partial<RoomForm> = {}): RoomForm {
-  return {
-    ...boardForm(),
-    type: "closed",
-    roomId: CLOSED,
-    name: "launch-planning",
-    displayName: "launch-planning",
-    userIds: [1, 2],
-    memberIds: [1, 2],
-    conversionTypes: ["open", "closed"],
     ...patch,
   };
 }
@@ -97,7 +81,7 @@ function held<T>() {
   return { promise, release, reject };
 }
 
-async function mount(roomId = BOARD, closable = false) {
+async function mount(roomId = CLOSED, closable = false) {
   function Harness() {
     const [open, setOpen] = useState(true);
 
@@ -134,14 +118,8 @@ async function mount(roomId = BOARD, closable = false) {
     component: () => null,
   });
 
-  const automations = createRoute({
-    getParentRoute: () => room,
-    path: "automations",
-    component: () => <p>Automations pane</p>,
-  });
-
   const router = createRouter({
-    routeTree: root.addChildren([room.addChildren([settings, automations])]),
+    routeTree: root.addChildren([room.addChildren([settings])]),
     history: createMemoryHistory({ initialEntries: [`/r/${roomId}/settings`] }),
   });
 
@@ -157,70 +135,27 @@ afterEach(() => {
   store.setState(initialState, true);
 });
 
-describe("board settings", () => {
-  it("edits the board's name and members, and opens its automations", async () => {
-    vi.spyOn(actions.rooms, "editForm").mockResolvedValue(boardForm());
-
-    const update = vi.spyOn(actions.rooms, "update").mockResolvedValue({
-      room: {
-        id: BOARD,
-        kind: "board",
-        name: "Shipped",
-        iconName: null,
-        creatorId: 1,
-        createdAt: "2026-03-02T16:00:00Z",
-        updatedAt: "2026-03-02T16:00:00Z",
-        topic: null,
-        voiceBitrate: null,
-        voiceUserLimit: null,
-      },
-      detail: null,
-      row: null,
-    });
-
-    const user = userEvent.setup();
-    const router = await mount();
-    const dialog = await screen.findByRole("dialog", { name: "Board settings" });
-
-    expect(dialog.querySelector('[role="switch"]')).toBeNull();
-    expect(screen.getByRole("tab", { name: "Members · 2" })).toBeTruthy();
-
-    await user.click(screen.getByRole("button", { name: "Board automations" }));
-    expect(router.state.location.pathname).toBe(`/r/${BOARD}/automations`);
-
-    await user.clear(screen.getByLabelText("Name"));
-    await user.type(screen.getByLabelText("Name"), "Shipped");
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-
-    await waitFor(() =>
-      expect(update).toHaveBeenCalledWith(BOARD, {
-        type: "board",
-        name: "Shipped",
-      }),
-    );
-  });
-
+describe("channel settings", () => {
   it("refuses changes from a member who cannot administer", async () => {
     vi.spyOn(actions.rooms, "editForm").mockResolvedValue(
-      boardForm({ canSubmit: false, canDelete: false }),
+      closedForm({ canSubmit: false, canDelete: false }),
     );
 
     await mount();
-    const dialog = await screen.findByRole("dialog", { name: "Board settings" });
+    const dialog = await screen.findByRole("dialog", { name: "Channel settings" });
 
     expect(screen.getByLabelText("Name")).toHaveProperty("disabled", true);
     expect(
-      screen.getByText("Only the person who made this board and administrators can change it."),
+      screen.getByText("Only the person who made this channel and administrators can change it."),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Board automations" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete…" })).toBeNull();
     expect(dialog.querySelector('[role="switch"]')).toBeNull();
     expect(screen.getAllByRole("button", { name: "Close" }).length).toBeGreaterThan(0);
   });
 
   it("keeps the dialog open when the server refuses the icon", async () => {
-    vi.spyOn(actions.rooms, "editForm").mockResolvedValue(boardForm());
+    vi.spyOn(actions.rooms, "editForm").mockResolvedValue(closedForm());
     vi.spyOn(actions.rooms, "update").mockRejectedValue(
       new ActionError("Validation", "Icon name is not a known icon", {
         iconName: ["is not a known icon"],
@@ -230,12 +165,12 @@ describe("board settings", () => {
     const user = userEvent.setup();
 
     await mount();
-    await screen.findByRole("dialog", { name: "Board settings" });
+    await screen.findByRole("dialog", { name: "Channel settings" });
     await user.type(screen.getByLabelText("Name"), "!");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(await screen.findByText("That icon is not a known icon.")).toBeTruthy();
-    expect(screen.getByRole("dialog", { name: "Board settings" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Channel settings" })).toBeTruthy();
   });
 });
 
@@ -754,18 +689,11 @@ describe("voice bitrate settings", () => {
     });
   });
 
-  it("is only offered to those who may change the room, and never on a board", async () => {
+  it("is only offered to those who may change the room", async () => {
     const edit = vi.spyOn(actions.rooms, "editForm");
 
     edit.mockResolvedValue(closedForm({ canSubmit: false, voiceBitrate: 128_000 }));
     await mount(CLOSED);
-    await screen.findByRole("textbox", { name: "Topic" });
-    expect(screen.queryByRole("combobox", { name: "Voice bitrate" })).toBeNull();
-    cleanup();
-
-    edit.mockResolvedValue(boardForm());
-    await mount(BOARD);
-    await screen.findByRole("dialog", { name: "Board settings" });
     await screen.findByRole("textbox", { name: "Topic" });
     expect(screen.queryByRole("combobox", { name: "Voice bitrate" })).toBeNull();
     cleanup();
@@ -789,7 +717,7 @@ describe("webhook settings", () => {
     updatedAt: "2026-10-03T15:00:00.000Z",
   };
 
-  it("offers Webhooks only to those the API lets manage them, and never on a board", async () => {
+  it("offers Webhooks only to those the API lets manage them", async () => {
     const list = vi.spyOn(actions.rooms, "channelWebhooks").mockResolvedValue({ webhooks: [] });
     const edit = vi.spyOn(actions.rooms, "editForm");
 
@@ -798,12 +726,6 @@ describe("webhook settings", () => {
 
     await screen.findByRole("dialog", { name: "Channel settings" });
     expect(screen.getByRole("tab", { name: "General" })).toBeTruthy();
-    expect(screen.queryByRole("tab", { name: "Webhooks" })).toBeNull();
-    cleanup();
-
-    edit.mockResolvedValue(boardForm());
-    await mount(BOARD);
-    await screen.findByRole("dialog", { name: "Board settings" });
     expect(screen.queryByRole("tab", { name: "Webhooks" })).toBeNull();
     cleanup();
 

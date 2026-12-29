@@ -5,7 +5,7 @@ use super::*;
 use crate::models::active_storage::Blob;
 use crate::models::message::PAGE_SIZE;
 use crate::rich_text::mention_attachment_for;
-use crate::{Message, NewMessage, Room, RoomType, Timeline, Timestamp};
+use crate::{Message, NewMessage, Room, Timeline, Timestamp};
 
 fn create(t: &TestDb, room: &str, creator: &str, body: &str, client_message_id: &str) -> Message {
     let attributes = NewMessage {
@@ -886,33 +886,6 @@ fn direct_room_threads_take_messages_in_their_room() {
     assert_eq!(error, ["Thread must belong to the message room"]);
 }
 
-/// `no_root_messages_in_boards`: a board's chat lives in its posts' threads; only quiet system
-/// notes may sit at its root.
-#[test]
-fn boards_take_no_root_messages_except_system_notes() {
-    let t = TestDb::new();
-    let board = t.write(|tx| {
-        Room::create_for(
-            tx,
-            RoomType::Board,
-            Some("Work"),
-            id("david"),
-            &[id("david")],
-        )
-    });
-    let before = t.read(Message::count);
-
-    assert_eq!(
-        full_messages(create_in(&t, board.id, None, false)),
-        ["Thread must be present in a board"]
-    );
-    assert_eq!(t.read(Message::count), before);
-
-    assert!(create_in(&t, board.id, None, true).is_ok());
-    let thread = t.write(move |tx| create_thread(tx, board.id, id("david")));
-    assert!(create_in(&t, board.id, Some(thread), false).is_ok());
-}
-
 /// `before_save :touch_streaming_activity, if: :streaming?`: every save of a streaming
 /// message restarts the finalize sweep's clock; a `touch` (a boost) doesn't save.
 #[test]
@@ -1066,7 +1039,7 @@ fn thread_replies_refresh_the_thread_counter() {
 }
 
 /// `destroy`'s data side (`app/models/message.rb`): `preserve_reply_tombstones` marks each reply
-/// before the link is cut; `dependent: :nullify` board stale digests and `dependent: :destroy`
+/// before the link is cut; `dependent: :destroy`
 /// activity items and agent steps (none of which have destroy callbacks) go with it. The thread
 /// it opened and its forwards are nulled by their foreign keys.
 #[test]
@@ -1087,10 +1060,6 @@ fn destroying_a_message_tombstones_replies_and_clears_dependents() {
         c.execute(
             r#"INSERT INTO "agent_steps" ("agent_id", "created_at", "message_id", "name", "updated_at") VALUES (?, ?, ?, 'think', ?)"#,
             rusqlite::params![id("bender_agent"), now, target_id, now],
-        )?;
-        c.execute(
-            r#"INSERT INTO "board_stale_digests" ("created_at", "digest_on", "message_id", "room_id", "updated_at") VALUES (?, '2026-09-29', ?, ?, ?)"#,
-            rusqlite::params![now, target_id, id("designers"), now],
         )?;
         let thread = create_thread(tx, id("designers"), id("david"))?;
         tx.conn().execute(r#"UPDATE "channel_threads" SET "parent_message_id" = ? WHERE "id" = ?"#, rusqlite::params![target_id, thread])?;
@@ -1116,14 +1085,6 @@ fn destroying_a_message_tombstones_replies_and_clears_dependents() {
     assert_eq!(
         remaining(r#"SELECT COUNT(*) FROM "agent_steps" WHERE "message_id" = ?"#),
         0
-    );
-    assert_eq!(
-        remaining(r#"SELECT COUNT(*) FROM "board_stale_digests" WHERE "message_id" = ?"#),
-        0
-    );
-    assert_eq!(
-        t.read(|c| crate::sql::count(c, r#"SELECT COUNT(*) FROM "board_stale_digests""#, [])),
-        1
     );
     let parent: Option<i64> = t
         .read(move |c| {

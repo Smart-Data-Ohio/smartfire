@@ -2,7 +2,7 @@ use axum::http::{Method, StatusCode};
 
 use crate::controllers::presenters::test_support::{DAVID, KEVIN, Req, TestApp};
 
-const COLLECTIONS: [&str; 6] = ["opens", "closeds", "directs", "boards", "voices", "stages"];
+const COLLECTIONS: [&str; 5] = ["opens", "closeds", "directs", "voices", "stages"];
 const ORIGIN: &str = "http://campfire.test";
 
 #[tokio::test]
@@ -103,7 +103,6 @@ async fn typed_bookmarks_preserve_message_queries_and_keep_machine_urls() {
         ("opens", RoomType::Open),
         ("closeds", RoomType::Closed),
         ("directs", RoomType::Direct),
-        ("boards", RoomType::Board),
         ("voices", RoomType::Voice),
         ("stages", RoomType::Stage),
     ] {
@@ -111,15 +110,14 @@ async fn typed_bookmarks_preserve_message_queries_and_keep_machine_urls() {
             .db()
             .write(move |tx| {
                 let room = Room::create_for(tx, kind, Some("Bookmark"), DAVID, &[DAVID])?;
-                let thread = if kind == RoomType::Board {
+                let thread = if kind == RoomType::Closed {
                     Some(
                         ChannelThread::create(
                             tx,
                             NewChannelThread {
                                 room_id: room.id,
                                 creator_id: DAVID,
-                                name: Some("Bookmark post".into()),
-                                work_status: Some("planned".into()),
+                                name: Some("Bookmark thread".into()),
                                 ..Default::default()
                             },
                         )?
@@ -303,7 +301,7 @@ async fn room_aliases_drop_rejected_messages_and_keep_unrelated_query_pairs() {
             assert!(campfire_db::Room::find_for_user(conn, KEVIN, 201306877)?.is_some());
             assert!(campfire_db::Room::find_for_user(conn, KEVIN, 699448332)?.is_none());
             let messages = campfire_db::Message::last_page(conn, campfire_db::Timeline::Thread(4))?;
-            Ok(messages.first().expect("seeded board message").id)
+            Ok(messages.first().expect("seeded thread message").id)
         })
         .await
         .unwrap();

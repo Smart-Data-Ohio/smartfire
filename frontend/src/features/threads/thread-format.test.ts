@@ -65,7 +65,6 @@ describe("threadTitle", () => {
     autoArchiveAfterMinutes: 1440,
     visibility: "public",
     createdAt: ago(DAY),
-    work: null,
   };
 
   it("uses the name, or Thread when it's blank or unknown", () => {

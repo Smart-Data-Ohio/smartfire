@@ -50,18 +50,10 @@ describe("the thread timeline", () => {
     const user = userEvent.setup();
 
     await mount(
-      <ThreadTimeline
-        threadId={1}
-        parent={null}
-        replyCount={2}
-        ready
-        focusMessageId={5}
-        intro={<p>Post work</p>}
-      />,
+      <ThreadTimeline threadId={1} parent={null} replyCount={2} ready focusMessageId={5} />,
     );
 
     expect(screen.getByRole("alert").textContent).toContain(REPLIES_FAILED);
-    expect(screen.getByText("Post work")).toBeDefined();
 
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(reload).toHaveBeenCalledWith(1, 5);

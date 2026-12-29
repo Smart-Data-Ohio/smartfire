@@ -27,7 +27,6 @@ const RESERVED_SLUGS = new Set([
   "messages",
   "threads",
   "events",
-  "boards",
   "bots",
   "agents",
   "integrations",

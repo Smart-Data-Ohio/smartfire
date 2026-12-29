@@ -1,7 +1,5 @@
 /**
  * GitHub repository subscriptions and inbound email for the room settings dialog.
- * Authorization matches the API: the creator and administrators, never a direct room, and
- * inbound email never a board. The mock does not call GitHub; a valid subscribe succeeds.
  */
 import type { GithubEventChoice } from "../../src/gen/GithubEventChoice.ts";
 import type { GithubSubscription } from "../../src/gen/GithubSubscription.ts";
@@ -219,7 +217,7 @@ export function createRoomIntegrations(ctx: S2Context): RoomIntegrations {
   const emailRoom = (roomId: number) => {
     const record = ctx.roomOr404(roomId);
 
-    if (record.room.kind === "direct" || record.room.kind === "board") throw notFound();
+    if (record.room.kind === "direct") throw notFound();
 
     if (!canManage(record.room.creatorId)) throw forbidden("Not allowed");
 

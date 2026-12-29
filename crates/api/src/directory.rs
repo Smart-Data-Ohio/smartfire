@@ -600,7 +600,6 @@ async fn show_switcher(c: &mut Ctx) -> Result {
                             "group" => api::SwitcherRoomKind::Group,
                             "voice" => api::SwitcherRoomKind::Voice,
                             "stage" => api::SwitcherRoomKind::Stage,
-                            "board" => api::SwitcherRoomKind::Board,
                             _ => api::SwitcherRoomKind::Channel,
                         },
                         icon_name: room.icon_name,

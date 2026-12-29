@@ -185,64 +185,6 @@ fn assistants_paused_messages_schedule_no_delivery_and_queued_webhooks_stop() {
 }
 
 #[test]
-fn pause_regression_work_assignment_stays_hidden_after_resume() {
-    use crate::models::{agent_delivery::AgentEvent, agent_event_access};
-    use crate::{AgentGrant, ChannelThread, NewChannelThread, NewGrant, Room};
-    let t = super::channel_thread_test::frozen();
-    t.write(|tx| {
-        let agent = id("bender_agent");
-        Room::find(tx.conn(), id("watercooler"))?.grant_to(tx, &[id("bender")])?;
-        tx.conn().execute("DELETE FROM agent_events", [])?;
-        tx.conn()
-            .execute("DELETE FROM agent_grants WHERE agent_id=?", [agent])?;
-        tx.conn().execute(
-            "UPDATE agents SET kind='personal',owner_id=?,paused_at=? WHERE id=?",
-            rusqlite::params![id("david"), tx.now(), agent],
-        )?;
-        for capability in ["read_messages", "post_messages"] {
-            AgentGrant::create(
-                tx,
-                NewGrant {
-                    agent_id: agent,
-                    room_id: Some(id("watercooler")),
-                    capability: capability.into(),
-                    granted_by_id: id("david"),
-                    ..Default::default()
-                },
-            )?;
-        }
-        ChannelThread::create_board_post(
-            tx,
-            NewChannelThread {
-                room_id: id("watercooler"),
-                creator_id: id("david"),
-                name: Some("Paused assignment".into()),
-                work_status: Some("planned".into()),
-                work_owner_id: Some(id("bender")),
-                ..Default::default()
-            },
-            None,
-        )?;
-        tx.conn()
-            .execute("UPDATE agents SET paused_at=NULL WHERE id=?", [agent])?;
-        assert!(
-            agent_event_access::readable_page(tx.conn(), agent, 0, None)?.is_empty(),
-            "paused assignment leaked after resume"
-        );
-        let events = AgentEvent::for_agent(tx.conn(), agent)?;
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].outcome.as_deref(), Some("suppressed"));
-        assert_eq!(events[0].detail.as_deref(), Some("Agent paused"));
-        assert_eq!(events[0].webhook_status, "none");
-        Ok(())
-    });
-    assert!(t.events().iter().all(|e| {
-        e.as_job::<crate::models::agent_delivery::EventWebhookJob>()
-            .is_none()
-    }));
-}
-
-#[test]
 fn pause_regression_slash_command_never_queues_or_revives() {
     use crate::models::{
         agent_delivery::{self as d, AgentEvent},
@@ -401,55 +343,6 @@ fn pause_regression_all_callback_types_record_suppression() {
         t.events()
             .iter()
             .all(|e| e.as_job::<d::EventWebhookJob>().is_none())
-    );
-}
-
-#[test]
-fn pause_regression_deleted_work_never_queues_during_pause() {
-    use crate::models::{agent_delivery::AgentEvent, agent_event_access};
-    use crate::{ChannelThread, NewChannelThread, Room};
-    let t = super::channel_thread_test::frozen();
-    let thread = t.write(|tx| {
-        Room::find(tx.conn(), id("watercooler"))?.grant_to(tx, &[id("bender")])?;
-        let thread = ChannelThread::create_board_post(
-            tx,
-            NewChannelThread {
-                room_id: id("watercooler"),
-                creator_id: id("david"),
-                name: Some("Delete during pause".into()),
-                work_status: Some("planned".into()),
-                work_owner_id: Some(id("bender")),
-                ..Default::default()
-            },
-            None,
-        )?;
-        tx.conn().execute("DELETE FROM agent_events", [])?;
-        tx.conn().execute(
-            "UPDATE agents SET paused_at=? WHERE id=?",
-            rusqlite::params![tx.now(), id("bender_agent")],
-        )?;
-        Ok(thread)
-    });
-    t.sink.take();
-    t.write(move |tx| thread.destroy(tx));
-    t.write(|tx| {
-        tx.conn().execute(
-            "UPDATE agents SET paused_at=NULL WHERE id=?",
-            [id("bender_agent")],
-        )?;
-        assert!(
-            agent_event_access::readable_page(tx.conn(), id("bender_agent"), 0, None)?.is_empty(),
-            "deleted work revived"
-        );
-        let events = AgentEvent::for_agent(tx.conn(), id("bender_agent"))?;
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].outcome.as_deref(), Some("suppressed"));
-        Ok(())
-    });
-    assert!(
-        t.events()
-            .iter()
-            .all(|e| !matches!(e, Event::Job(job) if job.class == "Agent::EventWebhookJob"))
     );
 }
 

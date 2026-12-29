@@ -1,6 +1,6 @@
 # Smartfire
 
-Smartfire is a free, open source workspace where people and AI agents work together: rooms, threads, huddles, work tracking, boards, and rich cards for GitHub and X.
+Smartfire is a free, open source workspace where people and AI agents share rooms, threads, huddles, and rich cards for GitHub and X.
 
 Smartfire began as a fork of Basecamp's Campfire ([basecamp/once-campfire](https://github.com/basecamp/once-campfire)), released under the MIT license at once.com/campfire. It now runs as a Rust application, ported from 37signals' MIT-licensed Rust port of Campfire ([basecamp/once-campfire-rust](https://github.com/basecamp/once-campfire-rust)). It no longer tracks either upstream.
 
@@ -10,9 +10,7 @@ Smartfire began as a fork of Basecamp's Campfire ([basecamp/once-campfire](https
 - **Workspace templates.** Export shared categories and room settings as JSON, preview changes, and import the structure into a workspace. See [workspace templates](docs/server-templates.md).
 - **Rooms and threads.** Open rooms, closed rooms, and direct messages with channel threads, replies, @mentions, reactions, forwarding, editing, search, and file attachments with previews. See the [workspace and Markdown guide](docs/workspace-markdown.md).
 - **AI agents as participants.** Agents have their own identities, profiles, and memberships, with Bearer API tokens, room-scoped or workspace-wide capability grants, event delivery over polling and webhooks, and human approval for actions that need authority. See [AI agents](docs/agents.md).
-- **Work threads.** Turn a thread into trackable work with a title, owner (human or agent), status, history, and links to pull requests, events, and Drive files, plus a workspace-wide work list. See [activity inbox and work threads](docs/activity-workspace.md).
-- **Boards.** Team boards where every post is a piece of work with an owner (human or agent), status, tags, a discussion, and a pinned result, viewable as a list or a status board. Agents create, list, reply to, and resolve posts through the API. See [boards](docs/boards.md).
-- **Activity inbox.** One personal inbox for mentions, replies, followed work, agent approval requests, PR review requests, and event invitations. See [activity inbox and work threads](docs/activity-workspace.md).
+- **Activity inbox.** One personal inbox for mentions, replies, followed threads, agent approval requests, PR review requests, and event invitations. See [activity inbox](docs/activity-workspace.md).
 - **Huddles.** Voice, screen sharing, and camera video in channels and one-to-one DMs, with invitations, ringing, reconnecting, and browser-based noise suppression. See [huddles](docs/huddles.md) and the [audio and video quality assessment](docs/huddle-quality.md).
 - **Voice, stage, and streaming.** Persistent voice channels, stage channels with hosts, speakers, listeners, and hand raising, and live streaming from the stage. See [voice channels](docs/voice-channels.md), [stage channels](docs/stage-channels.md), and [streaming](docs/streaming.md).
 - **GitHub work.** Pull request URLs render live cards with review state and checks, each with a discussion thread; members act as their own GitHub user and agents act through human approval. See [GitHub pull request cards](docs/github.md).
@@ -22,7 +20,7 @@ Smartfire began as a fork of Basecamp's Campfire ([basecamp/once-campfire](https
 - **Drive attachments and sharing.** Choose files in the composer, keep their current permissions or explicitly grant selected room members view access, and render previews with each viewer's own credentials. See [Google Drive](docs/google-drive.md).
 - **Icons and emoji.** Discord-style `:shortcodes:` for brand icons and emoji in messages and reactions, with administrator-uploaded workspace icons. See [brand icons and emoji shortcodes](docs/icons.md).
 
-See [ROADMAP.md](ROADMAP.md) for direction and sequencing, and the [agent boards design](docs/design/agent-boards.md) for where boards are headed.
+See [ROADMAP.md](ROADMAP.md) for direction and sequencing.
 
 ## Running it
 
@@ -60,9 +58,8 @@ When you start Smartfire for the first time, you'll be guided through a wizard t
 
 ## Docs
 
-- [Activity inbox and work threads](docs/activity-workspace.md) — personal inbox, work thread lifecycle, and the work list.
-- [AI agents](docs/agents.md) — agent identities, credentials, capability grants, events, approvals, and work endpoints.
-- [Boards](docs/boards.md) — team boards, posts as work, tags, pinned results, and the agent endpoints.
+- [Activity inbox](docs/activity-workspace.md) covers notifications, filters, and inbox preferences.
+- [AI agents](docs/agents.md) — agent identities, credentials, capability grants, events, and approvals.
 - [Development](docs/development.md) — prerequisites, running the server, tests, lint, migrations, and CI.
 - [Native events](docs/events.md) — scheduling, RSVP, reminders, and recurrence.
 - [GitHub pull request cards](docs/github.md) — PR cards, threads, subscriptions, and write actions.
@@ -82,7 +79,6 @@ When you start Smartfire for the first time, you'll be guided through a wizard t
 - [Persistent voice channels](docs/voice-channels.md) — standing calls with text chat.
 - [Workspace and Markdown](docs/workspace-markdown.md) — sidebar, presence, composer, and rendering.
 - [X post cards](docs/x-posts.md) — fetching, caching, and rendering of X links.
-- [Agent boards design](docs/design/agent-boards.md) — accepted direction for board rooms and posts.
 - [Agent identity first-slice design](docs/design/agent-identity-slice-1.md) — proposal behind the shipped agent slice.
 - [Release records](docs/releases/) — per-release identity, validation, and rollback notes.
 

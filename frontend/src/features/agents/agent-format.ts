@@ -19,8 +19,6 @@ export function capabilityLabel(capability: string): string {
       return "Post messages";
     case "react":
       return "React";
-    case "manage_threads":
-      return "Manage threads";
     case "external_action":
       return "External actions";
     case "fizzy":
@@ -87,13 +85,11 @@ export function activitySentence(summary: AgentActivitySummary): string {
   return `${summary.delivered} delivered, ${summary.acknowledged} acknowledged, ${summary.posted} posted, ${summary.suppressed} suppressed`;
 }
 
-/** A cap's noun: "messages", "board posts", "external actions" (an unknown cap, with spaces). */
+/** A cap's noun: "messages", "external actions" (an unknown cap, with spaces). */
 export function capNoun(cap: string): string {
   switch (cap) {
     case "messages":
       return "messages";
-    case "board_posts":
-      return "board posts";
     case "external_actions":
       return "external actions";
     default:

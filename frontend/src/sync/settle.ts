@@ -7,9 +7,9 @@
 import { Effect, Predicate, Result } from "effect";
 import { thread } from "../api/thread-endpoints.ts";
 import type { ThreadDetail } from "../gen/ThreadDetail.ts";
+import { captureThreadRead, type ThreadRead } from "../store/membership-changes.ts";
 import { store } from "../store/store.ts";
 import { uncertainSince } from "../store/threads.ts";
-import { captureWorkRead, type WorkRead } from "../store/work.ts";
 
 /**
  * What a pane says when asking again found no thread: it may have been deleted, or the viewer's
@@ -46,10 +46,10 @@ export const settled = <A, E, R, E2, R2>(
   first: Effect.Effect<A, E, R>,
   again: (previous: A) => Effect.Effect<A | null, E2, R2>,
   threadIds: (answer: A) => readonly number[],
-  install: (answer: A, since: number, read: WorkRead) => void,
+  install: (answer: A, since: number, read: ThreadRead) => void,
 ): Effect.Effect<Settled<A>, E | E2, R | R2> =>
   Effect.gen(function* () {
-    let read = captureWorkRead(store.getState());
+    let read = captureThreadRead(store.getState());
     let since = read.since;
     let answer: A = yield* first;
 
@@ -66,7 +66,7 @@ export const settled = <A, E, R, E2, R2>(
         return { answer, outcome: "unsettled" };
       }
 
-      read = captureWorkRead(store.getState());
+      read = captureThreadRead(store.getState());
       since = read.since;
       const next = yield* again(answer);
 
@@ -90,7 +90,7 @@ export const refetchThread = (threadId: number) =>
 /** As `settled` for a reply that is the thread's detail (a write's, usually). */
 export const settledDetail = <E, R>(
   first: Effect.Effect<ThreadDetail, E, R>,
-  install: (detail: ThreadDetail, since: number, read: WorkRead) => void,
+  install: (detail: ThreadDetail, since: number, read: ThreadRead) => void,
 ) =>
   settled(
     first,

@@ -105,7 +105,7 @@ pub struct RoomCategoryRemoved {
 /// to take it out (`rooms/categories#update`, `Membership#update_category`). Answers the
 /// room's [`SidebarRow`] and publishes it as `sidebar.row.upserted`.
 ///
-/// Any room kind (channels, direct messages, boards, voice and stage rooms) can be placed in a
+/// Any room kind (channels, direct messages, voice and stage rooms) can be placed in a
 /// personal category. A favourite keeps its category but shows under Favourites while it's one;
 /// pass `unfavorite: true` to move a starred room out of Favourites and into the category in one
 /// atomic write.

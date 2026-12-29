@@ -14,7 +14,7 @@ pub struct Item {
 pub const TYPES: [(&str, &str); 9] = [
     ("all", "All"),
     ("mentions", "Mentions and replies"),
-    ("threads", "Threads and work"),
+    ("threads", "Threads"),
     ("events", "Events"),
     ("agents", "Agents"),
     ("github", "GitHub"),

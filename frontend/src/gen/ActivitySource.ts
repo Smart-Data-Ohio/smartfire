@@ -8,7 +8,7 @@ import type { AgentBudgetCap } from "./AgentBudgetCap";
  * (`presenters::activity::payload_with_sources` for the ids and body, `campfire_views::activity::Item`
  * for the title and timestamp).
  *
- * Unlike the classic JSON, which leaves `source` null for SLA nudges, scheduled messages and
+ * Unlike the classic JSON, which leaves `source` null for scheduled messages and
  * two-step lockouts (following Rails' JSON), this is filled for every type the HTML inbox
  * renders, with the same title and body.
  */
@@ -19,7 +19,7 @@ export type ActivitySource = { sourceType: ActivitySourceType, sourceId: number,
  */
 roomId: number | null,
 /**
- * The thread, for messages in a thread, work events and SLA nudges.
+ * The thread containing the message, if any.
  */
 threadId: number | null,
 /**
@@ -32,8 +32,8 @@ messageId: number | null,
 eventId: number | null,
 /**
  * Who's behind it: the message's creator, the event's organizer, the huddle's caller, the
- * work event's actor, the agent's user, or the scheduled message's owner. `null` for
- * sign-ins, lockouts and a work event without an actor.
+ * the agent's user, or the scheduled message's owner. `null` for
+ * sign-ins and lockouts.
  */
 creatorId: number | null, ignored?: boolean,
 /**

@@ -1,14 +1,11 @@
-//! app/services/activity_items/recorder.rb. Known sources authorize recipients;
-//! the board opener caller may bypass the source check after authorizing its roster.
-use crate::{ActivityItem, CachedStatements, Error, Message, Result, Tx, User, WorkThreadEvent};
+//! app/services/activity_items/recorder.rb. Known sources authorize recipients.
+use crate::{ActivityItem, CachedStatements, Error, Message, Result, Tx, User};
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy)]
 pub enum ActivitySource {
     Message(i64),
-    WorkThreadEvent(i64),
-    BoardSlaNudge(i64),
     SavedItem(i64),
     CalendarEvent(i64),
     HuddleGrant(i64),
@@ -20,45 +17,6 @@ pub enum ActivitySource {
 }
 
 impl ActivityItem {
-    /// Board creation has already authorized its roster and persisted this opener in
-    /// the same transaction. Reuse those snapshots instead of reloading them per user.
-    pub(crate) fn record_authorized_board_opener(
-        tx: &mut Tx<'_>,
-        user: &User,
-        message: &crate::Message,
-        ignored: bool,
-    ) -> Result<Option<Self>> {
-        if !user.is_active() || user.is_bot() || message.creator_id == user.id {
-            return Ok(None);
-        }
-        let item = if ignored {
-            None
-        } else {
-            Self::record_visible_for_recipient(
-                tx,
-                user.id,
-                "Message",
-                message.id,
-                message.thread_id,
-                "thread_activity",
-                Some(user),
-                false,
-            )?
-        };
-        Self::publish_recording_for_user(
-            tx,
-            user,
-            &super::ActivityItemRecorded {
-                id: item.as_ref().map_or(0, |item| item.id),
-                user_id: user.id,
-                room_id: Some(message.room_id),
-                source_type: "Message".into(),
-                source_id: message.id,
-            },
-        );
-        Ok(item)
-    }
-
     /// Rails-compatible entry point, including the merged WS11 budget-notice reader.
     pub fn record(
         tx: &mut Tx<'_>,
@@ -148,10 +106,7 @@ impl ActivityItem {
             .filter(|user| Self::can_record_for_recipient(user, &facts, authorization))
             .collect::<Vec<_>>();
         // Personal write policy and grouped thread rows need each recipient's current state.
-        if !matches!(
-            facts.source_type,
-            "Message" | "WorkThreadEvent" | "BoardSlaNudge"
-        ) {
+        if !matches!(facts.source_type, "Message") {
             return Self::record_ungrouped_for_recipients(tx, &recipients, &facts, event_type);
         }
         let mut items = Vec::new();
@@ -321,7 +276,7 @@ impl ActivityItem {
         // Only these two Rails classes participate in grouping, even for custom readers.
         let thread = facts
             .thread_id
-            .filter(|_| matches!(facts.source_type, "Message" | "WorkThreadEvent"));
+            .filter(|_| matches!(facts.source_type, "Message"));
         Self::record_authorized_with_recipient(
             tx,
             user.id,
@@ -329,65 +284,6 @@ impl ActivityItem {
             facts.source_id,
             thread,
             event_type.as_str(),
-            Some(user),
-            false,
-        )
-    }
-
-    /// WorkThreadEvent fanout keeps its authorized recipient snapshot for recording.
-    /// Its recipients commit separately: broadcast eligibility must read current status.
-    pub(crate) fn record_authorized_work_event(
-        tx: &mut Tx<'_>,
-        user: &User,
-        event: &WorkThreadEvent,
-        event_type: &str,
-    ) -> Result<Option<Self>> {
-        if !super::EVENT_TYPES.contains(&event_type) {
-            return Err(Error::Other(format!(
-                "Unknown activity event type: {event_type}"
-            )));
-        }
-        if !user.is_active() || user.is_bot() {
-            return Ok(None);
-        }
-        Self::record_authorized_with_recipient(
-            tx,
-            user.id,
-            "WorkThreadEvent",
-            event.id,
-            Some(event.channel_thread_id),
-            event_type,
-            None,
-            false,
-        )
-    }
-
-    /// The newly claimed nudge authorizes its sole recipient; reuse the reviewed recorder.
-    pub(crate) fn record_board_sla_nudge(
-        tx: &mut Tx<'_>,
-        nudge: &crate::BoardSlaNudge,
-    ) -> Result<Option<Self>> {
-        let Some(user) = User::find_by_id(tx.conn(), nudge.recipient_id)? else {
-            return Ok(None);
-        };
-        Self::record_board_sla_nudge_for_recipient(tx, nudge, &user)
-    }
-
-    pub(crate) fn record_board_sla_nudge_for_recipient(
-        tx: &mut Tx<'_>,
-        nudge: &crate::BoardSlaNudge,
-        user: &User,
-    ) -> Result<Option<Self>> {
-        if !user.is_active() || user.is_bot() {
-            return Ok(None);
-        }
-        Self::record_authorized_with_recipient(
-            tx,
-            user.id,
-            "BoardSlaNudge",
-            nudge.id,
-            None,
-            "work_sla",
             Some(user),
             false,
         )
@@ -410,18 +306,6 @@ impl ActivityItem {
                 "SELECT creator_id,room_id FROM messages WHERE id=?",
                 [source_id],
                 |row| Ok((row.get::<_, Option<i64>>(0)?, Some(row.get::<_, i64>(1)?))),
-            )?,
-            "WorkThreadEvent" => crate::sql::query_one(
-                tx.conn(),
-                "SELECT actor_id FROM work_thread_events WHERE id=?",
-                [source_id],
-                |row| Ok((row.get::<_, Option<i64>>(0)?, None)),
-            )?,
-            "BoardSlaNudge" => crate::sql::query_one(
-                tx.conn(),
-                "SELECT t.creator_id FROM board_sla_nudges n JOIN channel_threads t ON t.id=n.channel_thread_id WHERE n.id=?",
-                [source_id],
-                |row| Ok((row.get::<_, Option<i64>>(0)?, None)),
             )?,
             _ => {
                 return Self::record_visible_for_recipient(
@@ -481,13 +365,11 @@ impl ActivityItem {
         recipient: Option<&User>,
         already_read: bool,
     ) -> Result<Option<Self>> {
-        if let Some(thread_id) =
-            thread_id.filter(|_| matches!(event_type, "thread_activity" | "work_update"))
-        {
+        if let Some(thread_id) = thread_id.filter(|_| matches!(event_type, "thread_activity")) {
             let grouped = crate::sql::query_one(
                 tx.conn(),
-                "SELECT * FROM activity_items WHERE user_id=? AND handled_at IS NULL AND event_type=? AND ((source_type='Message' AND source_id IN (SELECT id FROM messages WHERE thread_id=?)) OR (source_type='WorkThreadEvent' AND source_id IN (SELECT id FROM work_thread_events WHERE channel_thread_id=?))) ORDER BY updated_at DESC,id DESC LIMIT 1",
-                params![user_id, event_type, thread_id, thread_id],
+                "SELECT * FROM activity_items WHERE user_id=? AND handled_at IS NULL AND event_type=? AND source_type='Message' AND source_id IN (SELECT id FROM messages WHERE thread_id=?) ORDER BY updated_at DESC,id DESC LIMIT 1",
+                params![user_id, event_type, thread_id],
                 Self::from_row,
             )?;
             if let Some(before) = grouped {
@@ -555,10 +437,7 @@ impl ActivityItem {
         item: &Self,
         recipient: Option<&User>,
     ) -> Result<()> {
-        if matches!(
-            item.source_type.as_str(),
-            "Message" | "WorkThreadEvent" | "BoardSlaNudge"
-        ) {
+        if matches!(item.source_type.as_str(), "Message") {
             return Ok(());
         }
         match recipient {
@@ -604,28 +483,6 @@ fn source_facts(
                 thread_id: message.thread_id,
                 recipient_ids,
             }
-        }
-        ActivitySource::WorkThreadEvent(id) => {
-            let Some(event) = WorkThreadEvent::find_by_id(tx.conn(), id)? else {
-                return Ok(None);
-            };
-            Facts {
-                source_type: "WorkThreadEvent",
-                source_id: id,
-                creator_id: event.actor_id,
-                thread_id: Some(event.channel_thread_id),
-                recipient_ids: if check {
-                    event.recipient_user_ids(tx.conn())?
-                } else {
-                    Vec::new()
-                },
-            }
-        }
-        ActivitySource::BoardSlaNudge(id) => {
-            let Some(nudge) = crate::BoardSlaNudge::find_by_id(tx.conn(), id)? else {
-                return Ok(None);
-            };
-            basic("BoardSlaNudge", id, nudge.activity_recipient_ids().to_vec())
         }
         ActivitySource::HuddleGrant(id) => {
             let Some(grant) = crate::models::huddle_grant::HuddleGrant::find_by_id(tx.conn(), id)?

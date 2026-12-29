@@ -13,24 +13,6 @@
     "path": "/rooms/1/bot%2Fkey/messages/3.xml?q=kept"
   },
   {
-    "name": "agents_work",
-    "args": [],
-    "options": {
-      "format": "xml"
-    },
-    "path": "/agents/work.xml"
-  },
-  {
-    "name": "agents_work_thread",
-    "args": [
-      "7"
-    ],
-    "options": {
-      "format": "json"
-    },
-    "path": "/agents/work/7"
-  },
-  {
     "name": "user_profile",
     "args": [
       "7"
@@ -53,13 +35,5 @@
       "user_id": ""
     },
     "path": "/users//profile"
-  },
-  {
-    "name": "agents_work",
-    "args": [],
-    "options": {
-      "format": ""
-    },
-    "path": "/agents/work."
   }
 ]

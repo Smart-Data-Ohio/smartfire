@@ -96,7 +96,6 @@ pub const RESERVED_VANITY_SLUGS: &[&str] = &[
     "messages",
     "threads",
     "events",
-    "boards",
     "bots",
     "agents",
     "integrations",

@@ -68,7 +68,6 @@ function restored(id: number, form: BotForm): BotForm | null {
     runtime: field("runtime"),
     description: field("description"),
     dailyMessageCap: field("dailyMessageCap"),
-    dailyBoardPostCap: field("dailyBoardPostCap"),
     dailyExternalActionCap: field("dailyExternalActionCap"),
   };
 }
@@ -497,12 +496,6 @@ export function BotSection() {
                   value={form.dailyMessageCap}
                   error={first("dailyMessageCap")}
                   onChange={(value) => edit({ dailyMessageCap: value })}
-                />
-                <CapField
-                  label="Board posts a day"
-                  value={form.dailyBoardPostCap}
-                  error={first("dailyBoardPostCap")}
-                  onChange={(value) => edit({ dailyBoardPostCap: value })}
                 />
                 <CapField
                   label="External actions a day"

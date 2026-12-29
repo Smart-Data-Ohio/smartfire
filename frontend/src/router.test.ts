@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { parseBoardSearch } from "./lib/board-search.ts";
 import { SCREENS } from "./lib/screens.ts";
 import { router } from "./router.tsx";
 
@@ -63,9 +62,6 @@ describe("the screen map and the router", () => {
       // Personal agents (Connect an agent) are new with the SPA; classic had no such page.
       "/app/settings/agents",
       "/app/agents/new",
-      // The room-scoped handoff dialog and link form are where the classic pages' resolvers land.
-      "/app/r/:id/t/:id/handoff",
-      "/app/r/:id/t/:id/links",
       // Where a Google confirmation started from the SPA's dialog comes back; no page of its own.
       "/app/sudo/continue",
       // The full-page confirmation; the retained /sudo/new keeps serving its own page until the
@@ -103,79 +99,5 @@ describe("the screen map and the router", () => {
 
       expect(mapped.has(path) || internal.has(path), path).toBe(true);
     }
-  });
-});
-
-describe("board route search", () => {
-  it("keeps valid board search and drops invalid values", () => {
-    expect(parseBoardSearch({ view: "board", status: "all", owner: 7, tag: "api" })).toEqual({
-      view: "board",
-      status: "all",
-      owner: "7",
-      tag: "api",
-    });
-    expect(parseBoardSearch({ view: "other", status: "blocked", owner: [], tag: false })).toEqual(
-      {},
-    );
-  });
-
-  it("inherits board search on posts/new, threads and ordinary room child routes", () => {
-    for (const path of [
-      "/r/900/posts/new",
-      "/r/900/t/42",
-      "/r/900/t/42/handoff",
-      "/r/900/t/42/links",
-      "/r/900/files",
-      "/r/900/automations",
-      "/r/900/m/123",
-    ]) {
-      const leaf = router
-        .matchRoutes(path, { view: "board", status: "all", owner: "me", tag: "api", m: 123 })
-        .at(-1);
-
-      expect(leaf?.search).toMatchObject({ view: "board", status: "all", owner: "me", tag: "api" });
-
-      if (path.startsWith("/r/900/t/42")) expect(leaf?.search).toHaveProperty("m", 123);
-    }
-
-    expect(
-      router.matchRoutes("/r/900/t/new", { parent: 123, status: "open" }).at(-1)?.search,
-    ).toMatchObject({ parent: 123, status: "open" });
-  });
-});
-
-describe("handoff routes", () => {
-  it("opens the handoff dialog over the thread pane", () => {
-    const matches = router.matchRoutes("/r/900/t/42/handoff", {});
-
-    expect(matches.at(-1)?.routeId).toBe("/shell/r/$roomId/t/$threadId/handoff");
-    expect(matches.at(-1)?.params).toMatchObject({ roomId: 900, threadId: 42 });
-    // The thread stays matched under the dialog, so its pane stays open.
-    expect(matches.map((match) => match.routeId)).toContain("/shell/r/$roomId/t/$threadId");
-  });
-
-  it("resolves a bare handoff link, and only for a thread id", () => {
-    const matches = router.matchRoutes("/t/42/handoff", {});
-
-    expect(matches.at(-1)?.routeId).toBe("/shell/t/$threadId/handoff");
-    expect(matches.at(-1)?.params).toMatchObject({ threadId: 42 });
-    // A malformed id fails the params parse: the page is not found, nothing is fetched.
-    expect(router.matchRoutes("/t/abc/handoff", {}).at(-1)?.paramsError).toBeTruthy();
-  });
-
-  it("opens a post's link form over its thread pane", () => {
-    const matches = router.matchRoutes("/r/900/t/42/links", {});
-
-    expect(matches.at(-1)?.routeId).toBe("/shell/r/$roomId/t/$threadId/links");
-    expect(matches.at(-1)?.params).toMatchObject({ roomId: 900, threadId: 42 });
-    expect(matches.map((match) => match.routeId)).toContain("/shell/r/$roomId/t/$threadId");
-  });
-
-  it("resolves a bare links link, and only for a thread id", () => {
-    const matches = router.matchRoutes("/t/42/links", {});
-
-    expect(matches.at(-1)?.routeId).toBe("/shell/t/$threadId/links");
-    expect(matches.at(-1)?.params).toMatchObject({ threadId: 42 });
-    expect(router.matchRoutes("/t/abc/links", {}).at(-1)?.paramsError).toBeTruthy();
   });
 });

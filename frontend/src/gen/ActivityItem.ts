@@ -13,7 +13,7 @@ export type ActivityItem = { id: number, eventType: ActivityEventType, state: Ac
 createdAt: string,
 /**
  * The inbox's sort key: bumped by every state change (`save_state`), when a grouped thread
- * or work item is re-pointed at newer activity, and when an old item is re-armed
+ * item is re-pointed at newer activity, and when an old item is re-armed
  * (`refresh_unread`). New on the wire: the classic JSON sorts by it but leaves it out.
  */
 updatedAt: string,

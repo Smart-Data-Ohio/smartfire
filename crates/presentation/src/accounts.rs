@@ -55,7 +55,6 @@ pub struct BotAgentForm {
     pub runtime: Option<String>,
     pub description: Option<String>,
     pub daily_message_cap: Option<i64>,
-    pub daily_board_post_cap: Option<i64>,
     pub daily_external_action_cap: Option<i64>,
     pub raw_caps: std::collections::BTreeMap<String, Option<String>>,
     pub suspended: bool,

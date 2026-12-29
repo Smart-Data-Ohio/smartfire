@@ -1,6 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
 import { THREAD_IDS } from "../../mock/s2/seed.ts";
-import { BOARD_POST_IDS, BOARD_ROOM_ID } from "../../mock/s6/seed.ts";
 import type { MessagePage } from "../../src/gen/MessagePage.ts";
 import {
   expect,
@@ -8,8 +7,6 @@ import {
   openApp,
   postMessage,
   ROOM_IDS,
-  scrollByWheel,
-  stopTrackingThread,
   syncWelcomed,
   test,
   USER_IDS,
@@ -194,15 +191,9 @@ for (const close of ["Esc", "outside click"] as const) {
   });
 }
 
-async function scenario(page: Page, conversation: "room" | "thread", tracked = false) {
+async function scenario(page: Page, conversation: "room" | "thread") {
   const releaseSync = await holdSync(page);
   const threadId = THREAD_IDS.generalActive;
-
-  if (conversation === "thread" && !tracked) {
-    // The work seed now tracks this thread. Keep the original ordinary-thread viewport so
-    // the older control is offscreen but still mounted in Virtua's buffer for native focus.
-    await stopTrackingThread(page.request, threadId);
-  }
 
   const messagesPath =
     conversation === "room"
@@ -248,7 +239,7 @@ async function scenario(page: Page, conversation: "room" | "thread", tracked = f
     conversation === "room" ? `r/${ROOM_IDS.engineering}` : `r/${ROOM_IDS.general}/t/${threadId}`,
   );
 
-  if (!tracked) await imageRequested.promise;
+  await imageRequested.promise;
 
   const refreshed = page.waitForResponse((response) => response.url().endsWith(messagesPath));
 
@@ -264,10 +255,8 @@ async function scenario(page: Page, conversation: "room" | "thread", tracked = f
 
   await atEnd(list);
 
-  if (!tracked) {
-    await stableTop(older);
-    await expect(older).not.toBeInViewport();
-  }
+  await stableTop(older);
+  await expect(older).not.toBeInViewport();
 
   const post = async () => {
     const state = await (await page.request.get("/__mock/state")).json();
@@ -329,114 +318,6 @@ async function scenario(page: Page, conversation: "room" | "thread", tracked = f
 
   return { list, older, post, stays, grow: () => imageReleased.resolve() };
 }
-
-async function fittingWork(page: Page) {
-  const threadId = BOARD_POST_IDS.onboardingChecklist;
-
-  await page.setViewportSize({ width: 1440, height: 1200 });
-  await page.route(`**/api/v1/threads/${threadId}/messages**`, async (route) => {
-    const response = await route.fetch();
-    const body: MessagePage = await response.json();
-
-    body.messages = body.messages.slice(0, 1).map((message) => ({
-      ...message,
-      bodyHtml: "<p>A short reply</p>",
-      attachment: null,
-      cards: [],
-      poll: null,
-    }));
-    body.before = null;
-    body.after = null;
-    await route.fulfill({ response, json: body });
-  });
-  const welcomed = syncWelcomed(page);
-
-  await openApp(page, `r/${BOARD_ROOM_ID}/t/${threadId}`);
-  await welcomed;
-  const list = page.getByRole("log", { name: "Replies" });
-  const work = list.locator(".post-work");
-
-  await expect(list).toHaveAttribute("data-placement-settled", "true");
-  await expect
-    .poll(() => list.evaluate((element) => element.scrollHeight - element.clientHeight))
-    .toBe(0);
-  const top = await stableTop(work);
-
-  const staysAfterReply = async () => {
-    const state = await (await page.request.get("/__mock/state")).json();
-
-    const posted = await page.request.post("/__mock/thread-post", {
-      headers: { "X-CSRF-Token": state.csrfToken },
-      data: {
-        threadId,
-        userId: USER_IDS.maya,
-        markdown: Array.from({ length: 100 }, (_, index) => `Long reply paragraph ${index}`).join(
-          "\n\n",
-        ),
-      },
-    });
-
-    expect(posted.ok()).toBe(true);
-    await expect(list.getByText("Long reply paragraph 99", { exact: true })).toBeAttached();
-    await expect
-      .poll(() => list.evaluate((element) => element.scrollHeight - element.clientHeight))
-      .toBeGreaterThan(500);
-    await expect(work).toBeInViewport();
-    await expect
-      .poll(async () => Math.abs((await position(work)).after - top))
-      .toBeLessThanOrEqual(3);
-    await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(0);
-  };
-
-  return { list, work, staysAfterReply };
-}
-
-// The Owner menu is the same shared menu, so the Status menu stands for both.
-for (const key of ["End", "ArrowDown"] as const) {
-  test(`${key} in the open Status menu keeps fitting work in place after a long reply`, async ({
-    page,
-  }) => {
-    const { list, work, staysAfterReply } = await fittingWork(page);
-
-    await work.getByRole("button", { name: /^Status:/ }).click();
-    const menu = page.getByRole("menu");
-
-    await expect(menu).toBeVisible();
-    await menu.press(key);
-    await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(0);
-    await page.keyboard.press("Escape");
-    await expect(menu).not.toBeVisible();
-    await staysAfterReply();
-  });
-}
-
-for (const key of ["End", "ArrowDown"] as const) {
-  test(`${key} on a handoff dialog button keeps fitting work in place after a long reply`, async ({
-    page,
-  }) => {
-    const { work, staysAfterReply } = await fittingWork(page);
-
-    await work.getByRole("button", { name: "Hand off to an agent" }).click();
-    const dialog = page.getByRole("dialog", { name: /^Hand off/ });
-
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole("button", { name: "Cancel", exact: true }).press(key);
-    await page.keyboard.press("Escape");
-    await expect(dialog).not.toBeVisible();
-    await staysAfterReply();
-  });
-}
-
-test("typing and navigation in the reply composer keep fitting work in place", async ({ page }) => {
-  const { staysAfterReply } = await fittingWork(page);
-  const composer = page.getByRole("textbox", { name: "Reply…" });
-
-  await composer.pressSequentially("Draft reply");
-  await composer.press("End");
-  await composer.press("ArrowDown");
-  await expect(composer).toHaveValue("Draft reply");
-  await staysAfterReply();
-});
 
 test("composer typing and thread-pane keys leave the room reader in place", async ({ page }) => {
   await page.route(`**/api/v1/rooms/${ROOM_IDS.general}/messages**`, async (route) => {
@@ -516,32 +397,6 @@ test("composer typing and thread-pane keys leave the room reader in place", asyn
   await expect.poll(async () => Math.abs((await position(row)).after - top)).toBeLessThanOrEqual(3);
   await expect.poll(() => room.evaluate((element) => element.scrollTop)).toBe(offset);
   await expect(composer).toHaveValue("Room draft");
-});
-
-test("a tracked thread holds a reader's position after an older reply returns from outside overscan", async ({
-  page,
-}) => {
-  const { list, older, post, stays } = await scenario(page, "thread", true);
-  const work = page.getByRole("region", { name: "Work", exact: true });
-
-  await expect(work).toBeVisible();
-  await expect(list).toHaveAttribute("data-placement-settled", "true");
-  await expect(older).toHaveCount(0);
-
-  const distance = await list.evaluate((element) =>
-    Math.min(element.scrollTop, element.clientHeight + 450),
-  );
-
-  await scrollByWheel(page, list, -distance);
-  await expect(older).toBeAttached();
-  await readerScroll(list, older);
-  await expect(older).toBeInViewport();
-  const top = await stableTop(older);
-  const incoming = await post();
-
-  await stays(top);
-  await expect(work).toBeVisible();
-  await expect(incoming).not.toBeInViewport();
 });
 
 for (const conversation of ["room", "thread"] as const) {

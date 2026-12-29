@@ -1,4 +1,4 @@
-//! Event/board pusher execution and WS13's huddle policy/transport seam. Source mutation,
+//! Event pusher execution and WS13's huddle policy/transport seam. Source mutation,
 //! reminder/nudge claims, and huddle payload construction belong to WS14/WS12/WS13.
 use crate::models::notification_policy::dnd_exceptions_for;
 use crate::sql::{query_all, query_one};
@@ -75,13 +75,6 @@ pub struct EventReminderJob {
 }
 impl Job for EventReminderJob {
     const CLASS: &'static str = "Event::ReminderPushJob";
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BoardNudgeJob {
-    pub nudge_id: i64,
-}
-impl Job for BoardNudgeJob {
-    const CLASS: &'static str = "BoardAutomations::NudgePushJob";
 }
 
 /// WS13's final wire contract. Its `huddle_notices::PushRequest` serializes this exact
@@ -242,126 +235,6 @@ pub fn event_reminder_push(
     Ok(Some(PushDelivery {
         payload: event.payload(conn, now)?,
         subscriptions: PushSubscription::for_users(conn, &ids)?,
-    }))
-}
-
-/// Compatibility view for the existing WS17 pusher; facts come from WS12's typed model.
-#[derive(Debug)]
-pub struct BoardNudgeSource {
-    pub id: i64,
-    pub room_id: i64,
-    pub thread_id: i64,
-    pub recipient_id: i64,
-    pub work_status: String,
-    pub stage: String,
-}
-impl BoardNudgeSource {
-    pub fn find(conn: &Connection, id: i64) -> Result<Self> {
-        let nudge = crate::BoardSlaNudge::find(conn, id)?;
-        Ok(Self {
-            id: nudge.id,
-            room_id: nudge.room_id,
-            thread_id: nudge.channel_thread_id,
-            recipient_id: nudge.recipient_id,
-            work_status: nudge.work_status,
-            stage: nudge.stage,
-        })
-    }
-    pub fn payload(&self, conn: &Connection) -> Result<PushPayload> {
-        let room = Room::find(conn, self.room_id)?;
-        let name: Option<String> = query_one(
-            conn,
-            "SELECT name FROM channel_threads WHERE id=?",
-            [self.thread_id],
-            |r| r.get(0),
-        )?
-        .ok_or(crate::Error::RecordNotFound("ChannelThread"))?;
-        let label = match self.work_status.as_str() {
-            "planned" => "Planned".into(),
-            "in_progress" => "In progress".into(),
-            "blocked" => "Blocked".into(),
-            "done" => "Done".into(),
-            other => humanize(other),
-        };
-        let prefix = if self.stage == "escalation" {
-            "Escalated"
-        } else {
-            "SLA breach"
-        };
-        Ok(PushPayload::new(
-            room.name.unwrap_or_default(),
-            format!("{prefix}: {} sitting in {label}", name.unwrap_or_default()),
-            format!("/rooms/{}?thread={}", self.room_id, self.thread_id),
-            Some(format!("board-nudge-{}", self.thread_id)),
-        ))
-    }
-}
-fn humanize(value: &str) -> String {
-    // ActiveSupport::Inflector.humanize and config/initializers/inflections.rb.
-    let spaces = value.replace('_', " ");
-    let mut text = spaces.trim_start_matches(['\0', ' ', '\t', '\n', '\r', '\x0b', '\x0c']);
-    if value.ends_with("_id") {
-        text = text.strip_suffix(" id").unwrap_or(text);
-    }
-    let mut result = String::new();
-    let mut run = String::new();
-    let append = |result: &mut String, run: &mut String| {
-        let lowered = rails_compat::unicode::downcase(run);
-        result.push_str(match lowered.as_str() {
-            "http" => "HTTP",
-            "oauth" => "OAuth",
-            _ => &lowered,
-        });
-        run.clear();
-    };
-    for c in text.chars() {
-        if rails_compat::unicode::alphabetic(c) || c.is_ascii_digit() {
-            run.push(c);
-        } else {
-            append(&mut result, &mut run);
-            result.push(c);
-        }
-    }
-    append(&mut result, &mut run);
-    if let Some(c) = result
-        .chars()
-        .next()
-        .filter(|c| rails_compat::unicode::alphabetic(*c))
-    {
-        let mut bytes = [0; 4];
-        let first = rails_compat::unicode::upcase(c.encode_utf8(&mut bytes));
-        result.replace_range(..c.len_utf8(), &first);
-    }
-    result
-}
-pub fn board_nudge_push(
-    conn: &Connection,
-    id: i64,
-    now: Timestamp,
-) -> Result<Option<PushDelivery>> {
-    let nudge = BoardNudgeSource::find(conn, id)?;
-    let Some(thread) = crate::ChannelThread::find_by_id(conn, nudge.thread_id)? else {
-        return Ok(None);
-    };
-    if !thread.readable_by(conn, nudge.recipient_id)? {
-        return Ok(None);
-    }
-    let author = thread.creator_id;
-    if super::ignore_policy::ignored(conn, nudge.recipient_id, author)? {
-        return Ok(None);
-    }
-    let recipient = UserStatusSettings::find(conn, nudge.recipient_id)?;
-    if !recipient.active_human()
-        || Membership::find_by_room_and_user(conn, nudge.room_id, nudge.recipient_id)?.is_none()
-    {
-        return Ok(None);
-    }
-    if allowed_reminders(conn, &[nudge.recipient_id], nudge.room_id, now)?.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(PushDelivery {
-        payload: nudge.payload(conn)?,
-        subscriptions: PushSubscription::for_user(conn, nudge.recipient_id)?,
     }))
 }
 

@@ -30,28 +30,24 @@ pub enum PostingCheck {
 #[derive(Clone, Copy)]
 pub enum Cap {
     Messages,
-    BoardPosts,
     ExternalActions,
 }
 impl Cap {
     fn name(self) -> &'static str {
         match self {
             Self::Messages => "messages",
-            Self::BoardPosts => "board_posts",
             Self::ExternalActions => "external_actions",
         }
     }
     fn noun(self) -> &'static str {
         match self {
             Self::Messages => "message",
-            Self::BoardPosts => "board post",
             Self::ExternalActions => "external action",
         }
     }
     fn column(self) -> &'static str {
         match self {
             Self::Messages => "daily_message_cap",
-            Self::BoardPosts => "daily_board_post_cap",
             Self::ExternalActions => "daily_external_action_cap",
         }
     }
@@ -215,7 +211,6 @@ pub fn usage(conn: &Connection, agent_id: i64, now: Timestamp) -> Result<Value> 
     let window = daily_window(now, &zone(conn, user_id)?)?;
     Ok(json!({
         "messages": cap_usage(conn, agent_id, user_id, Cap::Messages, &window)?,
-        "board_posts": cap_usage(conn, agent_id, user_id, Cap::BoardPosts, &window)?,
         "external_actions": cap_usage(conn, agent_id, user_id, Cap::ExternalActions, &window)?
     }))
 }
@@ -231,11 +226,7 @@ pub fn cap_usage(
 ) -> Result<i64> {
     let (sql, owner) = match cap {
         Cap::Messages => (
-            "SELECT COUNT(*) FROM messages WHERE creator_id=? AND created_at BETWEEN ? AND ? AND board_post_opener=0",
-            user_id,
-        ),
-        Cap::BoardPosts => (
-            "SELECT COUNT(*) FROM channel_threads WHERE creator_id=? AND created_at BETWEEN ? AND ? AND room_id IN (SELECT id FROM rooms WHERE type='Rooms::Board')",
+            "SELECT COUNT(*) FROM messages WHERE creator_id=? AND created_at BETWEEN ? AND ?",
             user_id,
         ),
         Cap::ExternalActions => (

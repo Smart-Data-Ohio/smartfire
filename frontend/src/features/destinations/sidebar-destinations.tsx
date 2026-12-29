@@ -5,7 +5,7 @@ import { useWelcome } from "../welcome/welcome-store.ts";
 import "./destinations.css";
 
 interface DestinationLinkProps {
-  readonly to: "/guide" | "/saved" | "/scheduled" | "/work" | "/agents";
+  readonly to: "/guide" | "/saved" | "/scheduled" | "/agents";
   readonly icon: IconName;
   readonly label: string;
 }
@@ -47,7 +47,6 @@ export function SidebarDestinations() {
       {guide ? <DestinationLink to="/guide" icon="map-pin" label="Server guide" /> : null}
       <DestinationLink to="/saved" icon="bookmark" label="Saved" />
       <DestinationLink to="/scheduled" icon="clock" label="Scheduled" />
-      <DestinationLink to="/work" icon="briefcase" label="Work" />
       <DestinationLink to="/agents" icon="bot" label="Agents" />
     </ul>
   );

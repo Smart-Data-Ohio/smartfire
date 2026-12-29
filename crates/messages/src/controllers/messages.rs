@@ -401,7 +401,7 @@ pub enum ThreadOutcome {
     ClientMessageIdTaken,
 }
 
-/// `channel_threads#create` in a channel (not a board): the thread on `parent_message_id`, the
+/// `channel_threads#create` in a channel: the thread on `parent_message_id`, the
 /// creator's thread membership and the first reply, in one write. A retry of the reply's
 /// `client_message_id` finds the thread its first attempt started. Posts nothing itself; the
 /// thread's frames come from its write, as the classic action's do.

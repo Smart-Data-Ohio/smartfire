@@ -23,7 +23,7 @@ type Load =
 
 /**
  * The classic "Email to room" section: the forward-to-room address, or the control that creates
- * it. Shown on every emailable room (not a board, not a direct message) to the creator and
+ * it. Shown on every emailable room (excluding direct messages) to the creator and
  * administrators. POST always rotates the token; the button is hidden when the workspace has no
  * inbound domain, matching the classic page.
  */

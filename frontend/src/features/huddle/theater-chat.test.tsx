@@ -180,16 +180,6 @@ describe("the chat beside theater mode", () => {
     expect(screen.queryByRole("button", { name: /chat$/ })).toBeNull();
   });
 
-  it("isn't offered in a board, which has no conversation", async () => {
-    roomOfKind("board");
-    callStore.setState(inCall(), true);
-    await mount();
-
-    expect(callView().dataset.theater).toBe("true");
-    expect(callView().dataset.chat).toBeUndefined();
-    expect(screen.queryByRole("button", { name: /chat$/ })).toBeNull();
-  });
-
   it("shares a phone's full-screen call view with the chat under the share", async () => {
     screenWidth(true);
     roomOfKind("open");

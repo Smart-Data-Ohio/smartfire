@@ -6,43 +6,113 @@ use rusqlite::{
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};
 
+type Object = (&'static str, &'static str);
+const BOARDS_AND_WORK: &str = "20261229013000";
+
 struct Retirement {
     version: &'static str,
     tables: &'static [&'static str],
-    triggers: &'static [(&'static str, &'static str)],
+    columns: &'static [Object],
+    indexes: &'static [Object],
+    foreign_keys: &'static [(&'static str, &'static str, &'static str)],
+    triggers: &'static [Object],
 }
 
-const RETIREMENTS: &[Retirement] = &[Retirement {
-    version: "20261228235000",
-    tables: &[
-        // Both foreign keys on this ledger point into the retired schema.
-        "agent_exposures",
-        "swarm_agent_epochs",
-        "swarm_board_agents",
-        "swarm_boards",
-        "swarm_budget_entries",
-        "swarm_budgets",
-        "swarm_dependencies",
-        "swarm_item_links",
-        "swarm_item_payloads",
-        "swarm_items",
-        "swarm_leases",
-        "swarm_output_counters",
-        "swarm_receipts",
-        "swarm_reports",
-        "swarm_review_approvals",
-        "swarm_task_attempts",
-        "swarm_task_events",
-        "swarm_tasks",
-    ],
-    triggers: &[
-        ("agents", "agents_personal_block_enrolled"),
-        ("agents", "swarm_agent_authority_lost"),
-        ("agents", "swarm_agent_deleted"),
-        ("memberships", "swarm_membership_removed"),
-        ("users", "swarm_user_authority_lost"),
-    ],
-}];
+const RETIREMENTS: &[Retirement] = &[
+    Retirement {
+        version: "20261228235000",
+        tables: &[
+            // Both foreign keys on this ledger point into the retired schema.
+            "agent_exposures",
+            "swarm_agent_epochs",
+            "swarm_board_agents",
+            "swarm_boards",
+            "swarm_budget_entries",
+            "swarm_budgets",
+            "swarm_dependencies",
+            "swarm_item_links",
+            "swarm_item_payloads",
+            "swarm_items",
+            "swarm_leases",
+            "swarm_output_counters",
+            "swarm_receipts",
+            "swarm_reports",
+            "swarm_review_approvals",
+            "swarm_task_attempts",
+            "swarm_task_events",
+            "swarm_tasks",
+        ],
+        columns: &[],
+        indexes: &[],
+        foreign_keys: &[],
+        triggers: &[
+            ("agents", "agents_personal_block_enrolled"),
+            ("agents", "swarm_agent_authority_lost"),
+            ("agents", "swarm_agent_deleted"),
+            ("memberships", "swarm_membership_removed"),
+            ("users", "swarm_user_authority_lost"),
+        ],
+    },
+    Retirement {
+        version: BOARDS_AND_WORK,
+        tables: &[
+            "board_sla_nudges",
+            "board_sla_rules",
+            "board_stale_digests",
+            "board_tag_assignments",
+            "board_tags",
+            "thread_tags",
+            "work_handoffs",
+            "work_thread_events",
+            "work_thread_links",
+        ],
+        columns: &[
+            ("rooms", "tags_required"),
+            ("rooms", "default_board_tag_id"),
+            ("channel_threads", "result_markdown"),
+            ("channel_threads", "result_updated_at"),
+            ("channel_threads", "result_updated_by_id"),
+            ("channel_threads", "run_url"),
+            ("channel_threads", "work_owner_id"),
+            ("channel_threads", "work_status"),
+            ("channel_threads", "work_status_changed_at"),
+            ("channel_threads", "client_post_id"),
+            ("messages", "board_post_opener"),
+            ("agents", "daily_board_post_cap"),
+            ("agent_steps", "channel_thread_id"),
+        ],
+        indexes: &[
+            (
+                "channel_threads",
+                "index_channel_threads_on_room_and_work_status_and_activity",
+            ),
+            ("channel_threads", "index_channel_threads_on_work_owner_id"),
+            (
+                "channel_threads",
+                "index_channel_threads_on_room_creator_client_post_id",
+            ),
+            ("agent_steps", "index_agent_steps_on_channel_thread_id"),
+        ],
+        foreign_keys: &[
+            ("channel_threads", "work_owner_id", "users"),
+            ("rooms", "default_board_tag_id", "board_tags"),
+        ],
+        triggers: &[
+            (
+                "channel_threads",
+                "activity_revision_channel_threads_insert",
+            ),
+            (
+                "channel_threads",
+                "activity_revision_channel_threads_update",
+            ),
+            (
+                "channel_threads",
+                "activity_revision_channel_threads_delete",
+            ),
+        ],
+    },
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -96,8 +166,10 @@ pub fn verify(before: &Path, after: &Path) -> Result<String, Error> {
     let after_versions = crate::schema::applied_versions(&after)?;
     let retirements: Vec<_> = after_versions
         .difference(&before_versions)
+        .filter(|_| !before_versions.is_empty())
         .filter_map(|version| RETIREMENTS.iter().find(|entry| entry.version == version))
         .collect();
+    let drop_boards = retirements.iter().any(|r| r.version == BOARDS_AND_WORK);
     let mut preserved = 0;
     let mut additive_columns = 0;
     for table in &before_tables {
@@ -106,23 +178,51 @@ pub fn verify(before: &Path, after: &Path) -> Result<String, Error> {
                 .iter()
                 .any(|entry| entry.tables.contains(&table.as_str()))
             {
-                output.push_str(&format!("{table}: retired\n"));
+                let count: i64 = before.query_row(
+                    &format!("SELECT count(*) FROM {}", quote(table)),
+                    [],
+                    |r| r.get(0),
+                )?;
+                output.push_str(&format!("{table}: retired (rows {count})\n"));
             } else {
                 mismatch(&mut output, &mut mismatches, table, "table is missing");
             }
             continue;
         }
         preserved += 1;
-        let columns = rows(&before, &format!("PRAGMA table_xinfo({})", quote(table)))?;
+        let mut columns = rows(&before, &format!("PRAGMA table_xinfo({})", quote(table)))?;
         let after_columns = rows(&after, &format!("PRAGMA table_xinfo({})", quote(table)))?;
-        let mut schema_matches = columns.iter().all(|column| after_columns.contains(column));
-        let before_indexes = indexes(&before, table)?;
-        let after_indexes = indexes(&after, table)?;
-        schema_matches &= before_indexes
-            .iter()
-            .all(|(name, signature)| after_indexes.get(name) == Some(signature));
-        let before_foreign_keys = foreign_keys(&before, table)?;
-        let after_foreign_keys = foreign_keys(&after, table)?;
+        let original_count = columns.len();
+        columns.retain(|column| {
+            let Value::Text(name) = &column[1] else {
+                return true;
+            };
+            !retirements
+                .iter()
+                .any(|r| r.columns.contains(&(table, name)))
+                || after_columns.iter().any(|current| current[1] == column[1])
+        });
+        // Rebuilding or dropping a column shifts the cids in both xinfo pragmas.
+        let shifted = columns.len() != original_count;
+        let start = usize::from(shifted);
+        let mut schema_matches = columns.iter().all(|column| {
+            after_columns
+                .iter()
+                .any(|current| current[start..] == column[start..])
+        });
+        let before_indexes = indexes(&before, table, shifted)?;
+        let after_indexes = indexes(&after, table, shifted)?;
+        schema_matches &=
+            before_indexes
+                .iter()
+                .all(|(name, signature)| match after_indexes.get(name) {
+                    Some(current) => current == signature,
+                    None => retirements
+                        .iter()
+                        .any(|r| r.indexes.contains(&(table, name))),
+                });
+        let before_foreign_keys = foreign_keys(&before, table, &retirements)?;
+        let after_foreign_keys = foreign_keys(&after, table, &[])?;
         schema_matches &= before_foreign_keys
             .iter()
             .all(|(key, count)| after_foreign_keys.get(key).copied().unwrap_or(0) >= *count);
@@ -132,6 +232,18 @@ pub fn verify(before: &Path, after: &Path) -> Result<String, Error> {
             before_triggers
                 .iter()
                 .all(|(name, sql)| match after_triggers.get(name) {
+                    Some(current)
+                        if drop_boards
+                            && matches!(
+                                (table.as_str(), name.as_str()),
+                                (
+                                    "agent_grants",
+                                    "personal_agent_grant_insert" | "personal_agent_grant_update"
+                                ) | ("agents", "personal_agent_kind_update")
+                            ) =>
+                    {
+                        *current == sql.replace(",'manage_threads'", "")
+                    }
                     Some(current) => current == sql,
                     None => retirements
                         .iter()
@@ -148,14 +260,27 @@ pub fn verify(before: &Path, after: &Path) -> Result<String, Error> {
         let names = columns
             .iter()
             .map(|column| match &column[1] {
-                Value::Text(name) => Ok(quote(name)),
+                Value::Text(name) => Ok(name.as_str()),
                 _ => Err(Error::Input("invalid column metadata".into())),
             })
-            .collect::<Result<Vec<_>, _>>()?
-            .join(", ");
-        let sql = format!("SELECT {names} FROM {}", quote(table));
-        let old_rows = fingerprints(&before, &sql)?;
-        let new_rows = fingerprints(&after, &sql);
+            .collect::<Result<Vec<_>, _>>()?;
+        let select = |convert_boards: bool| {
+            let projection = names
+                .iter()
+                .map(|&name| {
+                    if convert_boards && table == "rooms" && name == "type" {
+                        "CASE WHEN type = 'Rooms::Board' THEN 'Rooms::Closed' ELSE type END"
+                            .to_owned()
+                    } else {
+                        quote(name)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("SELECT {projection} FROM {}", quote(table))
+        };
+        let old_rows = fingerprints(&before, &select(drop_boards))?;
+        let new_rows = fingerprints(&after, &select(false));
         let data_matches = new_rows.as_ref().is_ok_and(|new| old_rows == *new);
         if !data_matches {
             mismatch(
@@ -226,18 +351,31 @@ fn table_names(conn: &Connection) -> rusqlite::Result<Vec<String>> {
         .query_map([], |r| r.get(0))?.collect()
 }
 
-fn indexes(conn: &Connection, table: &str) -> rusqlite::Result<BTreeMap<String, Vec<Vec<Value>>>> {
+fn indexes(
+    conn: &Connection,
+    table: &str,
+    shifted: bool,
+) -> rusqlite::Result<BTreeMap<String, Vec<Vec<Value>>>> {
     let mut signatures = BTreeMap::new();
     for row in rows(conn, &format!("PRAGMA index_list({})", quote(table)))? {
         let Value::Text(name) = &row[1] else { continue };
         let mut signature = vec![row[2..].to_vec()];
-        signature.extend(rows(conn, &format!("PRAGMA index_xinfo({})", quote(name)))?);
+        for mut column in rows(conn, &format!("PRAGMA index_xinfo({})", quote(name)))? {
+            if shifted && matches!(column[1], Value::Integer(cid) if cid >= 0) {
+                column[1] = Value::Null;
+            }
+            signature.push(column);
+        }
         signatures.insert(name.clone(), signature);
     }
     Ok(signatures)
 }
 
-fn foreign_keys(conn: &Connection, table: &str) -> rusqlite::Result<BTreeMap<String, usize>> {
+fn foreign_keys(
+    conn: &Connection,
+    table: &str,
+    retirements: &[&Retirement],
+) -> rusqlite::Result<BTreeMap<String, usize>> {
     let mut groups: BTreeMap<i64, Vec<Vec<Value>>> = BTreeMap::new();
     for row in rows(conn, &format!("PRAGMA foreign_key_list({})", quote(table)))? {
         let Value::Integer(id) = row[0] else { continue };
@@ -245,6 +383,21 @@ fn foreign_keys(conn: &Connection, table: &str) -> rusqlite::Result<BTreeMap<Str
     }
     let mut counts = BTreeMap::new();
     for mut rows in groups.into_values() {
+        if let [row] = rows.as_slice()
+            && let [
+                _,
+                Value::Text(target),
+                Value::Text(from),
+                Value::Text(to),
+                ..,
+            ] = row.as_slice()
+            && to == "id"
+            && retirements
+                .iter()
+                .any(|r| r.foreign_keys.contains(&(table, from, target)))
+        {
+            continue;
+        }
         rows.sort_by_key(|row| match row[0] {
             Value::Integer(seq) => seq,
             _ => 0,
@@ -338,7 +491,7 @@ mod tests {
     fn accepts_only_the_objects_retired_by_the_migration() {
         let (_dir, before, after) = retirement();
         let report = verify(&before, &after).unwrap();
-        assert_eq!(report.matches(": retired\n").count(), 18);
+        assert_eq!(report.matches(": retired (rows ").count(), 18);
         assert!(report.contains("ws18_data: rows 1 -> 1, schema MATCH, data MATCH"));
     }
 
@@ -406,6 +559,131 @@ mod tests {
         };
         assert!(report.contains("swarm_boards: preexisting schema changed"));
         assert!(report.contains("agents: preexisting schema changed"));
+    }
+
+    fn boards() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let before = dir.path().join("before.sqlite3");
+        let after = dir.path().join("after.sqlite3");
+        let catalog = crate::migrations::catalog();
+        let index = catalog
+            .iter()
+            .position(|m| m.version == BOARDS_AND_WORK)
+            .unwrap();
+        let dump = schema::generate(&catalog[..index]).unwrap();
+        let conn = Connection::open(&before).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute_batch(&dump.schema_sql).unwrap();
+        for version in dump.schema_migrations.lines() {
+            conn.execute("INSERT INTO schema_migrations VALUES (?)", [version])
+                .unwrap();
+        }
+        conn.execute_batch("
+            INSERT INTO rooms(id,type,name,creator_id,created_at,updated_at,tags_required)
+            VALUES (1,'Rooms::Board','Plans',1,1,1,1), (2,'Rooms::Open','General',1,1,1,0);
+            INSERT INTO thread_tags(channel_thread_id,name,created_at,updated_at) VALUES (1,'blue',1,1);
+            INSERT INTO agent_steps(agent_id,channel_thread_id,name,created_at,updated_at) VALUES (1,1,'old',1,1);
+            UPDATE sqlite_sequence SET seq=99 WHERE name='rooms';
+        ").unwrap();
+        drop(conn);
+        std::fs::copy(&before, &after).unwrap();
+        let conn = Connection::open(&after).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        conn.execute_batch(&catalog[index].sql).unwrap();
+        conn.execute(
+            "INSERT INTO schema_migrations VALUES (?)",
+            [BOARDS_AND_WORK],
+        )
+        .unwrap();
+        (dir, before, after)
+    }
+
+    #[test]
+    fn retires_board_data_and_converts_only_boards() {
+        let (_dir, before, after) = boards();
+        let report = verify(&before, &after).unwrap();
+        assert_eq!(report.matches(": retired (rows ").count(), 9);
+        assert!(report.contains("thread_tags: retired (rows 1)"));
+        assert!(report.contains("agent_steps: rows 1 -> 1, schema MATCH, data MATCH"));
+        assert!(report.contains("ADDITIVE: 0 tables, 0 columns"));
+        let conn = Connection::open(&after).unwrap();
+        assert_eq!(
+            rows(&conn, "SELECT type FROM rooms ORDER BY id").unwrap(),
+            [
+                vec![Value::Text("Rooms::Closed".into())],
+                vec![Value::Text("Rooms::Open".into())]
+            ]
+        );
+        assert_eq!(
+            rows(&conn, "SELECT seq FROM sqlite_sequence WHERE name='rooms'").unwrap(),
+            [vec![Value::Integer(99)]]
+        );
+        assert!(matches!(verify(&after, &before), Err(Error::Mismatch(_))));
+        let copy = after.with_extension("copy");
+        std::fs::copy(&after, &copy).unwrap();
+        for (left, right) in [(&after, &copy), (&copy, &after)] {
+            assert!(!verify(left, right).unwrap().contains(": retired"));
+        }
+    }
+
+    #[test]
+    fn boards_retirement_is_scoped_to_new_versions_with_a_baseline() {
+        let (_dir, before, after) = boards();
+        for (path, sql) in [
+            (
+                &before,
+                "INSERT INTO schema_migrations VALUES ('20261229013000')",
+            ),
+            (&before, "DROP TABLE schema_migrations"),
+            (
+                &after,
+                "DELETE FROM schema_migrations WHERE version='20261229013000'",
+            ),
+        ] {
+            Connection::open(path).unwrap().execute_batch(sql).unwrap();
+            let Err(Error::Mismatch(report)) = verify(&before, &after) else {
+                panic!("accepted {sql}")
+            };
+            assert!(report.contains("thread_tags: table is missing"));
+            assert!(report.contains("rooms: preexisting schema changed"));
+            assert!(!report.contains(": retired"));
+        }
+    }
+
+    #[test]
+    fn board_migration_cannot_lose_other_objects_or_change_retained_values() {
+        let (_dir, before, after) = boards();
+        for sql in [
+            "DROP TABLE agent_steps",
+            "ALTER TABLE rooms DROP COLUMN topic",
+            "DROP INDEX index_rooms_on_inbound_email_token",
+            "DROP TRIGGER channel_thread_visibility_valid",
+            "DROP TRIGGER personal_agent_grant_update",
+            "UPDATE rooms SET type='Rooms::Open' WHERE id=1",
+            "UPDATE rooms SET type='Rooms::Closed' WHERE id=2",
+            "UPDATE rooms SET name='changed'",
+            "DELETE FROM agent_steps",
+        ] {
+            let copy = after.with_extension("copy");
+            std::fs::copy(&after, &copy).unwrap();
+            Connection::open(&copy).unwrap().execute_batch(sql).unwrap();
+            assert!(
+                matches!(verify(&before, &copy), Err(Error::Mismatch(_))),
+                "accepted {sql}"
+            );
+        }
+        for (path, definition) in [(&before, "REFERENCES users(id)"), (&after, "")] {
+            Connection::open(path)
+                .unwrap()
+                .execute_batch(&format!(
+                    "ALTER TABLE rooms ADD COLUMN extra INTEGER {definition}"
+                ))
+                .unwrap();
+        }
+        let Err(Error::Mismatch(report)) = verify(&before, &after) else {
+            panic!("accepted foreign key loss")
+        };
+        assert!(report.contains("rooms: preexisting schema changed"));
     }
 
     #[test]

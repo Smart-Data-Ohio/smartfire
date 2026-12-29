@@ -68,7 +68,6 @@ async fn capture(
             "ordinary_thread" => (10,"mention",serde_json::json!({}),None,Some(136976342)),
             "ordinary_room" => (11,"mention",serde_json::json!({}),None,Some(136976342)),
             "approval" => (7,"approval_decided",serde_json::json!({}),Some(900191101),None),
-            "work" => (900191201,"work_assigned",serde_json::json!({"work_snapshot":{"title":"Signed work"}}),None,None),
             "completion" => (900191202,"github_action_completed",serde_json::json!({"approval_id":900191101,"action":"github.comment","status":"completed"}),None,None),
             _ => (123,"mention",serde_json::json!({}),None,Some(136976342)),
         };
@@ -170,7 +169,7 @@ async fn ws11_webhook_key_raw_body_signature() {
 }
 #[tokio::test]
 async fn ws11_webhook_key_nonmessage_signatures() {
-    for c in ["approval", "work", "completion"] {
+    for c in ["approval", "completion"] {
         capture(c).await;
     }
 }

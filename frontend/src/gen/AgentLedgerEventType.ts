@@ -3,4 +3,4 @@
 /**
  * What an agent's ledger entry records (`agent_events.event_type`).
  */
-export type AgentLedgerEventType = "mention" | "direct_message" | "reply" | "approval_decided" | "github_action_completed" | "fizzy_action_completed" | "work_assigned" | "work_unassigned" | "work_handed_off" | "slash_command" | "posted" | "delivery_suppressed_rate_limit" | "delivery_suppressed_hop_limit" | "delivery_suppressed_revoked";
+export type AgentLedgerEventType = "mention" | "direct_message" | "reply" | "approval_decided" | "github_action_completed" | "fizzy_action_completed" | "slash_command" | "posted" | "delivery_suppressed_rate_limit" | "delivery_suppressed_hop_limit" | "delivery_suppressed_revoked";

@@ -17,7 +17,7 @@ fn fixture() -> (TestDb, i64, i64, i64) {
     let (room, thread, message) = db.write(|tx| {
         tx.conn().execute("DELETE FROM agent_grants", [])?;
         let room = Room::create_for(tx, RoomType::Open, Some("Reader privacy"), id("david"), &[id("david"), id("kevin"), id("bender")])?;
-        let thread = ChannelThread::create(tx, NewChannelThread { room_id: room.id, creator_id: id("david"), name: Some("readerprivacy".into()), work_status: Some("planned".into()), visibility: crate::channel_thread::ThreadVisibility::Private, ..Default::default() })?;
+        let thread = ChannelThread::create(tx, NewChannelThread { room_id: room.id, creator_id: id("david"), name: Some("readerprivacy".into()), visibility: crate::channel_thread::ThreadVisibility::Private, ..Default::default() })?;
         let message = Message::create(tx, NewMessage { room_id: room.id, thread_id: Some(thread.id), creator_id: id("david"), markdown_source: Some("readerprivacy".into()), ..Default::default() })?;
         thread.add_access_member(tx, id("david"), id("kevin"))?;
         ThreadMembership::join(tx, thread.id, id("kevin"))?;
@@ -52,13 +52,6 @@ fn private_thread_followers_do_not_reveal_search_saved_activity_or_files() {
                 .messages;
             assert_eq!(hits.iter().any(|row| row.id == message), visible);
             assert_eq!(
-                query
-                    .sections_for_user(conn, viewer.id)?
-                    .iter()
-                    .any(|section| section.records.iter().any(|row| row.id == thread)),
-                visible
-            );
-            assert_eq!(
                 SavedItem::accessible_to(conn, viewer.id)?
                     .iter()
                     .any(|row| row.message_id == message),
@@ -73,17 +66,6 @@ fn private_thread_followers_do_not_reveal_search_saved_activity_or_files() {
             assert_eq!(
                 ActivityItem::unread_count(conn, &viewer, db.now())?,
                 i64::from(visible)
-            );
-            assert_eq!(
-                crate::ChannelThread::find(conn, thread)?.work_viewable_by(conn, &viewer)?,
-                visible
-            );
-            assert_eq!(
-                crate::ChannelThread::visible_work_threads(conn, &viewer, "all", None)?
-                    .threads
-                    .iter()
-                    .any(|row| row.id == thread),
-                visible
             );
             assert_eq!(
                 room_files::uploads_for_viewer(conn, room, viewer.id, "all", "", 10)?
@@ -173,7 +155,7 @@ fn private_thread_event_pages_keep_public_deleted_room_events_and_filter_before_
             },
         )?;
         let mut pairs = Vec::new();
-        for kind in ["mention", "work_assigned", "slash_command"] {
+        for kind in ["mention", "slash_command"] {
             let mut ids = Vec::new();
             for (thread, source, visibility) in [
                 (private, message, "private"),

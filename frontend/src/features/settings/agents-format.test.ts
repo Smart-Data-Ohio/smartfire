@@ -39,7 +39,7 @@ import {
   withClient,
 } from "./agents-format.ts";
 
-const CAPABILITIES = ["read_messages", "post_messages", "react", "manage_threads"];
+const CAPABILITIES = ["read_messages", "post_messages", "react"];
 
 function list(change: Partial<PersonalAgentList> = {}): PersonalAgentList {
   return {
@@ -228,7 +228,6 @@ describe("the cards", () => {
   });
 
   it("names abilities, spelling out one it doesn't know", () => {
-    expect(abilityLabel("manage_threads")).toBe("Manage threads");
     expect(abilityLabel("future_power")).toBe("future power");
   });
 
@@ -456,12 +455,8 @@ describe("assistants", () => {
 
 describe("dmAccessText", () => {
   it.each([
-    [
-      ["react", "read_messages", "post_messages", "manage_threads"],
-      "Can read, post and react in your DMs",
-    ],
+    [["react", "read_messages", "post_messages"], "Can read, post and react in your DMs"],
     [["react"], "Can react in your DMs"],
-    [["manage_threads"], "Only its DM with you"],
     [[], "Only its DM with you"],
   ])("%j", (chosen, text) => {
     expect(dmAccessText(chosen)).toBe(text);

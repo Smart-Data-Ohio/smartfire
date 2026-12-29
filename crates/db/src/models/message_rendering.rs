@@ -393,8 +393,6 @@ pub struct ThreadRenderingRecords {
     pub members: HashMap<i64, crate::ThreadMembership>,
     pub member_counts: HashMap<i64, i64>,
     pub message_counts: HashMap<i64, i64>,
-    pub room_members: HashSet<(i64, i64)>,
-    pub posting: HashSet<(i64, i64)>,
 }
 impl ThreadRenderingRecords {
     pub fn load(conn: &Connection, messages: &[Message], viewer: i64) -> Result<Self> {
@@ -448,59 +446,34 @@ impl ThreadRenderingRecords {
             data.threads.insert(thread.id, thread);
         }
         let ids = data.threads.keys().copied().collect::<Vec<_>>();
-        let rooms = data
-            .threads
-            .values()
-            .map(|t| t.room_id)
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
+        data.load_counts(conn, &ids)?;
+        Ok(data)
+    }
+    pub fn load_counts(&mut self, conn: &Connection, ids: &[i64]) -> Result<()> {
         for member in rows(
             conn,
             "SELECT * FROM thread_memberships WHERE thread_id IN ($ids)",
-            &ids,
+            ids,
             crate::ThreadMembership::from_row,
         )? {
-            *data.member_counts.entry(member.thread_id).or_default() += 1;
-            if member.user_id == viewer {
-                data.members.insert(member.thread_id, member);
+            *self.member_counts.entry(member.thread_id).or_default() += 1;
+            if member.user_id == self.viewer_id {
+                self.members.insert(member.thread_id, member);
             }
         }
-        data.message_counts = rows(
+        self.message_counts = rows(
             conn,
             "SELECT thread_id,count(*) FROM messages WHERE thread_id IN ($ids) GROUP BY thread_id",
-            &ids,
+            ids,
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?
         .into_iter()
         .collect();
-        data.room_members = rows(
-            conn,
-            "SELECT room_id,user_id FROM memberships WHERE room_id IN ($ids)",
-            &rooms,
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?
-        .into_iter()
-        .collect();
-        let owners = data
-            .threads
-            .values()
-            .filter_map(|t| t.work_owner_id)
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        data.posting = super::agent_access::capabilities_for_users_in_rooms(
-            conn,
-            &owners,
-            &rooms,
-            "post_messages",
-        )?;
-        Ok(data)
+        Ok(())
     }
     pub fn user_ids(&self, viewer: i64) -> Vec<i64> {
         std::iter::once(viewer)
             .chain(self.threads.values().map(|t| t.creator_id))
-            .chain(self.threads.values().filter_map(|t| t.work_owner_id))
             .collect()
     }
 }

@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import type { ConversationName } from "../../gen/ConversationName.ts";
 import type { SearchSection } from "../../gen/SearchSection.ts";
@@ -8,11 +7,9 @@ import { conversationKey } from "../../store/search.ts";
 import { Button } from "../../ui/button.tsx";
 import { Icon, type IconName } from "../../ui/icons/icon.tsx";
 import { useNoteToSelfRoomId, withYou } from "../directs/note-to-self.ts";
-import { hitDay, SECTION_TITLE, WORK_STATUS_LABEL } from "./format.ts";
+import { hitDay, SECTION_TITLE } from "./format.ts";
 
 const SECTION_ICON = {
-  board_posts: "boards",
-  work_threads: "thread",
   events: "calendar-clock",
 } as const satisfies Record<SearchSection["kind"], IconName>;
 
@@ -45,18 +42,9 @@ function RowBody({ kind, row, roomName, now }: RowProps) {
               Cancelled
             </span>
           ) : null}
-          {row.workStatus === null ? null : (
-            <span className="search-status" data-status={row.workStatus}>
-              {WORK_STATUS_LABEL[row.workStatus]}
-            </span>
-          )}
           {roomName === null ? null : <span>{roomName}</span>}
           <time dateTime={row.time} title={formatFull(row.time)}>
-            {kind !== "events"
-              ? `Active ${when}`
-              : Date.parse(row.time) > now
-                ? `Starts ${when}`
-                : `Started ${when}`}
+            {Date.parse(row.time) > now ? `Starts ${when}` : `Started ${when}`}
           </time>
         </span>
       </span>
@@ -64,30 +52,10 @@ function RowBody({ kind, row, roomName, now }: RowProps) {
   );
 }
 
-/**
- * One section row. A work thread opens in the SPA's thread pane; board posts and events have no
- * SPA page yet, so they open the classic one.
- */
 function SectionRow(props: RowProps) {
-  const { kind, row } = props;
+  const { row } = props;
 
-  if (kind === "work_threads") {
-    return (
-      <Link
-        to="/r/$roomId/t/$threadId"
-        params={{ roomId: row.roomId, threadId: row.id }}
-        className="search-section-row"
-        data-search-nav
-      >
-        <RowBody {...props} />
-      </Link>
-    );
-  }
-
-  const href =
-    kind === "events"
-      ? `/rooms/${row.roomId}/events/${row.id}`
-      : `/rooms/${row.roomId}/threads/${row.id}`;
+  const href = `/rooms/${row.roomId}/events/${row.id}`;
 
   return (
     <a href={href} className="search-section-row" data-search-nav>
@@ -146,7 +114,6 @@ function Section({
   );
 }
 
-/** The first page's board posts, work threads and events, above the messages. */
 export function SearchSections({
   sections,
   conversations,

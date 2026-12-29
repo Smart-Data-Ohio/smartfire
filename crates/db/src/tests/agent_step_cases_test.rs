@@ -1,6 +1,6 @@
 //! Every AgentStepTest case exercises the model, its validators and parent deletion.
 use super::*;
-use crate::{AgentStep, ChannelThread, Message, NewAgentStep, NewChannelThread, NewMessage};
+use crate::{AgentStep, Message, NewAgentStep, NewMessage};
 use serde_json::{Value, json};
 fn setup() -> (TestDb, i64) {
     let t = super::channel_thread_test::frozen();
@@ -22,27 +22,10 @@ fn setup() -> (TestDb, i64) {
 fn base(mid: i64) -> NewAgentStep {
     NewAgentStep {
         agent_id: id("bender_agent"),
-        message_id: Some(mid),
+        message_id: mid,
         name: "Run tests".into(),
         ..Default::default()
     }
-}
-fn thread(tx: &mut Tx<'_>, owner: Option<i64>, work: bool) -> Result<i64> {
-    let t = ChannelThread::create(
-        tx,
-        NewChannelThread {
-            room_id: id("watercooler"),
-            creator_id: id("david"),
-            name: Some("Fix it".into()),
-            work_status: work.then(|| "in_progress".into()),
-            ..Default::default()
-        },
-    )?;
-    tx.conn().execute(
-        "UPDATE channel_threads SET work_owner_id=? WHERE id=?",
-        rusqlite::params![owner, t.id],
-    )?;
-    Ok(t.id)
 }
 fn errors(e: crate::Errors) -> Value {
     let mut v = serde_json::Map::new();
@@ -75,62 +58,9 @@ fn ws11_step_case_attaches_to_own_message() {
                 ..base(m)
             },
         )?;
-        assert_eq!(step.message_id, Some(m));
-        assert!(step.channel_thread_id.is_none());
+        assert_eq!(step.message_id, m);
         assert_eq!(step.position, 0);
         assert_eq!(step.status, "running");
-        Ok(())
-    });
-}
-#[test]
-fn ws11_step_case_attaches_to_owned_work() {
-    let (t, _) = setup();
-    t.write(|tx| {
-        let tid = thread(tx, Some(id("bender")), true)?;
-        let step = AgentStep::create(
-            tx,
-            NewAgentStep {
-                message_id: None,
-                channel_thread_id: Some(tid),
-                name: "Reproduce".into(),
-                ..base(0)
-            },
-        )?;
-        assert_eq!(step.channel_thread_id, Some(tid));
-        assert!(step.message_id.is_none());
-        Ok(())
-    });
-}
-#[test]
-fn ws11_step_case_exactly_one_parent() {
-    let (t, m) = setup();
-    t.write(move |tx| {
-        let tid = thread(tx, Some(id("bender")), true)?;
-        for (key, a) in [
-            (
-                "no_parent",
-                NewAgentStep {
-                    message_id: None,
-                    ..base(m)
-                },
-            ),
-            (
-                "both",
-                NewAgentStep {
-                    channel_thread_id: Some(tid),
-                    ..base(m)
-                },
-            ),
-        ] {
-            assert_eq!(
-                errors(AgentStep::validate(tx.conn(), &a, None)?),
-                oracle(key)
-            );
-            assert!(matches!(
-                AgentStep::create(tx, a),
-                Err(crate::Error::RecordInvalid(_))
-            ));
-        }
         Ok(())
     });
 }
@@ -151,48 +81,6 @@ fn ws11_step_case_rejects_foreign_message() {
         assert_eq!(
             errors(AgentStep::validate(tx.conn(), &a, None)?),
             oracle("foreign")
-        );
-        assert!(matches!(
-            AgentStep::create(tx, a),
-            Err(crate::Error::RecordInvalid(_))
-        ));
-        Ok(())
-    });
-}
-#[test]
-fn ws11_step_case_rejects_unowned_thread() {
-    let (t, _) = setup();
-    t.write(|tx| {
-        let tid = thread(tx, Some(id("david")), true)?;
-        let a = NewAgentStep {
-            message_id: None,
-            channel_thread_id: Some(tid),
-            ..base(0)
-        };
-        assert_eq!(
-            errors(AgentStep::validate(tx.conn(), &a, None)?),
-            oracle("unowned")
-        );
-        assert!(matches!(
-            AgentStep::create(tx, a),
-            Err(crate::Error::RecordInvalid(_))
-        ));
-        Ok(())
-    });
-}
-#[test]
-fn ws11_step_case_rejects_nonwork_thread() {
-    let (t, _) = setup();
-    t.write(|tx| {
-        let tid = thread(tx, None, false)?;
-        let a = NewAgentStep {
-            message_id: None,
-            channel_thread_id: Some(tid),
-            ..base(0)
-        };
-        assert_eq!(
-            errors(AgentStep::validate(tx.conn(), &a, None)?),
-            oracle("unowned")
         );
         assert!(matches!(
             AgentStep::create(tx, a),
@@ -282,21 +170,9 @@ fn ws11_step_case_positions_follow_creation() {
 fn ws11_step_case_parent_deletion_cascades() {
     let (t, m) = setup();
     t.write(move |tx| {
-        let tid = thread(tx, Some(id("bender")), true)?;
         let a = AgentStep::create(tx, base(m))?;
-        let b = AgentStep::create(
-            tx,
-            NewAgentStep {
-                message_id: None,
-                channel_thread_id: Some(tid),
-                ..base(0)
-            },
-        )?;
         Message::find(tx.conn(), m)?.destroy(tx)?;
         assert!(AgentStep::find(tx.conn(), a.id)?.is_none());
-        assert!(AgentStep::find(tx.conn(), b.id)?.is_some());
-        ChannelThread::find(tx.conn(), tid)?.destroy(tx)?;
-        assert!(AgentStep::find(tx.conn(), b.id)?.is_none());
         Ok(())
     });
 }

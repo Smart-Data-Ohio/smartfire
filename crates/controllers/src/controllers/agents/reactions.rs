@@ -2,7 +2,7 @@
 use super::{reads::lookup_ids, text};
 use crate::app::AppCtx;
 use crate::controllers::presenters::page::db_error;
-use campfire_db::models::{agent_access, agent_service::ServiceResult, agent_work};
+use campfire_db::models::{agent_access, agent_service::ServiceResult};
 use campfire_db::{Agent, Boost};
 use campfire_kit::{Ctx, Result};
 use serde_json::{Value, json};
@@ -10,7 +10,10 @@ use serde_json::{Value, json};
 pub(super) async fn operation(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
     let content = text(args.get("content")).unwrap_or_default();
     if let Err(campfire_db::Error::RecordInvalid(errors)) = Boost::check_content(&content) {
-        return Ok(agent_work::refusal(&errors));
+        return Ok(ServiceResult::fail(
+            campfire_db::slash_commands::sentence(errors.full_messages()),
+            422,
+        ));
     }
     let result = c.app().db.write(move |tx| {
         let agent = Agent::find(tx.conn(), agent_id)?.ok_or(campfire_db::Error::RecordNotFound("Agent"))?;

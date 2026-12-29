@@ -86,22 +86,14 @@
             "messages_count": 42,
             "name": "older-embed-job-generic-4",
             "parent_message_id": null,
-            "result_markdown": null,
-            "result_updated_at": null,
-            "result_updated_by_id": null,
             "room_id": 699448326,
-            "run_url": null,
-            "updated_at": "2026-03-02 16:00:00",
-            "work_owner_id": null,
-            "work_status": null,
-            "work_status_changed_at": null
+            "updated_at": "2026-03-02 16:00:00"
           }
         ],
         "messages": [
           {
             "id": 935962058,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-0",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -126,7 +118,6 @@
           {
             "id": 935962059,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-1",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -151,7 +142,6 @@
           {
             "id": 935962060,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-2",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -176,7 +166,6 @@
           {
             "id": 935962061,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-3",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -201,7 +190,6 @@
           {
             "id": 935962062,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-0",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -226,7 +214,6 @@
           {
             "id": 935962063,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-1",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -251,7 +238,6 @@
           {
             "id": 935962064,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-2",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -276,7 +262,6 @@
           {
             "id": 935962065,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-3",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -301,7 +286,6 @@
           {
             "id": 935962066,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-4",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -326,7 +310,6 @@
           {
             "id": 935962067,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-5",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -351,7 +334,6 @@
           {
             "id": 935962068,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-6",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -376,7 +358,6 @@
           {
             "id": 935962069,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-7",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -401,7 +382,6 @@
           {
             "id": 935962070,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-8",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -426,7 +406,6 @@
           {
             "id": 935962071,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-9",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -451,7 +430,6 @@
           {
             "id": 935962072,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-10",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -476,7 +454,6 @@
           {
             "id": 935962073,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-11",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -501,7 +478,6 @@
           {
             "id": 935962074,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-12",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -526,7 +502,6 @@
           {
             "id": 935962075,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-13",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -551,7 +526,6 @@
           {
             "id": 935962076,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-14",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -576,7 +550,6 @@
           {
             "id": 935962077,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-15",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -601,7 +574,6 @@
           {
             "id": 935962078,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-16",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -626,7 +598,6 @@
           {
             "id": 935962079,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-17",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -651,7 +622,6 @@
           {
             "id": 935962080,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-18",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -676,7 +646,6 @@
           {
             "id": 935962081,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-19",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -701,7 +670,6 @@
           {
             "id": 935962082,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-20",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -726,7 +694,6 @@
           {
             "id": 935962083,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-21",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -751,7 +718,6 @@
           {
             "id": 935962084,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-22",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -776,7 +742,6 @@
           {
             "id": 935962085,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-23",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -801,7 +766,6 @@
           {
             "id": 935962086,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-24",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -826,7 +790,6 @@
           {
             "id": 935962087,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-25",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -851,7 +814,6 @@
           {
             "id": 935962088,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-26",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -876,7 +838,6 @@
           {
             "id": 935962089,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-27",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -901,7 +862,6 @@
           {
             "id": 935962090,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-28",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -926,7 +886,6 @@
           {
             "id": 935962091,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-29",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -951,7 +910,6 @@
           {
             "id": 935962092,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-30",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -976,7 +934,6 @@
           {
             "id": 935962093,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-31",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1001,7 +958,6 @@
           {
             "id": 935962094,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-32",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1026,7 +982,6 @@
           {
             "id": 935962095,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-33",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1051,7 +1006,6 @@
           {
             "id": 935962096,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-34",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1076,7 +1030,6 @@
           {
             "id": 935962097,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-35",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1101,7 +1054,6 @@
           {
             "id": 935962098,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-36",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1126,7 +1078,6 @@
           {
             "id": 935962099,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-37",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1151,7 +1102,6 @@
           {
             "id": 935962100,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-38",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1176,7 +1126,6 @@
           {
             "id": 935962101,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-root-39",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1201,7 +1150,6 @@
           {
             "id": 935962102,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-0",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1226,7 +1174,6 @@
           {
             "id": 935962103,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-1",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1251,7 +1198,6 @@
           {
             "id": 935962104,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-2",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1276,7 +1222,6 @@
           {
             "id": 935962105,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-3",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1301,7 +1246,6 @@
           {
             "id": 935962106,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-4",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1326,7 +1270,6 @@
           {
             "id": 935962107,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-5",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1351,7 +1294,6 @@
           {
             "id": 935962108,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-6",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1376,7 +1318,6 @@
           {
             "id": 935962109,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-7",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1401,7 +1342,6 @@
           {
             "id": 935962110,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-8",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1426,7 +1366,6 @@
           {
             "id": 935962111,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-9",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1451,7 +1390,6 @@
           {
             "id": 935962112,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-10",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1476,7 +1414,6 @@
           {
             "id": 935962113,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-11",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1501,7 +1438,6 @@
           {
             "id": 935962114,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-12",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1526,7 +1462,6 @@
           {
             "id": 935962115,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-13",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1551,7 +1486,6 @@
           {
             "id": 935962116,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-14",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1576,7 +1510,6 @@
           {
             "id": 935962117,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-15",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1601,7 +1534,6 @@
           {
             "id": 935962118,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-16",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1626,7 +1558,6 @@
           {
             "id": 935962119,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-17",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1651,7 +1582,6 @@
           {
             "id": 935962120,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-18",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1676,7 +1606,6 @@
           {
             "id": 935962121,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-19",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1701,7 +1630,6 @@
           {
             "id": 935962122,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-20",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1726,7 +1654,6 @@
           {
             "id": 935962123,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-21",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1751,7 +1678,6 @@
           {
             "id": 935962124,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-22",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1776,7 +1702,6 @@
           {
             "id": 935962125,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-23",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1801,7 +1726,6 @@
           {
             "id": 935962126,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-24",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1826,7 +1750,6 @@
           {
             "id": 935962127,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-25",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1851,7 +1774,6 @@
           {
             "id": 935962128,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-26",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1876,7 +1798,6 @@
           {
             "id": 935962129,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-27",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1901,7 +1822,6 @@
           {
             "id": 935962130,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-28",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1926,7 +1846,6 @@
           {
             "id": 935962131,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-29",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1951,7 +1870,6 @@
           {
             "id": 935962132,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-30",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1976,7 +1894,6 @@
           {
             "id": 935962133,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-31",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2001,7 +1918,6 @@
           {
             "id": 935962134,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-32",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2026,7 +1942,6 @@
           {
             "id": 935962135,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-33",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2051,7 +1966,6 @@
           {
             "id": 935962136,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-34",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2076,7 +1990,6 @@
           {
             "id": 935962137,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-35",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2101,7 +2014,6 @@
           {
             "id": 935962138,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-36",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2126,7 +2038,6 @@
           {
             "id": 935962139,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-37",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2151,7 +2062,6 @@
           {
             "id": 935962140,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-38",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2176,7 +2086,6 @@
           {
             "id": 935962141,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-4-filler-9-39",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3487,22 +3396,14 @@
             "messages_count": 48,
             "name": "older-embed-job-generic-16",
             "parent_message_id": null,
-            "result_markdown": null,
-            "result_updated_at": null,
-            "result_updated_by_id": null,
             "room_id": 699448326,
-            "run_url": null,
-            "updated_at": "2026-03-02 16:00:00",
-            "work_owner_id": null,
-            "work_status": null,
-            "work_status_changed_at": null
+            "updated_at": "2026-03-02 16:00:00"
           }
         ],
         "messages": [
           {
             "id": 935962142,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-0",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3527,7 +3428,6 @@
           {
             "id": 935962143,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-1",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3552,7 +3452,6 @@
           {
             "id": 935962144,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-2",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3577,7 +3476,6 @@
           {
             "id": 935962145,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-3",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3602,7 +3500,6 @@
           {
             "id": 935962146,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-4",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3627,7 +3524,6 @@
           {
             "id": 935962147,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-5",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3652,7 +3548,6 @@
           {
             "id": 935962148,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-6",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3677,7 +3572,6 @@
           {
             "id": 935962149,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-7",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3702,7 +3596,6 @@
           {
             "id": 935962150,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-8",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3727,7 +3620,6 @@
           {
             "id": 935962151,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-9",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3752,7 +3644,6 @@
           {
             "id": 935962152,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-10",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3777,7 +3668,6 @@
           {
             "id": 935962153,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-11",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3802,7 +3692,6 @@
           {
             "id": 935962154,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-12",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3827,7 +3716,6 @@
           {
             "id": 935962155,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-13",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3852,7 +3740,6 @@
           {
             "id": 935962156,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-14",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3877,7 +3764,6 @@
           {
             "id": 935962157,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-15",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3902,7 +3788,6 @@
           {
             "id": 935962158,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-0",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3927,7 +3812,6 @@
           {
             "id": 935962159,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-1",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3952,7 +3836,6 @@
           {
             "id": 935962160,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-2",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3977,7 +3860,6 @@
           {
             "id": 935962161,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-3",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4002,7 +3884,6 @@
           {
             "id": 935962162,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-4",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4027,7 +3908,6 @@
           {
             "id": 935962163,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-5",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4052,7 +3932,6 @@
           {
             "id": 935962164,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-6",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4077,7 +3956,6 @@
           {
             "id": 935962165,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-7",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4102,7 +3980,6 @@
           {
             "id": 935962166,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-8",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4127,7 +4004,6 @@
           {
             "id": 935962167,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-9",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4152,7 +4028,6 @@
           {
             "id": 935962168,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-10",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4177,7 +4052,6 @@
           {
             "id": 935962169,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-11",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4202,7 +4076,6 @@
           {
             "id": 935962170,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-12",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4227,7 +4100,6 @@
           {
             "id": 935962171,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-13",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4252,7 +4124,6 @@
           {
             "id": 935962172,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-14",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4277,7 +4148,6 @@
           {
             "id": 935962173,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-15",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4302,7 +4172,6 @@
           {
             "id": 935962174,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-16",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4327,7 +4196,6 @@
           {
             "id": 935962175,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-17",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4352,7 +4220,6 @@
           {
             "id": 935962176,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-18",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4377,7 +4244,6 @@
           {
             "id": 935962177,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-19",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4402,7 +4268,6 @@
           {
             "id": 935962178,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-20",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4427,7 +4292,6 @@
           {
             "id": 935962179,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-21",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4452,7 +4316,6 @@
           {
             "id": 935962180,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-22",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4477,7 +4340,6 @@
           {
             "id": 935962181,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-23",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4502,7 +4364,6 @@
           {
             "id": 935962182,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-24",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4527,7 +4388,6 @@
           {
             "id": 935962183,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-25",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4552,7 +4412,6 @@
           {
             "id": 935962184,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-26",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4577,7 +4436,6 @@
           {
             "id": 935962185,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-27",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4602,7 +4460,6 @@
           {
             "id": 935962186,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-28",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4627,7 +4484,6 @@
           {
             "id": 935962187,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-29",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4652,7 +4508,6 @@
           {
             "id": 935962188,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-30",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4677,7 +4532,6 @@
           {
             "id": 935962189,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-31",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4702,7 +4556,6 @@
           {
             "id": 935962190,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-32",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4727,7 +4580,6 @@
           {
             "id": 935962191,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-33",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4752,7 +4604,6 @@
           {
             "id": 935962192,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-34",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4777,7 +4628,6 @@
           {
             "id": 935962193,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-35",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4802,7 +4652,6 @@
           {
             "id": 935962194,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-36",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4827,7 +4676,6 @@
           {
             "id": 935962195,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-37",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4852,7 +4700,6 @@
           {
             "id": 935962196,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-38",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4877,7 +4724,6 @@
           {
             "id": 935962197,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-root-39",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4902,7 +4748,6 @@
           {
             "id": 935962198,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-0",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4927,7 +4772,6 @@
           {
             "id": 935962199,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-1",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4952,7 +4796,6 @@
           {
             "id": 935962200,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-2",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4977,7 +4820,6 @@
           {
             "id": 935962201,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-3",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5002,7 +4844,6 @@
           {
             "id": 935962202,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-4",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5027,7 +4868,6 @@
           {
             "id": 935962203,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-5",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5052,7 +4892,6 @@
           {
             "id": 935962204,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-6",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5077,7 +4916,6 @@
           {
             "id": 935962205,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-7",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5102,7 +4940,6 @@
           {
             "id": 935962206,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-8",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5127,7 +4964,6 @@
           {
             "id": 935962207,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-9",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5152,7 +4988,6 @@
           {
             "id": 935962208,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-10",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5177,7 +5012,6 @@
           {
             "id": 935962209,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-11",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5202,7 +5036,6 @@
           {
             "id": 935962210,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-12",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5227,7 +5060,6 @@
           {
             "id": 935962211,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-13",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5252,7 +5084,6 @@
           {
             "id": 935962212,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-14",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5277,7 +5108,6 @@
           {
             "id": 935962213,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-15",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5302,7 +5132,6 @@
           {
             "id": 935962214,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-16",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5327,7 +5156,6 @@
           {
             "id": 935962215,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-17",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5352,7 +5180,6 @@
           {
             "id": 935962216,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-18",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5377,7 +5204,6 @@
           {
             "id": 935962217,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-19",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5402,7 +5228,6 @@
           {
             "id": 935962218,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-20",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5427,7 +5252,6 @@
           {
             "id": 935962219,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-21",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5452,7 +5276,6 @@
           {
             "id": 935962220,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-22",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5477,7 +5300,6 @@
           {
             "id": 935962221,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-23",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5502,7 +5324,6 @@
           {
             "id": 935962222,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-24",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5527,7 +5348,6 @@
           {
             "id": 935962223,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-25",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5552,7 +5372,6 @@
           {
             "id": 935962224,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-26",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5577,7 +5396,6 @@
           {
             "id": 935962225,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-27",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5602,7 +5420,6 @@
           {
             "id": 935962226,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-28",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5627,7 +5444,6 @@
           {
             "id": 935962227,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-29",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5652,7 +5468,6 @@
           {
             "id": 935962228,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-30",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5677,7 +5492,6 @@
           {
             "id": 935962229,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-31",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5702,7 +5516,6 @@
           {
             "id": 935962230,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-32",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5727,7 +5540,6 @@
           {
             "id": 935962231,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-33",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5752,7 +5564,6 @@
           {
             "id": 935962232,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-34",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5777,7 +5588,6 @@
           {
             "id": 935962233,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-35",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5802,7 +5612,6 @@
           {
             "id": 935962234,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-36",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5827,7 +5636,6 @@
           {
             "id": 935962235,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-37",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5852,7 +5660,6 @@
           {
             "id": 935962236,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-38",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5877,7 +5684,6 @@
           {
             "id": 935962237,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-generic-16-filler-10-39",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -7848,22 +7654,14 @@
             "messages_count": 42,
             "name": "older-embed-job-linkedin-4",
             "parent_message_id": null,
-            "result_markdown": null,
-            "result_updated_at": null,
-            "result_updated_by_id": null,
             "room_id": 699448326,
-            "run_url": null,
-            "updated_at": "2026-03-02 16:00:00",
-            "work_owner_id": null,
-            "work_status": null,
-            "work_status_changed_at": null
+            "updated_at": "2026-03-02 16:00:00"
           }
         ],
         "messages": [
           {
             "id": 935962238,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-0",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -7888,7 +7686,6 @@
           {
             "id": 935962239,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-1",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -7913,7 +7710,6 @@
           {
             "id": 935962240,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-2",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -7938,7 +7734,6 @@
           {
             "id": 935962241,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-3",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -7963,7 +7758,6 @@
           {
             "id": 935962242,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-0",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -7988,7 +7782,6 @@
           {
             "id": 935962243,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-1",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8013,7 +7806,6 @@
           {
             "id": 935962244,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-2",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8038,7 +7830,6 @@
           {
             "id": 935962245,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-3",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8063,7 +7854,6 @@
           {
             "id": 935962246,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-4",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8088,7 +7878,6 @@
           {
             "id": 935962247,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-5",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8113,7 +7902,6 @@
           {
             "id": 935962248,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-6",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8138,7 +7926,6 @@
           {
             "id": 935962249,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-7",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8163,7 +7950,6 @@
           {
             "id": 935962250,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-8",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8188,7 +7974,6 @@
           {
             "id": 935962251,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-9",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8213,7 +7998,6 @@
           {
             "id": 935962252,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-10",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8238,7 +8022,6 @@
           {
             "id": 935962253,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-11",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8263,7 +8046,6 @@
           {
             "id": 935962254,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-12",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8288,7 +8070,6 @@
           {
             "id": 935962255,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-13",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8313,7 +8094,6 @@
           {
             "id": 935962256,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-14",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8338,7 +8118,6 @@
           {
             "id": 935962257,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-15",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8363,7 +8142,6 @@
           {
             "id": 935962258,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-16",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8388,7 +8166,6 @@
           {
             "id": 935962259,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-17",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8413,7 +8190,6 @@
           {
             "id": 935962260,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-18",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8438,7 +8214,6 @@
           {
             "id": 935962261,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-19",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8463,7 +8238,6 @@
           {
             "id": 935962262,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-20",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8488,7 +8262,6 @@
           {
             "id": 935962263,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-21",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8513,7 +8286,6 @@
           {
             "id": 935962264,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-22",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8538,7 +8310,6 @@
           {
             "id": 935962265,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-23",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8563,7 +8334,6 @@
           {
             "id": 935962266,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-24",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8588,7 +8358,6 @@
           {
             "id": 935962267,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-25",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8613,7 +8382,6 @@
           {
             "id": 935962268,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-26",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8638,7 +8406,6 @@
           {
             "id": 935962269,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-27",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8663,7 +8430,6 @@
           {
             "id": 935962270,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-28",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8688,7 +8454,6 @@
           {
             "id": 935962271,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-29",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8713,7 +8478,6 @@
           {
             "id": 935962272,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-30",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8738,7 +8502,6 @@
           {
             "id": 935962273,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-31",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8763,7 +8526,6 @@
           {
             "id": 935962274,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-32",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8788,7 +8550,6 @@
           {
             "id": 935962275,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-33",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8813,7 +8574,6 @@
           {
             "id": 935962276,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-34",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8838,7 +8598,6 @@
           {
             "id": 935962277,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-35",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8863,7 +8622,6 @@
           {
             "id": 935962278,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-36",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8888,7 +8646,6 @@
           {
             "id": 935962279,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-37",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8913,7 +8670,6 @@
           {
             "id": 935962280,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-38",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8938,7 +8694,6 @@
           {
             "id": 935962281,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-root-39",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8963,7 +8718,6 @@
           {
             "id": 935962282,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-0",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -8988,7 +8742,6 @@
           {
             "id": 935962283,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-1",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9013,7 +8766,6 @@
           {
             "id": 935962284,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-2",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9038,7 +8790,6 @@
           {
             "id": 935962285,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-3",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9063,7 +8814,6 @@
           {
             "id": 935962286,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-4",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9088,7 +8838,6 @@
           {
             "id": 935962287,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-5",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9113,7 +8862,6 @@
           {
             "id": 935962288,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-6",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9138,7 +8886,6 @@
           {
             "id": 935962289,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-7",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9163,7 +8910,6 @@
           {
             "id": 935962290,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-8",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9188,7 +8934,6 @@
           {
             "id": 935962291,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-9",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9213,7 +8958,6 @@
           {
             "id": 935962292,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-10",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9238,7 +8982,6 @@
           {
             "id": 935962293,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-11",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9263,7 +9006,6 @@
           {
             "id": 935962294,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-12",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9288,7 +9030,6 @@
           {
             "id": 935962295,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-13",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9313,7 +9054,6 @@
           {
             "id": 935962296,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-14",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9338,7 +9078,6 @@
           {
             "id": 935962297,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-15",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9363,7 +9102,6 @@
           {
             "id": 935962298,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-16",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9388,7 +9126,6 @@
           {
             "id": 935962299,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-17",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9413,7 +9150,6 @@
           {
             "id": 935962300,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-18",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9438,7 +9174,6 @@
           {
             "id": 935962301,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-19",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9463,7 +9198,6 @@
           {
             "id": 935962302,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-20",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9488,7 +9222,6 @@
           {
             "id": 935962303,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-21",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9513,7 +9246,6 @@
           {
             "id": 935962304,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-22",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9538,7 +9270,6 @@
           {
             "id": 935962305,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-23",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9563,7 +9294,6 @@
           {
             "id": 935962306,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-24",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9588,7 +9318,6 @@
           {
             "id": 935962307,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-25",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9613,7 +9342,6 @@
           {
             "id": 935962308,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-26",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9638,7 +9366,6 @@
           {
             "id": 935962309,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-27",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9663,7 +9390,6 @@
           {
             "id": 935962310,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-28",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9688,7 +9414,6 @@
           {
             "id": 935962311,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-29",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9713,7 +9438,6 @@
           {
             "id": 935962312,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-30",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9738,7 +9462,6 @@
           {
             "id": 935962313,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-31",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9763,7 +9486,6 @@
           {
             "id": 935962314,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-32",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9788,7 +9510,6 @@
           {
             "id": 935962315,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-33",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9813,7 +9534,6 @@
           {
             "id": 935962316,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-34",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9838,7 +9558,6 @@
           {
             "id": 935962317,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-35",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9863,7 +9582,6 @@
           {
             "id": 935962318,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-36",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9888,7 +9606,6 @@
           {
             "id": 935962319,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-37",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9913,7 +9630,6 @@
           {
             "id": 935962320,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-38",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -9938,7 +9654,6 @@
           {
             "id": 935962321,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-4-filler-11-39",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -11249,22 +10964,14 @@
             "messages_count": 48,
             "name": "older-embed-job-linkedin-16",
             "parent_message_id": null,
-            "result_markdown": null,
-            "result_updated_at": null,
-            "result_updated_by_id": null,
             "room_id": 699448326,
-            "run_url": null,
-            "updated_at": "2026-03-02 16:00:00",
-            "work_owner_id": null,
-            "work_status": null,
-            "work_status_changed_at": null
+            "updated_at": "2026-03-02 16:00:00"
           }
         ],
         "messages": [
           {
             "id": 935962322,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-0",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11289,7 +10996,6 @@
           {
             "id": 935962323,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-1",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11314,7 +11020,6 @@
           {
             "id": 935962324,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-2",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11339,7 +11044,6 @@
           {
             "id": 935962325,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-3",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11364,7 +11068,6 @@
           {
             "id": 935962326,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-4",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11389,7 +11092,6 @@
           {
             "id": 935962327,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-5",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11414,7 +11116,6 @@
           {
             "id": 935962328,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-6",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11439,7 +11140,6 @@
           {
             "id": 935962329,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-7",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11464,7 +11164,6 @@
           {
             "id": 935962330,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-8",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11489,7 +11188,6 @@
           {
             "id": 935962331,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-9",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11514,7 +11212,6 @@
           {
             "id": 935962332,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-10",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11539,7 +11236,6 @@
           {
             "id": 935962333,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-11",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11564,7 +11260,6 @@
           {
             "id": 935962334,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-12",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11589,7 +11284,6 @@
           {
             "id": 935962335,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-13",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11614,7 +11308,6 @@
           {
             "id": 935962336,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-14",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11639,7 +11332,6 @@
           {
             "id": 935962337,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-15",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -11664,7 +11356,6 @@
           {
             "id": 935962338,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-0",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -11689,7 +11380,6 @@
           {
             "id": 935962339,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-1",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -11714,7 +11404,6 @@
           {
             "id": 935962340,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-2",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -11739,7 +11428,6 @@
           {
             "id": 935962341,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-3",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -11764,7 +11452,6 @@
           {
             "id": 935962342,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-4",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -11789,7 +11476,6 @@
           {
             "id": 935962343,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-5",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -11814,7 +11500,6 @@
           {
             "id": 935962344,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-6",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -11839,7 +11524,6 @@
           {
             "id": 935962345,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-7",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -11864,7 +11548,6 @@
           {
             "id": 935962346,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-8",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -11889,7 +11572,6 @@
           {
             "id": 935962347,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-9",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -11914,7 +11596,6 @@
           {
             "id": 935962348,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-10",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -11939,7 +11620,6 @@
           {
             "id": 935962349,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-11",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -11964,7 +11644,6 @@
           {
             "id": 935962350,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-12",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -11989,7 +11668,6 @@
           {
             "id": 935962351,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-13",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12014,7 +11692,6 @@
           {
             "id": 935962352,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-14",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12039,7 +11716,6 @@
           {
             "id": 935962353,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-15",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12064,7 +11740,6 @@
           {
             "id": 935962354,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-16",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12089,7 +11764,6 @@
           {
             "id": 935962355,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-17",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12114,7 +11788,6 @@
           {
             "id": 935962356,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-18",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12139,7 +11812,6 @@
           {
             "id": 935962357,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-19",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12164,7 +11836,6 @@
           {
             "id": 935962358,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-20",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12189,7 +11860,6 @@
           {
             "id": 935962359,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-21",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12214,7 +11884,6 @@
           {
             "id": 935962360,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-22",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12239,7 +11908,6 @@
           {
             "id": 935962361,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-23",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12264,7 +11932,6 @@
           {
             "id": 935962362,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-24",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12289,7 +11956,6 @@
           {
             "id": 935962363,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-25",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12314,7 +11980,6 @@
           {
             "id": 935962364,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-26",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12339,7 +12004,6 @@
           {
             "id": 935962365,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-27",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12364,7 +12028,6 @@
           {
             "id": 935962366,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-28",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12389,7 +12052,6 @@
           {
             "id": 935962367,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-29",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12414,7 +12076,6 @@
           {
             "id": 935962368,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-30",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12439,7 +12100,6 @@
           {
             "id": 935962369,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-31",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12464,7 +12124,6 @@
           {
             "id": 935962370,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-32",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12489,7 +12148,6 @@
           {
             "id": 935962371,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-33",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12514,7 +12172,6 @@
           {
             "id": 935962372,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-34",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12539,7 +12196,6 @@
           {
             "id": 935962373,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-35",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12564,7 +12220,6 @@
           {
             "id": 935962374,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-36",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12589,7 +12244,6 @@
           {
             "id": 935962375,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-37",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12614,7 +12268,6 @@
           {
             "id": 935962376,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-38",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12639,7 +12292,6 @@
           {
             "id": 935962377,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-root-39",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12664,7 +12316,6 @@
           {
             "id": 935962378,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-0",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12689,7 +12340,6 @@
           {
             "id": 935962379,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-1",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12714,7 +12364,6 @@
           {
             "id": 935962380,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-2",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12739,7 +12388,6 @@
           {
             "id": 935962381,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-3",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12764,7 +12412,6 @@
           {
             "id": 935962382,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-4",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12789,7 +12436,6 @@
           {
             "id": 935962383,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-5",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12814,7 +12460,6 @@
           {
             "id": 935962384,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-6",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12839,7 +12484,6 @@
           {
             "id": 935962385,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-7",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12864,7 +12508,6 @@
           {
             "id": 935962386,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-8",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12889,7 +12532,6 @@
           {
             "id": 935962387,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-9",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12914,7 +12556,6 @@
           {
             "id": 935962388,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-10",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12939,7 +12580,6 @@
           {
             "id": 935962389,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-11",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12964,7 +12604,6 @@
           {
             "id": 935962390,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-12",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -12989,7 +12628,6 @@
           {
             "id": 935962391,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-13",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13014,7 +12652,6 @@
           {
             "id": 935962392,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-14",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13039,7 +12676,6 @@
           {
             "id": 935962393,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-15",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13064,7 +12700,6 @@
           {
             "id": 935962394,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-16",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13089,7 +12724,6 @@
           {
             "id": 935962395,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-17",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13114,7 +12748,6 @@
           {
             "id": 935962396,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-18",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13139,7 +12772,6 @@
           {
             "id": 935962397,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-19",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13164,7 +12796,6 @@
           {
             "id": 935962398,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-20",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13189,7 +12820,6 @@
           {
             "id": 935962399,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-21",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13214,7 +12844,6 @@
           {
             "id": 935962400,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-22",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13239,7 +12868,6 @@
           {
             "id": 935962401,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-23",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13264,7 +12892,6 @@
           {
             "id": 935962402,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-24",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13289,7 +12916,6 @@
           {
             "id": 935962403,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-25",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13314,7 +12940,6 @@
           {
             "id": 935962404,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-26",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13339,7 +12964,6 @@
           {
             "id": 935962405,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-27",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13364,7 +12988,6 @@
           {
             "id": 935962406,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-28",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13389,7 +13012,6 @@
           {
             "id": 935962407,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-29",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13414,7 +13036,6 @@
           {
             "id": 935962408,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-30",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13439,7 +13060,6 @@
           {
             "id": 935962409,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-31",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13464,7 +13084,6 @@
           {
             "id": 935962410,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-32",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13489,7 +13108,6 @@
           {
             "id": 935962411,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-33",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13514,7 +13132,6 @@
           {
             "id": 935962412,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-34",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13539,7 +13156,6 @@
           {
             "id": 935962413,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-35",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13564,7 +13180,6 @@
           {
             "id": 935962414,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-36",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13589,7 +13204,6 @@
           {
             "id": 935962415,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-37",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13614,7 +13228,6 @@
           {
             "id": 935962416,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-38",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -13639,7 +13252,6 @@
           {
             "id": 935962417,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-embed-job-linkedin-16-filler-12-39",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,

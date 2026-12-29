@@ -151,24 +151,14 @@ describe("GET /search", () => {
     }
   });
 
-  it("lists board posts, work threads and events whose names hold every word", async () => {
+  it("lists events whose names hold every word", async () => {
     const { server } = harness();
     const reply = await get<SearchResults>(server, searchPath("onboarding"));
 
-    expect(reply.sections.map((section) => section.kind)).toEqual([
-      "board_posts",
-      "work_threads",
-      "events",
-    ]);
+    expect(reply.sections.map((section) => section.kind)).toEqual(["events"]);
 
-    const [boards, work, events] = reply.sections;
+    const [events] = reply.sections;
 
-    expect(boards?.rows.map((row) => row.id)).toEqual([
-      SEARCH_SEED.boardPostIds.onboardingChecklist,
-    ]);
-    expect(work?.rows.map((row) => [row.id, row.workStatus])).toEqual([
-      [THREAD_IDS.design, "planned"],
-    ]);
     expect(events?.rows.map((row) => row.id)).toEqual([SEARCH_SEED.eventIds.onboardingReview]);
 
     const launch = await get<SearchResults>(server, searchPath("launch"));
@@ -178,13 +168,6 @@ describe("GET /search", () => {
       ["Launch party", true],
       ["Launch dry run", false],
     ]);
-
-    const board = launch.conversations.find(
-      (name) => name.roomId === SEARCH_SEED.boardRoomId && name.threadId !== null,
-    );
-
-    expect(board?.roomKind).toBe("board");
-    expect(board?.threadName).toBe("Launch week plan");
   });
 
   it("narrows sections by in: only, and leaves them out without words", async () => {

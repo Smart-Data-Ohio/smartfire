@@ -13,7 +13,6 @@ import {
 } from "./activity.ts";
 import { applyAgentStatus, applyAgentSteps } from "./agents.ts";
 import { applyApprovalUpdated, approvalRequested } from "./approvals.ts";
-import { addBoardPost, boardAutomationsChanged } from "./boards.ts";
 import {
   applyMessageCards,
   applyPoll,
@@ -71,8 +70,8 @@ import {
   removeThread,
   setThreadIndicator,
   setThreadUnread,
+  upsertThread,
 } from "./threads.ts";
-import { receiveWorkThread } from "./work.ts";
 import { setWorkspaceBranding, setWorkspaceStyles } from "./workspace.ts";
 
 export { compareMessages };
@@ -1520,19 +1519,16 @@ export function applyEvents(
         next = setThreadIndicator(next, event.data);
         break;
       case "thread.created":
-        next = addBoardPost(receiveWorkThread(next, event.data), event.data);
+        next = upsertThread(next, event.data);
         break;
       case "thread.updated":
-        next = receiveWorkThread(
+        next = upsertThread(
           event.topic === "user" ? regainThread(next, event.data) : next,
           event.data,
         );
         break;
       case "thread.removed":
         next = removeThread(next, event.data.threadId, event.data.roomId, event.topic === "user");
-        break;
-      case "board.automations.changed":
-        next = boardAutomationsChanged(next, event.data.roomId);
         break;
       case "thread.unread":
         next = event.data.refreshOnly

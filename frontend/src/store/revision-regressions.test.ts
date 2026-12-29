@@ -1,18 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { rowVersionFixture } from "../api/testing.ts";
-import { messageFixture, threadFixture } from "../features/threads/test-fixtures.ts";
-import {
-  agentFixture,
-  factsFixture,
-  threadDetailFixture,
-  workDetailFixture,
-} from "../features/work/test-fixtures.ts";
+import { rowVersionFixture, userFixture } from "../api/testing.ts";
 import type { AgentApproval } from "../gen/AgentApproval.ts";
 import type { AgentDirectoryRow } from "../gen/AgentDirectoryRow.ts";
 import type { AgentProfile } from "../gen/AgentProfile.ts";
 import type { AgentStatusChanged } from "../gen/AgentStatusChanged.ts";
-import type { AgentStep } from "../gen/AgentStep.ts";
-import type { WorkFacts } from "../gen/WorkFacts.ts";
+import type { User } from "../gen/User.ts";
 import { nextObservation, observeResponse } from "../lib/request-observation.ts";
 import {
   applyApprovalUpdated,
@@ -24,9 +16,14 @@ import {
 import { startRead } from "./freshness.ts";
 import { initialState } from "./state.ts";
 import { mutations, store } from "./store.ts";
-import { captureWorkRead, loadWorkThreadDetail, receiveWorkThread, workListOf } from "./work.ts";
 
-const THREAD = 7;
+function agentFixture(id = 9, name = "Ember"): User {
+  return {
+    ...userFixture(id, name),
+    role: "bot",
+    agent: { agentId: id, kind: "workspace", status: "idle", suspended: false },
+  };
+}
 
 const AGENT = 9;
 
@@ -38,10 +35,6 @@ function at(offset: number): string {
 
 function revision(offset: number): string {
   return rowVersionFixture(NOW + offset);
-}
-
-function facts(offset: number, change: Partial<WorkFacts> = {}): WorkFacts {
-  return factsFixture({ updatedAt: revision(offset), ...change });
 }
 
 function approval(offset: number, change: Partial<AgentApproval> = {}): AgentApproval {
@@ -118,41 +111,6 @@ function profile(agent: AgentDirectoryRow): AgentProfile {
   };
 }
 
-function step(offset: number, change: Partial<AgentStep> = {}): AgentStep {
-  return {
-    id: 12,
-    messageId: null,
-    threadId: THREAD,
-    name: "Read the logs",
-    status: "running",
-    inputSummary: null,
-    outputSummary: null,
-    durationMs: null,
-    position: 1,
-    createdAt: at(-1000),
-    updatedAt: at(offset),
-    ...change,
-  };
-}
-
-function landFacts(incoming: WorkFacts): void {
-  mutations.loadThreadDetail(threadDetailFixture(THREAD, incoming, workDetailFixture()));
-}
-
-function publishFacts(incoming: WorkFacts): void {
-  mutations.applyEvents(
-    [
-      {
-        seq: 1,
-        topic: `thread:${THREAD}`,
-        type: "thread.updated",
-        data: threadFixture(THREAD, { work: incoming }),
-      },
-    ],
-    NOW,
-  );
-}
-
 function landApproval(incoming: AgentApproval): void {
   mutations.landApprovalPage(
     approvalListKey(AGENT, "all"),
@@ -187,20 +145,6 @@ function publishAgent(incoming: AgentStatusChanged): void {
 describe("server revisions on S4 records", () => {
   afterEach(() => mutations.reset());
 
-  it("keeps work's equal resync echo through an ABA GET", () => {
-    landFacts(facts(0, { status: "planned" }));
-
-    const heldGet = facts(1, { status: "blocked" });
-
-    publishFacts(facts(2, { status: "planned" }));
-    landFacts(heldGet);
-
-    expect(store.getState().threads[THREAD]?.work).toMatchObject({
-      status: "planned",
-      updatedAt: revision(2),
-    });
-  });
-
   it("keeps an approval's equal resync echo through an ABA GET", () => {
     landApproval(approval(0));
 
@@ -232,16 +176,6 @@ describe("server revisions on S4 records", () => {
     expect(state.users[AGENT]?.agent?.status).toBe("idle");
   });
 
-  it("keeps the newest work read when overlapping reads arrive newest first", () => {
-    const earlierGet = facts(1, { status: "blocked" });
-    const laterGet = facts(2, { status: "done" });
-
-    landFacts(laterGet);
-    landFacts(earlierGet);
-
-    expect(store.getState().threads[THREAD]?.work).toEqual(laterGet);
-  });
-
   it("keeps the newest approval read when overlapping reads arrive newest first", () => {
     const earlierGet = approval(1, { summary: "Earlier" });
     const laterGet = approval(2, { summary: "Later" });
@@ -266,80 +200,6 @@ describe("server revisions on S4 records", () => {
     expect(state.users[AGENT]?.agent?.suspended).toBe(true);
   });
 
-  it("keeps a work event when a held GET lands with older work and newer unrelated data", () => {
-    landFacts(facts(0));
-    publishFacts(facts(2, { status: "done" }));
-
-    const heldGet = threadDetailFixture(
-      THREAD,
-      facts(1, { status: "blocked" }),
-      workDetailFixture(),
-    );
-
-    mutations.loadThreadDetail({ ...heldGet, thread: { ...heldGet.thread, name: "Renamed" } });
-
-    expect(store.getState().threads[THREAD]).toMatchObject({
-      name: "Renamed",
-      work: { status: "done", updatedAt: revision(2) },
-    });
-  });
-
-  it("keeps newer work on the work list and normalized thread when an older page lands", () => {
-    publishFacts(facts(2, { status: "done" }));
-    mutations.landWorkList(
-      "all",
-      {
-        threads: [
-          {
-            thread: threadFixture(THREAD, { work: facts(1, { status: "planned" }) }),
-            roomName: "general",
-            board: false,
-            updatedAt: revision(1),
-          },
-        ],
-        users: [],
-        nextCursor: null,
-      },
-      0,
-    );
-
-    expect(workListOf(store.getState(), "all").rows[0]?.thread.work).toMatchObject({
-      status: "done",
-      updatedAt: revision(2),
-    });
-    expect(store.getState().threads[THREAD]?.work?.status).toBe("done");
-  });
-
-  it("keeps newer work when an older room thread list lands", () => {
-    publishFacts(facts(2, { status: "done" }));
-    mutations.loadThreadList(4, "active", {
-      threads: [
-        {
-          thread: threadFixture(THREAD, { work: facts(1, { status: "planned" }) }),
-          membership: null,
-        },
-      ],
-      users: [],
-      nextCursor: null,
-    });
-
-    expect(store.getState().threads[THREAD]?.work).toMatchObject({
-      status: "done",
-      updatedAt: revision(2),
-    });
-  });
-
-  it("merges ownerActive from an older copy without replacing revisioned work facts", () => {
-    landFacts(facts(2, { status: "done", ownerActive: true }));
-    landFacts(facts(1, { status: "planned", ownerActive: false }));
-
-    expect(store.getState().threads[THREAD]?.work).toMatchObject({
-      status: "done",
-      ownerActive: false,
-      updatedAt: revision(2),
-    });
-  });
-
   it("keeps newer suspension and presence when an older agent event follows", () => {
     landAgent(agentRow(0));
     publishAgent(
@@ -357,13 +217,6 @@ describe("server revisions on S4 records", () => {
     });
     expect(store.getState().agents.working[AGENT]?.text).toBe("Publishing");
     expect(store.getState().users[AGENT]?.agent?.suspended).toBe(true);
-  });
-
-  it("accepts an incoming work copy on a revision tie to fill its missing fields", () => {
-    landFacts(facts(2));
-    landFacts(facts(2, { runUrl: "https://example.test/run/4" }));
-
-    expect(store.getState().threads[THREAD]?.work?.runUrl).toBe("https://example.test/run/4");
   });
 
   it("accepts an incoming approval on a revision tie to fill its missing fields", () => {
@@ -390,58 +243,6 @@ describe("server revisions on S4 records", () => {
     expect(store.getState().agents.rows[AGENT]).toMatchObject({
       suspended: true,
       updatedAt: revision(2),
-    });
-  });
-
-  it("merges a step's newer revision independently of older work facts", () => {
-    landFacts(facts(2, { status: "done" }));
-    mutations.loadThreadDetail(
-      threadDetailFixture(
-        THREAD,
-        facts(1),
-        workDetailFixture({
-          steps: [step(3, { status: "done", outputSummary: "Found the cause" })],
-        }),
-      ),
-    );
-
-    const state = store.getState();
-
-    expect(state.threads[THREAD]?.work?.status).toBe("done");
-    expect(state.work.details[THREAD]?.steps[0]).toMatchObject({
-      status: "done",
-      outputSummary: "Found the cause",
-      updatedAt: at(3),
-    });
-  });
-
-  it("keeps a newer step event when a work detail with an older step lands", () => {
-    mutations.loadThreadDetail(
-      threadDetailFixture(THREAD, facts(0), workDetailFixture({ steps: [step(0)] })),
-    );
-    mutations.applyEvents(
-      [
-        {
-          seq: 1,
-          topic: `thread:${THREAD}`,
-          type: "agent.steps",
-          data: {
-            roomId: 4,
-            messageId: null,
-            threadId: THREAD,
-            steps: [step(2, { status: "done" })],
-          },
-        },
-      ],
-      NOW,
-    );
-    mutations.loadThreadDetail(
-      threadDetailFixture(THREAD, facts(1), workDetailFixture({ steps: [step(1)] })),
-    );
-
-    expect(store.getState().work.details[THREAD]?.steps[0]).toMatchObject({
-      status: "done",
-      updatedAt: at(2),
     });
   });
 
@@ -480,11 +281,18 @@ describe("server revisions on S4 records", () => {
 
   it("keeps an agent's confirmed badge when an unrelated page carries an older user copy", () => {
     landAgent(agentRow(0));
-    const page = { threads: [], users: [agentFixture(AGENT, "Refreshed name")], nextCursor: null };
+
+    const page = {
+      items: [],
+      messages: [],
+      conversations: [],
+      users: [agentFixture(AGENT, "Refreshed name")],
+      nextCursor: null,
+    };
 
     observeResponse(page, nextObservation());
     publishAgent(agentStatus(2, { status: "working", suspended: true }));
-    mutations.landWorkList("all", page, 0);
+    mutations.landSavedPage("all", page, "replace", 0);
 
     expect(store.getState().users[AGENT]).toMatchObject({
       name: "Refreshed name",
@@ -494,49 +302,6 @@ describe("server revisions on S4 records", () => {
       status: "working",
       suspended: true,
       updatedAt: revision(2),
-    });
-  });
-
-  it("keeps newer work when an idempotent thread creation reply arrives late", () => {
-    publishFacts(facts(2, { status: "done" }));
-    mutations.threadCreated({
-      detail: threadDetailFixture(THREAD, facts(0, { status: "planned" }), workDetailFixture()),
-      message: messageFixture(100, { threadId: THREAD }),
-    });
-
-    expect(store.getState().threads[THREAD]?.work).toMatchObject({
-      status: "done",
-      updatedAt: revision(2),
-    });
-  });
-
-  it("keeps equal-event owner eligibility through an ABA read while filling revisioned fields", () => {
-    const before = loadWorkThreadDetail(
-      initialState,
-      threadDetailFixture(THREAD, facts(0, { ownerActive: false }), workDetailFixture()),
-    );
-
-    const read = captureWorkRead(before);
-
-    const echoed = receiveWorkThread(
-      before,
-      threadFixture(THREAD, { work: facts(0, { ownerActive: false }) }),
-    );
-
-    const landed = loadWorkThreadDetail(
-      echoed,
-      threadDetailFixture(
-        THREAD,
-        facts(0, { ownerActive: true, runUrl: "https://example.test/run/held" }),
-        workDetailFixture(),
-      ),
-      read,
-    );
-
-    expect(landed.threads[THREAD]?.work).toMatchObject({
-      ownerActive: false,
-      runUrl: "https://example.test/run/held",
-      updatedAt: revision(0),
     });
   });
 

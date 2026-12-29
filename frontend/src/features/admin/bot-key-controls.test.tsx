@@ -57,7 +57,6 @@ const bot = {
     runtime: null,
     description: null,
     dailyMessageCap: null,
-    dailyBoardPostCap: null,
     dailyExternalActionCap: null,
     usage: "0 messages",
     suspended: false,

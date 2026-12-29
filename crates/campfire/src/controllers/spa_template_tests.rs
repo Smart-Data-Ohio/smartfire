@@ -7,12 +7,11 @@ use campfire_db::{Membership, Room};
 use serde_json::{Value, json};
 
 fn room(kind: &str, name: &str) -> Value {
-    json!({"kind":kind,"name":name,"iconName":null,"topic":"A topic","announcement":true,"voiceBitrate":96000,"voiceUserLimit":5,
-        "board":if kind == "board" { json!({"tags":[{"name":"Idea","emoji":"💡"},{"name":"Bug","emoji":null}],"tagsRequired":true,"defaultTag":1}) } else { Value::Null }})
+    json!({"kind":kind,"name":name,"iconName":null,"topic":"A topic","announcement":true,"voiceBitrate":96000,"voiceUserLimit":5})
 }
 fn document() -> Value {
     json!({"format":"smartfire-template","version":1,
-        "categories":[{"name":"Template archive","rooms":[]},{"name":"Template team","rooms":[room("stage","Template stage"),room("board","Template board")]}],
+        "categories":[{"name":"Template archive","rooms":[]},{"name":"Template team","rooms":[room("stage","Template stage")]}],
         "rooms":[room("voice","Template voice"),room("closed","Template private"),room("open","Template text")]})
 }
 async fn preview(
@@ -41,7 +40,7 @@ async fn spa_template_export_round_trip_order_settings_defaults_and_no_secrets()
     assert_eq!(dump(&a).await, before, "preview must write nothing");
     assert!(planned.errors.is_empty(), "{:?}", planned.errors);
     assert_eq!(planned.category_count, 2);
-    assert_eq!(planned.room_count, 5);
+    assert_eq!(planned.room_count, 4);
     let imported = write(
         &mut b,
         Method::POST,
@@ -357,14 +356,9 @@ async fn spa_template_review_export_excludes_nonmember_rooms_of_every_restricted
         .db
         .write(move |tx| {
             let mut ids = vec![];
-            for (position, kind) in [
-                RoomType::Closed,
-                RoomType::Voice,
-                RoomType::Stage,
-                RoomType::Board,
-            ]
-            .into_iter()
-            .enumerate()
+            for (position, kind) in [RoomType::Closed, RoomType::Voice, RoomType::Stage]
+                .into_iter()
+                .enumerate()
             {
                 let mut room = Room::create_for(
                     tx,
@@ -417,7 +411,7 @@ async fn spa_template_review_export_excludes_nonmember_rooms_of_every_restricted
         .iter()
         .find(|category| category.name == "Review category")
         .unwrap();
-    assert_eq!(held.rooms.len(), 4);
+    assert_eq!(held.rooms.len(), 3);
     assert!(
         held.rooms
             .iter()
@@ -463,46 +457,6 @@ async fn spa_template_review_default_membership_failure_rolls_back_every_write()
     assert!(
         settle(&capture).await.is_empty(),
         "A failed import must publish nothing"
-    );
-}
-
-#[tokio::test]
-async fn spa_template_review_oversize_catalog_stops_before_other_validation_or_writes() {
-    let a = app().await.expect("frozen seeds required");
-    let mut admin = a.sign_in(DAVID).await;
-    let mut board = room("board", "Oversized board");
-    board["iconName"] = json!("missing_icon_review");
-    board["board"]["tags"] = json!(
-        (0..21)
-            .map(|index| json!({"name":format!("tag{index}"),"emoji":null}))
-            .collect::<Vec<_>>()
-    );
-    board["board"]["tags"][20]["name"] = json!("x".repeat(21));
-    let file = json!({"format":"smartfire-template","version":1,"categories":[],"rooms":[board]});
-    let result = preview(&mut admin, &file).await;
-    assert_eq!(
-        result.errors.len(),
-        1,
-        "An oversized catalog must stop before icon or tag-name validation"
-    );
-    assert!(
-        result.template.is_none(),
-        "An oversized collection must not be planned"
-    );
-    assert!(result.changes.is_empty());
-    let before = a.booted.app.db.write_generation();
-    let reply = write(
-        &mut admin,
-        Method::POST,
-        "/api/v1/admin/templates/import",
-        json!({"contents":file.to_string(),"expected":document()}),
-    )
-    .await;
-    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(
-        a.booted.app.db.write_generation(),
-        before,
-        "Invalid uploads must never open an import transaction"
     );
 }
 

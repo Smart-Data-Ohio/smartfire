@@ -37,7 +37,6 @@
         {
           "id": 935962058,
           "action": 0,
-          "board_post_opener": 0,
           "client_message_id": "ws8-final-state-generic-removed",
           "created_at": "2026-03-02 16:00:00",
           "creator_id": 127326141,
@@ -113,7 +112,6 @@
     "message": {
       "id": 935962058,
       "action": 0,
-      "board_post_opener": 0,
       "client_message_id": "ws8-final-state-generic-removed",
       "created_at": "2026-03-02 16:00:00",
       "creator_id": 127326141,
@@ -175,7 +173,6 @@
         {
           "id": 935962059,
           "action": 0,
-          "board_post_opener": 0,
           "client_message_id": "ws8-final-state-generic-suppressed",
           "created_at": "2026-03-02 16:00:00",
           "creator_id": 127326141,
@@ -251,7 +248,6 @@
     "message": {
       "id": 935962059,
       "action": 0,
-      "board_post_opener": 0,
       "client_message_id": "ws8-final-state-generic-suppressed",
       "created_at": "2026-03-02 16:00:00",
       "creator_id": 127326141,
@@ -318,7 +314,6 @@
         {
           "id": 935962060,
           "action": 0,
-          "board_post_opener": 0,
           "client_message_id": "ws8-final-state-generic-savepoint_then_removed",
           "created_at": "2026-03-02 16:00:00",
           "creator_id": 127326141,
@@ -394,7 +389,6 @@
     "message": {
       "id": 935962060,
       "action": 0,
-      "board_post_opener": 0,
       "client_message_id": "ws8-final-state-generic-savepoint_then_removed",
       "created_at": "2026-03-02 16:00:00",
       "creator_id": 127326141,
@@ -456,7 +450,6 @@
         {
           "id": 935962061,
           "action": 0,
-          "board_post_opener": 0,
           "client_message_id": "ws8-final-state-linkedin-removed",
           "created_at": "2026-03-02 16:00:00",
           "creator_id": 127326141,
@@ -532,7 +525,6 @@
     "message": {
       "id": 935962061,
       "action": 0,
-      "board_post_opener": 0,
       "client_message_id": "ws8-final-state-linkedin-removed",
       "created_at": "2026-03-02 16:00:00",
       "creator_id": 127326141,
@@ -594,7 +586,6 @@
         {
           "id": 935962062,
           "action": 0,
-          "board_post_opener": 0,
           "client_message_id": "ws8-final-state-linkedin-suppressed",
           "created_at": "2026-03-02 16:00:00",
           "creator_id": 127326141,
@@ -670,7 +661,6 @@
     "message": {
       "id": 935962062,
       "action": 0,
-      "board_post_opener": 0,
       "client_message_id": "ws8-final-state-linkedin-suppressed",
       "created_at": "2026-03-02 16:00:00",
       "creator_id": 127326141,
@@ -737,7 +727,6 @@
         {
           "id": 935962063,
           "action": 0,
-          "board_post_opener": 0,
           "client_message_id": "ws8-final-state-linkedin-savepoint_then_removed",
           "created_at": "2026-03-02 16:00:00",
           "creator_id": 127326141,
@@ -813,7 +802,6 @@
     "message": {
       "id": 935962063,
       "action": 0,
-      "board_post_opener": 0,
       "client_message_id": "ws8-final-state-linkedin-savepoint_then_removed",
       "created_at": "2026-03-02 16:00:00",
       "creator_id": 127326141,

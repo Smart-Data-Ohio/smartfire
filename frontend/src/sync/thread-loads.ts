@@ -69,8 +69,6 @@ export const loadThreadHeader = (threadId: number, ticket: number) =>
       (answer, since, read) => {
         if (isLatestThreadLoad(threadId, ticket)) {
           mutations.loadThreadDetail(answer, since, read);
-        } else {
-          mutations.mergeWorkFacts(answer.thread, read);
         }
       },
     ).pipe(Effect.tap(({ outcome }) => askForUnplacedMembership(threadId, ticket, outcome))),

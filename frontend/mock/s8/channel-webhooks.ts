@@ -2,7 +2,7 @@
  * A room's incoming webhooks for the settings dialog's Webhooks tab (crates/api/src/webhooks.rs).
  * Management is the room's creator and administrators, never a direct room; only create and
  * regenerate return the token. Each webhook posts as its own bot account, and a test post
- * carries the webhook's name in `message.webhook`. A board refuses webhook posts.
+ * carries the webhook's name in `message.webhook`.
  */
 import type { ChannelWebhook } from "../../src/gen/ChannelWebhook.ts";
 import type { ChannelWebhookCredential } from "../../src/gen/ChannelWebhookCredential.ts";
@@ -184,10 +184,6 @@ export function createChannelWebhooks(ctx: S2Context): ChannelWebhookRoutes {
   const test = (roomId: number, webhookId: number) => {
     const stored = managed(roomId, webhookId);
     const record = ctx.roomOr404(roomId);
-
-    if (record.room.kind === "board") {
-      throw validation("room", "cannot accept webhook messages");
-    }
 
     const message = ctx.postToRoom(record, {
       ...plainDraft(stored.authorId, "This is a test webhook message.", ctx.uuid()),

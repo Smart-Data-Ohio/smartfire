@@ -11,7 +11,7 @@
   "tools": [
     {
       "name": "list_rooms",
-      "description": "List the agent's rooms that carry at least one granted capability (legacy agents: every member room), with kind flags (board, direct). Rooms marked owner_dm are the owner's own direct messages (group DMs and their note to self included). The agent's posts there appear under the agent's name to everyone in them.",
+      "description": "List the agent's rooms that carry at least one granted capability (legacy agents: every member room), with a direct message flag. Rooms marked owner_dm are the owner's own direct messages (group DMs and their note to self included). The agent's posts there appear under the agent's name to everyone in them.",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -128,7 +128,7 @@
     },
     {
       "name": "poll_events",
-      "description": "Poll the agent's event ledger (mentions, replies, DMs, approvals, work assignments). Pass since (default 0) and limit (default 50, max 100); the response carries next_since for the next poll. Requires read_messages.",
+      "description": "Poll the agent's event ledger (mentions, replies, DMs, approvals). Pass since (default 0) and limit (default 50, max 100); the response carries next_since for the next poll. Requires read_messages.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -171,196 +171,6 @@
         "agents/events",
         "ack"
       ]
-    },
-    {
-      "name": "list_board_posts",
-      "description": "List a board's posts as work payloads, newest activity first. status is one work status or open/done/all (default open); owner is a user id, me, or agents; tag filters by tag. Requires read_messages.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "room_id": {
-            "type": "integer",
-            "description": "Board room id."
-          },
-          "status": {
-            "type": "string",
-            "description": "planned, in_progress, blocked, done, open, or all."
-          },
-          "owner": {
-            "type": "string",
-            "description": "A user id, me, or agents."
-          },
-          "tag": {
-            "type": "string",
-            "description": "A single tag."
-          }
-        },
-        "required": [
-          "room_id"
-        ]
-      },
-      "throttle": null
-    },
-    {
-      "name": "create_board_post",
-      "description": "Create a board post: title (required), body (Markdown for the first message), tags, work_status, run_url (https), owner_id (defaults to the agent). Requires post_messages and manage_threads.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "room_id": {
-            "type": "integer",
-            "description": "Board room id."
-          },
-          "title": {
-            "type": "string",
-            "description": "Post title (required)."
-          },
-          "body": {
-            "type": "string",
-            "description": "Markdown for the first message. Mention a board member with their verified user ID <@123> or unique exact display name @[Full Name]. Plain @Name stays text. Tagging someone in the opening message does not trigger a mention alert."
-          },
-          "tags": {
-            "description": "Array or comma-separated string.",
-            "type": [
-              "array",
-              "string"
-            ],
-            "items": {
-              "type": "string"
-            }
-          },
-          "work_status": {
-            "type": "string",
-            "description": "planned, in_progress, blocked, done (default in_progress)."
-          },
-          "run_url": {
-            "type": "string",
-            "description": "https run link."
-          },
-          "owner_id": {
-            "type": "integer",
-            "description": "Eligible owner (defaults to the agent)."
-          }
-        },
-        "required": [
-          "room_id",
-          "title"
-        ]
-      },
-      "throttle": [
-        30,
-        "agents/posts",
-        "create"
-      ]
-    },
-    {
-      "name": "update_board_post",
-      "description": "Update a board post the agent owns: work_status, note (recorded in history), tags (replaces the set; blank clears), run_url (blank clears). Each field updates only when given. Requires manage_threads.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "post_id": {
-            "type": "integer",
-            "description": "Board post (work thread) id."
-          },
-          "work_status": {
-            "type": "string",
-            "description": "planned, in_progress, blocked, done."
-          },
-          "note": {
-            "type": "string",
-            "description": "Plain-text progress note."
-          },
-          "tags": {
-            "description": "Array or comma-separated string.",
-            "type": [
-              "array",
-              "string"
-            ],
-            "items": {
-              "type": "string"
-            }
-          },
-          "run_url": {
-            "type": "string",
-            "description": "https run link."
-          }
-        },
-        "required": [
-          "post_id"
-        ]
-      },
-      "throttle": null
-    },
-    {
-      "name": "set_result",
-      "description": "Replace the pinned result of a board post the agent owns. markdown is required (blank clears). Requires manage_threads.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "post_id": {
-            "type": "integer",
-            "description": "Board post (work thread) id."
-          },
-          "markdown": {
-            "type": "string",
-            "description": "Result markdown (blank clears)."
-          }
-        },
-        "required": [
-          "post_id",
-          "markdown"
-        ]
-      },
-      "throttle": null
-    },
-    {
-      "name": "list_work",
-      "description": "List the work threads the agent owns, newest first.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {}
-      },
-      "throttle": null
-    },
-    {
-      "name": "update_work",
-      "description": "Update a work thread the agent owns: work_status, note, tags, run_url. Same rules as update_board_post. Requires manage_threads.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "work_id": {
-            "type": "integer",
-            "description": "Work thread id."
-          },
-          "work_status": {
-            "type": "string",
-            "description": "planned, in_progress, blocked, done."
-          },
-          "note": {
-            "type": "string",
-            "description": "Plain-text progress note."
-          },
-          "tags": {
-            "description": "Array or comma-separated string.",
-            "type": [
-              "array",
-              "string"
-            ],
-            "items": {
-              "type": "string"
-            }
-          },
-          "run_url": {
-            "type": "string",
-            "description": "https run link."
-          }
-        },
-        "required": [
-          "work_id"
-        ]
-      },
-      "throttle": null
     },
     {
       "name": "request_approval",
@@ -817,7 +627,10 @@
             "description": "False when the command takes no arguments, so picking it runs immediately (default true)."
           },
           "option_schema": {
-            "type": ["object", "null"],
+            "type": [
+              "object",
+              "null"
+            ],
             "description": "Local typed command schema: either options or subcommands with options. Null clears it; omission preserves it. Options have name, description, type and required, plus type-specific choices and bounds."
           }
         },
@@ -931,51 +744,6 @@
       ]
     },
     {
-      "name": "handoff_work",
-      "description": "Hand a work thread the agent owns to another agent with a context package: summary (required), links (up to 10 URLs), open_questions (up to 10). Ownership transfers and the receiver gets a work_handed_off event. Requires manage_threads.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "work_id": {
-            "type": "integer",
-            "description": "Work thread id."
-          },
-          "receiver_agent_id": {
-            "type": "integer",
-            "description": "Receiving agent id."
-          },
-          "summary": {
-            "type": "string",
-            "description": "Handoff summary (required)."
-          },
-          "links": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Context links (up to 10)."
-          },
-          "open_questions": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Open questions (up to 10)."
-          }
-        },
-        "required": [
-          "work_id",
-          "receiver_agent_id",
-          "summary"
-        ]
-      },
-      "throttle": [
-        60,
-        "agents/work",
-        "handoff"
-      ]
-    },
-    {
       "name": "start_stream",
       "description": "Start a streaming message in a room, or a reply inside a thread (thread_id). markdown_source may start blank and fill in with append_stream; reply_to_message_id targets a message in the same conversation. Requires post_messages.",
       "inputSchema": {
@@ -1082,17 +850,13 @@
     },
     {
       "name": "add_step",
-      "description": "Attach a structured step to one of the agent's messages (message_id) or to a work thread it owns (thread_id): name, status (pending, running, done, failed), input/output summaries, duration in milliseconds. Message steps need post_messages, thread steps need manage_threads.",
+      "description": "Attach a structured step to the agent's own message. Requires post_messages.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "message_id": {
             "type": "integer",
             "description": "The agent's own message id."
-          },
-          "thread_id": {
-            "type": "integer",
-            "description": "Owned work thread id."
           },
           "name": {
             "type": "string",
@@ -1116,6 +880,7 @@
           }
         },
         "required": [
+          "message_id",
           "name"
         ]
       },

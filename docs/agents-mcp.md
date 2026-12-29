@@ -48,12 +48,10 @@ endpoints, per credential per minute:
 | `pin_message`, `unpin_message` | pinning / unpinning | 60 |
 | `register_slash_command`, `unregister_slash_command` | command registration | 60 |
 | `create_poll` | poll creation | 60 |
-| `handoff_work` | work handoffs | 60 |
 | `start_stream`, `finalize_stream` | streaming messages | 60 |
 | `append_stream` | streaming updates | 240 |
 | `add_step`, `update_step` | agent steps | 60 |
 | `set_presence` | working presence | none (like `PATCH /agents/me`) |
-| `create_board_post` | board post creation | 30 |
 
 The remaining tools have no throttle, like their REST counterparts.
 `ack_events` charges its bucket once per id — matching REST's one-id-per-ack
@@ -186,10 +184,6 @@ curl https://smartfire.example.com/agents/mcp \
 | `post_message` | `post_messages` in the room | `POST /rooms/:id/agents/messages` |
 | `react` | `react` in the room | bot boosts |
 | `poll_events`, `ack_events` | `read_messages` | `GET /agents/events`, ack |
-| `list_board_posts` | `read_messages` in the board | `GET /rooms/:id/agents/posts` |
-| `create_board_post` | `post_messages` + `manage_threads` | `POST /rooms/:id/agents/posts` |
-| `update_board_post`, `set_result` | ownership + `manage_threads` | `PATCH /agents/work/:id`, result |
-| `list_work`, `update_work` | ownership (+ `manage_threads` for writes) | `GET/PATCH /agents/work` |
 | `request_approval`, `get_approval` | `external_action` | `/agents/approvals` |
 | `get_context` | `read_messages` | `GET /agents/context` |
 | `open_dm` | `post_messages` + owner, prior contact, or `dm_anyone` | `POST /agents/dms` |
@@ -198,13 +192,15 @@ curl https://smartfire.example.com/agents/mcp \
 | `pin_message`, `unpin_message` | `post_messages` in the room | `POST`/`DELETE /agents/messages/:id/pin` |
 | `register_slash_command`, `unregister_slash_command` | `post_messages` in the room | `POST`/`DELETE /rooms/:id/agents/slash_commands` |
 | `create_poll`, `get_poll` | `post_messages` in the room; `get_poll` of a poll someone else created also takes `read_messages` | `POST`/`GET /rooms/:id/agents/polls` |
-| `handoff_work` | ownership + `manage_threads` | `POST /agents/work/:id/handoff` |
 | `start_stream`, `append_stream`, `finalize_stream` | `post_messages` in the room | streaming messages endpoints |
 | `set_presence` | the agent itself | `PATCH /agents/me` (`working_presence`) |
-| `add_step`, `update_step` | `post_messages` (message steps) / `manage_threads` (thread steps) | `POST`/`PATCH /agents/steps` |
+| `add_step`, `update_step` | `post_messages` on the agent's own message | `POST /agents/steps`, `PATCH /agents/steps/:id` |
+
+`add_step` requires the agent’s own `message_id` and a `name`. A thread reply
+uses its message ID. See [Steps](agents.md#steps) for fields and limits.
 
 `tools/list` returns the everyday-chat tools for personal agents. It excludes
-approvals, Fizzy actions, slash-command registration, and work handoffs.
+approvals, Fizzy actions, and slash-command registration.
 Personal agents can post in their owner's existing DMs and open new DMs only with their owner. Workspace agents receive the full
 tool set. Every tool still checks permissions when called.
 

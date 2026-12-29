@@ -46,7 +46,6 @@ function step(id: number, status: string, change: Partial<AgentStep> = {}): Agen
   return {
     id,
     messageId: 1,
-    threadId: null,
     name: `Step ${id}`,
     // SAFETY: the wire passes unknown statuses through; the tests feed one on purpose.
     status: status as AgentStep["status"],
@@ -271,7 +270,6 @@ describe("the agent pages' words", () => {
     expect(grantsLines({ legacy: true, grants: [] })[0]).toMatch(/^Legacy access/);
     // SAFETY: an unknown capability as the tolerant wire would pass it through.
     expect(capabilityLabel("summon_dragons" as "react")).toBe("Summon dragons");
-    expect(budgetText({ cap: "board_posts", used: 4, limit: 5 })).toBe("4/5 board posts");
     expect(budgetText({ cap: "messages", used: 7, limit: null })).toBe("7 messages");
     expect(providerLine("Anthropic", "claude-agent-sdk")).toBe("Anthropic · claude-agent-sdk");
     expect(providerLine(null, " ")).toBeNull();

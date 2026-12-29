@@ -8,5 +8,4 @@ export const ROOM_KIND_ICON = {
   direct: "dms",
   voice: "volume",
   stage: "radio",
-  board: "boards",
 } as const satisfies Record<RoomKind, IconName>;

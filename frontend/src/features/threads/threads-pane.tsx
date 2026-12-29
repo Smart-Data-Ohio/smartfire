@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import type { WorkFacts } from "../../gen/WorkFacts.ts";
 import type { Thread } from "../../store/model.ts";
 import { useStore } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
@@ -11,7 +10,6 @@ import { PaneFrame, RoomName } from "../panes/pane-frame.tsx";
 import { PaneEmpty, PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
 import { usePaneNavigation } from "../panes/use-right-pane.ts";
 import { RowAuthorAvatar, RowAuthorName } from "../people/user-card-trigger.tsx";
-import { WorkLinks, WorkSummary } from "../work/work-facts.tsx";
 import { PrivateGlyph } from "./private-thread.tsx";
 import {
   lastReplyLabel,
@@ -31,26 +29,6 @@ import "./threads.css";
 
 /** The tab last picked, for the next time the pane opens in this tab. */
 let lastTab: ThreadTab = "active";
-
-/**
- * A tracked thread's links and run, under its row: beside the row's button rather than in it,
- * since they're links. (Its status and owner read in the row, over its button.)
- */
-function ThreadRowLinks({ thread, work }: { readonly thread: Thread; readonly work: WorkFacts }) {
-  if (work.links.length === 0 && work.runUrl === null) {
-    return null;
-  }
-
-  return (
-    <div className="thread-row-work">
-      <WorkLinks
-        links={work.links}
-        runUrl={work.runUrl}
-        label={`Links for ${threadTitle(thread)}`}
-      />
-    </div>
-  );
-}
 
 export function ThreadRow({
   thread,
@@ -102,7 +80,6 @@ export function ThreadRow({
               {lastReplyLabel(thread.lastActivityAt, now)}
             </time>
           </span>
-          {thread.work === null ? null : <WorkSummary facts={thread.work} />}
         </span>
         <span className="thread-row-tags">
           {thread.status === "active" ? null : (
@@ -119,7 +96,6 @@ export function ThreadRow({
           ) : null}
         </span>
       </div>
-      {thread.work === null ? null : <ThreadRowLinks thread={thread} work={thread.work} />}
     </li>
   );
 }

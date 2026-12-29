@@ -30,8 +30,6 @@ import {
 import { booleanField, field, intField, isRecord, type Json, stringField } from "../json.ts";
 import { mentionsUser } from "../markdown.ts";
 import { beforeOf, keysetPage, THREADS_PER_PAGE } from "../s3/model.ts";
-import { workDetail, workUserIds } from "../s4/work-model.ts";
-import { threadPermissions } from "../s6/work.ts";
 import { VIEWER_ID } from "../seed.ts";
 import type { Outgoing } from "../sync.ts";
 import { firstId, type Route, route, type S2Context } from "./context.ts";
@@ -113,7 +111,32 @@ export function createThreads(
     return thread;
   };
 
-  const permissions = (thread: ThreadRecord): ThreadPermissions => threadPermissions(ctx, thread);
+  const permissions = (thread: ThreadRecord): ThreadPermissions => {
+    const world = ctx.world();
+    const viewer = world.users.get(VIEWER_ID);
+
+    const active =
+      viewer?.status === "active" &&
+      viewer.role !== "bot" &&
+      (world.rooms.get(thread.roomId)?.memberIds.includes(VIEWER_ID) ?? false);
+
+    const room = world.rooms.get(thread.roomId)?.room;
+    // Neither person in a conversation moderates the other's threads: a direct room's starter does.
+    const moderatorId = room?.kind === "direct" ? thread.creatorId : room?.creatorId;
+    const moderator = active && (viewer?.role === "administrator" || moderatorId === VIEWER_ID);
+
+    const settings = active && (moderator || thread.creatorId === VIEWER_ID);
+    const status = threadStatus(thread, ctx.now());
+
+    return {
+      canRename: settings,
+      canClose: settings && status === "active",
+      canReopen: active && status === "closed",
+      canLock: moderator && status !== "locked",
+      canUnlock: moderator && status === "locked",
+      canDelete: moderator,
+    };
+  };
 
   const parentOf = (thread: ThreadRecord): MessageDTO | null => {
     if (thread.parentMessageId === null) return null;
@@ -131,19 +154,13 @@ export function createThreads(
   const detail = (thread: ThreadRecord): ThreadDetail => {
     const parent = parentOf(thread);
     const allowed = permissions(thread);
-    const work = workDetail(ctx.world(), thread, allowed);
 
     return {
       thread: threadDto(thread, ctx.now()),
       membership: thread.viewerMembership,
       parentMessage: parent,
       permissions: allowed,
-      work,
-      users: ctx.usersFor([
-        thread.creatorId,
-        ...(parent === null ? [] : [parent.creatorId]),
-        ...workUserIds(thread, work),
-      ]),
+      users: ctx.usersFor([thread.creatorId, ...(parent === null ? [] : [parent.creatorId])]),
     };
   };
 
@@ -379,8 +396,6 @@ export function createThreads(
   const create = (roomId: number, body: Json | undefined): MockResponse => {
     const world = ctx.world();
     const record = ctx.roomOr404(roomId);
-
-    if (record.room.kind === "board") throw forbidden("Board rooms take posts, not threads");
 
     const messageBody = nestedMessage(body);
     const clientMessageId = clientMessageIdOf(messageBody);

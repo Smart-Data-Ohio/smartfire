@@ -323,7 +323,7 @@ fn ws12_generic_recorder_batches_source_and_human_facts_at_two_sizes() {
                 }
                 SOURCE_READS.with(|reads|reads.borrow_mut().clear());
 
-                let recorded = ActivityItem::record_source_for_recipients(tx,&ids,&RoomSource(901840001),ActivityEventType::parse("work_update")?,SourceAuthorization::CallerAuthorized)?;
+                let recorded = ActivityItem::record_source_for_recipients(tx,&ids,&RoomSource(901840001),ActivityEventType::parse("thread_activity")?,SourceAuthorization::CallerAuthorized)?;
 
                 assert_eq!(recorded.len(),size as usize);
                 SOURCE_READS.with(|reads| {
@@ -359,7 +359,7 @@ fn ws12_generic_recorder_batch_preserves_order_duplicates_state_and_callbacks() 
         }
         ActivityItem::record_from_source(
             tx, id("jason"), &RoomSource(901840001),
-            ActivityEventType::parse("work_update")?, SourceAuthorization::CallerAuthorized,
+            ActivityEventType::parse("thread_activity")?, SourceAuthorization::CallerAuthorized,
         )?.unwrap().mark_handled(tx)
     });
     t.sink.take();
@@ -380,7 +380,7 @@ fn ws12_generic_recorder_batch_preserves_order_duplicates_state_and_callbacks() 
             tx,
             &recipients,
             &RoomSource(901840001),
-            ActivityEventType::parse("work_update")?,
+            ActivityEventType::parse("thread_activity")?,
             SourceAuthorization::CallerAuthorized,
         )
     });
@@ -443,7 +443,7 @@ fn ws12_generic_recorder_batch_preserves_order_duplicates_state_and_callbacks() 
             tx,
             &recipients,
             &RoomSource(901840001),
-            ActivityEventType::parse("work_update")?,
+            ActivityEventType::parse("thread_activity")?,
             SourceAuthorization::SourceRecipients,
         )
     });
@@ -463,7 +463,7 @@ fn ws12_generic_recorder_batch_preserves_order_duplicates_state_and_callbacks() 
             tx,
             &[id("jz"), first],
             &RoomSource(901840001),
-            ActivityEventType::parse("work_update")?,
+            ActivityEventType::parse("thread_activity")?,
             SourceAuthorization::CallerAuthorized,
         )?;
         Err(Error::Other("source transaction failed".into()))

@@ -2,8 +2,7 @@
 use super::channel_thread_test::{create_thread, frozen, post_reply, post_root};
 use super::*;
 use crate::{
-    ActivityItem, ChannelThread, Error, Message, NewScheduledMessage, Room, RoomType,
-    ScheduledMessage, User,
+    ActivityItem, ChannelThread, Error, Message, NewScheduledMessage, Room, ScheduledMessage, User,
 };
 
 fn schedule(
@@ -591,37 +590,6 @@ fn locked_threads_retry_instead_of_dropping() {
         Ok(())
     });
     assert!(send(&t, &row, true));
-}
-
-#[test]
-fn send_time_validation_failures_drop_the_row_with_the_reason() {
-    let t = frozen();
-    let row = t.write(|tx| {
-        let board = Room::create_for(
-            tx,
-            RoomType::Board,
-            Some("Launch"),
-            id("david"),
-            &[id("david")],
-        )?;
-        ScheduledMessage::create(
-            tx,
-            NewScheduledMessage {
-                user_id: id("david"),
-                room_id: board.id,
-                thread_id: None,
-                reply_to_message_id: None,
-                markdown_source: "Root post".into(),
-                send_at: tx.now().since(jiff::SignedDuration::from_hours(1)),
-            },
-        )
-    });
-    let before = count(&t);
-    assert!(!send(&t, &row, true));
-    assert!(reload(&t, &row).drop_reason.unwrap().contains("board"));
-    assert!(!send(&t, &row, true));
-    assert_eq!(count(&t), before);
-    assert_eq!(drop_item(&t, &row).event_type, "scheduled_message_dropped");
 }
 
 #[test]

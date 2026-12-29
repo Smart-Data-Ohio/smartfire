@@ -15,8 +15,8 @@ outcome: AgentDeliveryOutcome | null, createdAt: string, roomId: number | null,
 /**
  * The viewer-relative room name; `null` when `roomId` is, when the room is gone, and when
  * the viewer is neither an administrator nor a member of the room ("a room you're not in").
- * This membership gate also covers `detail`, `external.message`, `handoffSummary` and
- * `content`, and is **new**: the classic page shows the first three to the owner whatever
+ * This membership gate also covers `detail`, `external.message` and
+ * `content`, and is **new**: the classic page shows the first two to the owner whatever
  * the room. Deleting a room clears `roomId` but keeps this gate: only administrators see
  * that text. A missing room also gates types created both with and without rooms
  * (`approval_decided`, `github_action_completed`), since deletion is indistinguishable.
@@ -53,13 +53,7 @@ webhookLastError: string | null,
  */
 external: AgentExternalResult | null,
 /**
- * `workHandedOff` entries: the handoff's summary alone, without the classic row's
- * "Handoff: " prefix (the client labels it), cut to 140 characters (ending "..." when cut).
- * `null` otherwise, and when gated (see `roomName`).
- */
-handoffSummary: string | null,
-/**
- * The message's plain text, cut as `handoffSummary` is, only when the agent is a member of
+ * The message's plain text, cut to 140 characters, only when the agent is a member of
  * its room with `read_messages` there, the viewer is an administrator or a member of
  * that room, and the entry's room gate permits it. `null` otherwise: "Content unavailable"
  * (or no message at all).

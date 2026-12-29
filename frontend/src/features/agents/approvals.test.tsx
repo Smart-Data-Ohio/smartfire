@@ -90,7 +90,6 @@ function entry(change: Partial<AgentLedgerEvent> = {}): AgentLedgerEvent {
     webhookAttempts: 0,
     webhookLastError: null,
     external: null,
-    handoffSummary: null,
     content: "Can you look at the deploy log?",
     ...change,
   };
@@ -357,9 +356,6 @@ describe("ledger wording", () => {
     const names = { actor: "Maya", agent: "Ember" };
 
     expect(ledgerSentence("mention", names)).toBe("Maya mentioned Ember");
-    expect(ledgerSentence("work_handed_off", { ...names, actor: null })).toBe(
-      "Work was handed off to Ember",
-    );
     expect(ledgerSentence("delivery_suppressed_hop_limit", names)).toBe(
       "Not delivered: too many agent hops",
     );
@@ -526,14 +522,13 @@ describe("the ledger row", () => {
     );
   });
 
-  it("gates a room the viewer isn't in, and labels a handoff", async () => {
+  it("gates a room the viewer isn't in", async () => {
     await inRouter(
       <LedgerRow
         event={entry({
-          eventType: "work_handed_off",
+          eventType: "mention",
           roomName: null,
           content: null,
-          handoffSummary: null,
           actorId: null,
         })}
         agentName="Ember"
@@ -544,24 +539,6 @@ describe("the ledger row", () => {
     expect(screen.getByText("a room you're not in")).toBeTruthy();
     expect(screen.getByText("Content unavailable")).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
-  });
-
-  it("adds the Handoff label to a summary", async () => {
-    await inRouter(
-      <LedgerRow
-        event={entry({
-          eventType: "work_handed_off",
-          messageId: null,
-          handoffSummary: "Staging is green.",
-        })}
-        agentName="Ember"
-        now={NOW}
-      />,
-    );
-
-    expect(screen.getByText("Handoff:")).toBeTruthy();
-    expect(screen.getByText("Staging is green.", { exact: false })).toBeTruthy();
-    expect(screen.queryByText("Content unavailable")).toBeNull();
   });
 });
 

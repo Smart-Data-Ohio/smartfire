@@ -69,22 +69,14 @@
             "messages_count": 42,
             "name": "older-calendar-job-4",
             "parent_message_id": null,
-            "result_markdown": null,
-            "result_updated_at": null,
-            "result_updated_by_id": null,
             "room_id": 699448326,
-            "run_url": null,
-            "updated_at": "2026-03-02 16:00:00",
-            "work_owner_id": null,
-            "work_status": null,
-            "work_status_changed_at": null
+            "updated_at": "2026-03-02 16:00:00"
           }
         ],
         "messages": [
           {
             "id": 935962059,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-0",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -109,7 +101,6 @@
           {
             "id": 935962060,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-1",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -134,7 +125,6 @@
           {
             "id": 935962061,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-2",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -159,7 +149,6 @@
           {
             "id": 935962062,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-3",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -184,7 +173,6 @@
           {
             "id": 935962063,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-0",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -209,7 +197,6 @@
           {
             "id": 935962064,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-1",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -234,7 +221,6 @@
           {
             "id": 935962065,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-2",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -259,7 +245,6 @@
           {
             "id": 935962066,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-3",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -284,7 +269,6 @@
           {
             "id": 935962067,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-4",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -309,7 +293,6 @@
           {
             "id": 935962068,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-5",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -334,7 +317,6 @@
           {
             "id": 935962069,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-6",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -359,7 +341,6 @@
           {
             "id": 935962070,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-7",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -384,7 +365,6 @@
           {
             "id": 935962071,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-8",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -409,7 +389,6 @@
           {
             "id": 935962072,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-9",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -434,7 +413,6 @@
           {
             "id": 935962073,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-10",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -459,7 +437,6 @@
           {
             "id": 935962074,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-11",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -484,7 +461,6 @@
           {
             "id": 935962075,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-12",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -509,7 +485,6 @@
           {
             "id": 935962076,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-13",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -534,7 +509,6 @@
           {
             "id": 935962077,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-14",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -559,7 +533,6 @@
           {
             "id": 935962078,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-15",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -584,7 +557,6 @@
           {
             "id": 935962079,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-16",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -609,7 +581,6 @@
           {
             "id": 935962080,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-17",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -634,7 +605,6 @@
           {
             "id": 935962081,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-18",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -659,7 +629,6 @@
           {
             "id": 935962082,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-19",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -684,7 +653,6 @@
           {
             "id": 935962083,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-20",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -709,7 +677,6 @@
           {
             "id": 935962084,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-21",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -734,7 +701,6 @@
           {
             "id": 935962085,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-22",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -759,7 +725,6 @@
           {
             "id": 935962086,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-23",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -784,7 +749,6 @@
           {
             "id": 935962087,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-24",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -809,7 +773,6 @@
           {
             "id": 935962088,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-25",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -834,7 +797,6 @@
           {
             "id": 935962089,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-26",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -859,7 +821,6 @@
           {
             "id": 935962090,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-27",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -884,7 +845,6 @@
           {
             "id": 935962091,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-28",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -909,7 +869,6 @@
           {
             "id": 935962092,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-29",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -934,7 +893,6 @@
           {
             "id": 935962093,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-30",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -959,7 +917,6 @@
           {
             "id": 935962094,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-31",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -984,7 +941,6 @@
           {
             "id": 935962095,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-32",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1009,7 +965,6 @@
           {
             "id": 935962096,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-33",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1034,7 +989,6 @@
           {
             "id": 935962097,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-34",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1059,7 +1013,6 @@
           {
             "id": 935962098,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-35",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1084,7 +1037,6 @@
           {
             "id": 935962099,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-36",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1109,7 +1061,6 @@
           {
             "id": 935962100,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-37",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1134,7 +1085,6 @@
           {
             "id": 935962101,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-38",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1159,7 +1109,6 @@
           {
             "id": 935962102,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-root-39",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1184,7 +1133,6 @@
           {
             "id": 935962103,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-0",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1209,7 +1157,6 @@
           {
             "id": 935962104,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-1",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1234,7 +1181,6 @@
           {
             "id": 935962105,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-2",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1259,7 +1205,6 @@
           {
             "id": 935962106,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-3",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1284,7 +1229,6 @@
           {
             "id": 935962107,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-4",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1309,7 +1253,6 @@
           {
             "id": 935962108,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-5",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1334,7 +1277,6 @@
           {
             "id": 935962109,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-6",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1359,7 +1301,6 @@
           {
             "id": 935962110,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-7",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1384,7 +1325,6 @@
           {
             "id": 935962111,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-8",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1409,7 +1349,6 @@
           {
             "id": 935962112,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-9",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1434,7 +1373,6 @@
           {
             "id": 935962113,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-10",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1459,7 +1397,6 @@
           {
             "id": 935962114,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-11",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1484,7 +1421,6 @@
           {
             "id": 935962115,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-12",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1509,7 +1445,6 @@
           {
             "id": 935962116,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-13",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1534,7 +1469,6 @@
           {
             "id": 935962117,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-14",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1559,7 +1493,6 @@
           {
             "id": 935962118,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-15",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1584,7 +1517,6 @@
           {
             "id": 935962119,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-16",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1609,7 +1541,6 @@
           {
             "id": 935962120,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-17",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1634,7 +1565,6 @@
           {
             "id": 935962121,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-18",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1659,7 +1589,6 @@
           {
             "id": 935962122,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-19",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1684,7 +1613,6 @@
           {
             "id": 935962123,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-20",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1709,7 +1637,6 @@
           {
             "id": 935962124,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-21",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1734,7 +1661,6 @@
           {
             "id": 935962125,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-22",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1759,7 +1685,6 @@
           {
             "id": 935962126,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-23",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1784,7 +1709,6 @@
           {
             "id": 935962127,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-24",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1809,7 +1733,6 @@
           {
             "id": 935962128,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-25",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1834,7 +1757,6 @@
           {
             "id": 935962129,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-26",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1859,7 +1781,6 @@
           {
             "id": 935962130,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-27",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1884,7 +1805,6 @@
           {
             "id": 935962131,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-28",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1909,7 +1829,6 @@
           {
             "id": 935962132,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-29",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1934,7 +1853,6 @@
           {
             "id": 935962133,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-30",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1959,7 +1877,6 @@
           {
             "id": 935962134,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-31",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -1984,7 +1901,6 @@
           {
             "id": 935962135,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-32",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2009,7 +1925,6 @@
           {
             "id": 935962136,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-33",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2034,7 +1949,6 @@
           {
             "id": 935962137,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-34",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2059,7 +1973,6 @@
           {
             "id": 935962138,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-35",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2084,7 +1997,6 @@
           {
             "id": 935962139,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-36",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2109,7 +2021,6 @@
           {
             "id": 935962140,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-37",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2134,7 +2045,6 @@
           {
             "id": 935962141,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-38",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -2159,7 +2069,6 @@
           {
             "id": 935962142,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-4-filler-9-39",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3295,22 +3204,14 @@
             "messages_count": 48,
             "name": "older-calendar-job-16",
             "parent_message_id": null,
-            "result_markdown": null,
-            "result_updated_at": null,
-            "result_updated_by_id": null,
             "room_id": 699448326,
-            "run_url": null,
-            "updated_at": "2026-03-02 16:00:00",
-            "work_owner_id": null,
-            "work_status": null,
-            "work_status_changed_at": null
+            "updated_at": "2026-03-02 16:00:00"
           }
         ],
         "messages": [
           {
             "id": 935962144,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-0",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3335,7 +3236,6 @@
           {
             "id": 935962145,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-1",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3360,7 +3260,6 @@
           {
             "id": 935962146,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-2",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3385,7 +3284,6 @@
           {
             "id": 935962147,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-3",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3410,7 +3308,6 @@
           {
             "id": 935962148,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-4",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3435,7 +3332,6 @@
           {
             "id": 935962149,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-5",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3460,7 +3356,6 @@
           {
             "id": 935962150,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-6",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3485,7 +3380,6 @@
           {
             "id": 935962151,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-7",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3510,7 +3404,6 @@
           {
             "id": 935962152,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-8",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3535,7 +3428,6 @@
           {
             "id": 935962153,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-9",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3560,7 +3452,6 @@
           {
             "id": 935962154,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-10",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3585,7 +3476,6 @@
           {
             "id": 935962155,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-11",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3610,7 +3500,6 @@
           {
             "id": 935962156,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-12",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3635,7 +3524,6 @@
           {
             "id": 935962157,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-13",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3660,7 +3548,6 @@
           {
             "id": 935962158,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-14",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3685,7 +3572,6 @@
           {
             "id": 935962159,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-15",
             "created_at": "2026-03-01 16:00:00",
             "creator_id": 127326141,
@@ -3710,7 +3596,6 @@
           {
             "id": 935962160,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-0",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3735,7 +3620,6 @@
           {
             "id": 935962161,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-1",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3760,7 +3644,6 @@
           {
             "id": 935962162,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-2",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3785,7 +3668,6 @@
           {
             "id": 935962163,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-3",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3810,7 +3692,6 @@
           {
             "id": 935962164,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-4",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3835,7 +3716,6 @@
           {
             "id": 935962165,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-5",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3860,7 +3740,6 @@
           {
             "id": 935962166,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-6",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3885,7 +3764,6 @@
           {
             "id": 935962167,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-7",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3910,7 +3788,6 @@
           {
             "id": 935962168,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-8",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3935,7 +3812,6 @@
           {
             "id": 935962169,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-9",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3960,7 +3836,6 @@
           {
             "id": 935962170,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-10",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -3985,7 +3860,6 @@
           {
             "id": 935962171,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-11",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4010,7 +3884,6 @@
           {
             "id": 935962172,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-12",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4035,7 +3908,6 @@
           {
             "id": 935962173,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-13",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4060,7 +3932,6 @@
           {
             "id": 935962174,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-14",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4085,7 +3956,6 @@
           {
             "id": 935962175,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-15",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4110,7 +3980,6 @@
           {
             "id": 935962176,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-16",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4135,7 +4004,6 @@
           {
             "id": 935962177,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-17",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4160,7 +4028,6 @@
           {
             "id": 935962178,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-18",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4185,7 +4052,6 @@
           {
             "id": 935962179,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-19",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4210,7 +4076,6 @@
           {
             "id": 935962180,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-20",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4235,7 +4100,6 @@
           {
             "id": 935962181,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-21",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4260,7 +4124,6 @@
           {
             "id": 935962182,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-22",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4285,7 +4148,6 @@
           {
             "id": 935962183,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-23",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4310,7 +4172,6 @@
           {
             "id": 935962184,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-24",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4335,7 +4196,6 @@
           {
             "id": 935962185,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-25",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4360,7 +4220,6 @@
           {
             "id": 935962186,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-26",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4385,7 +4244,6 @@
           {
             "id": 935962187,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-27",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4410,7 +4268,6 @@
           {
             "id": 935962188,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-28",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4435,7 +4292,6 @@
           {
             "id": 935962189,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-29",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4460,7 +4316,6 @@
           {
             "id": 935962190,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-30",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4485,7 +4340,6 @@
           {
             "id": 935962191,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-31",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4510,7 +4364,6 @@
           {
             "id": 935962192,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-32",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4535,7 +4388,6 @@
           {
             "id": 935962193,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-33",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4560,7 +4412,6 @@
           {
             "id": 935962194,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-34",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4585,7 +4436,6 @@
           {
             "id": 935962195,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-35",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4610,7 +4460,6 @@
           {
             "id": 935962196,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-36",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4635,7 +4484,6 @@
           {
             "id": 935962197,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-37",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4660,7 +4508,6 @@
           {
             "id": 935962198,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-38",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4685,7 +4532,6 @@
           {
             "id": 935962199,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-root-39",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4710,7 +4556,6 @@
           {
             "id": 935962200,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-0",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4735,7 +4580,6 @@
           {
             "id": 935962201,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-1",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4760,7 +4604,6 @@
           {
             "id": 935962202,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-2",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4785,7 +4628,6 @@
           {
             "id": 935962203,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-3",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4810,7 +4652,6 @@
           {
             "id": 935962204,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-4",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4835,7 +4676,6 @@
           {
             "id": 935962205,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-5",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4860,7 +4700,6 @@
           {
             "id": 935962206,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-6",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4885,7 +4724,6 @@
           {
             "id": 935962207,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-7",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4910,7 +4748,6 @@
           {
             "id": 935962208,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-8",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4935,7 +4772,6 @@
           {
             "id": 935962209,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-9",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4960,7 +4796,6 @@
           {
             "id": 935962210,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-10",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -4985,7 +4820,6 @@
           {
             "id": 935962211,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-11",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5010,7 +4844,6 @@
           {
             "id": 935962212,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-12",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5035,7 +4868,6 @@
           {
             "id": 935962213,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-13",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5060,7 +4892,6 @@
           {
             "id": 935962214,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-14",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5085,7 +4916,6 @@
           {
             "id": 935962215,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-15",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5110,7 +4940,6 @@
           {
             "id": 935962216,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-16",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5135,7 +4964,6 @@
           {
             "id": 935962217,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-17",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5160,7 +4988,6 @@
           {
             "id": 935962218,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-18",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5185,7 +5012,6 @@
           {
             "id": 935962219,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-19",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5210,7 +5036,6 @@
           {
             "id": 935962220,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-20",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5235,7 +5060,6 @@
           {
             "id": 935962221,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-21",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5260,7 +5084,6 @@
           {
             "id": 935962222,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-22",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5285,7 +5108,6 @@
           {
             "id": 935962223,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-23",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5310,7 +5132,6 @@
           {
             "id": 935962224,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-24",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5335,7 +5156,6 @@
           {
             "id": 935962225,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-25",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5360,7 +5180,6 @@
           {
             "id": 935962226,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-26",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5385,7 +5204,6 @@
           {
             "id": 935962227,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-27",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5410,7 +5228,6 @@
           {
             "id": 935962228,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-28",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5435,7 +5252,6 @@
           {
             "id": 935962229,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-29",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5460,7 +5276,6 @@
           {
             "id": 935962230,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-30",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5485,7 +5300,6 @@
           {
             "id": 935962231,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-31",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5510,7 +5324,6 @@
           {
             "id": 935962232,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-32",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5535,7 +5348,6 @@
           {
             "id": 935962233,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-33",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5560,7 +5372,6 @@
           {
             "id": 935962234,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-34",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5585,7 +5396,6 @@
           {
             "id": 935962235,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-35",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5610,7 +5420,6 @@
           {
             "id": 935962236,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-36",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5635,7 +5444,6 @@
           {
             "id": 935962237,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-37",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5660,7 +5468,6 @@
           {
             "id": 935962238,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-38",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,
@@ -5685,7 +5492,6 @@
           {
             "id": 935962239,
             "action": 0,
-            "board_post_opener": 0,
             "client_message_id": "older-calendar-job-16-filler-10-39",
             "created_at": "2026-03-02 16:00:00",
             "creator_id": 127326141,

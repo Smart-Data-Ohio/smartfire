@@ -77,7 +77,7 @@ See [huddles.md](huddles.md) for the separately configured huddle services.
 
 Type `@channel`, `@here`, or `@everyone`, or choose one after typing `@`.
 `@channel` and `@everyone` notify eligible people in the room. `@here` notifies eligible
-people who are Online at send time. In threads and board posts, only existing followers
+people who are Online at send time. In threads, only existing followers
 are eligible. Group mentions respect room and category mutes and ignore preferences.
 The composer asks before notifying six or more people, including when scheduling.
 

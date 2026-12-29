@@ -76,7 +76,6 @@ pub struct Agent {
     pub paused_at: Option<Timestamp>,
     pub paused_by_id: Option<i64>,
     pub daily_message_cap: Option<i64>,
-    pub daily_board_post_cap: Option<i64>,
     pub daily_external_action_cap: Option<i64>,
     pub working_presence: Option<String>,
     pub working_presence_expires_at: Option<Timestamp>,
@@ -98,7 +97,6 @@ pub struct NewAgent {
     pub paused_at: Option<Timestamp>,
     pub paused_by_id: Option<i64>,
     pub daily_message_cap: Option<i64>,
-    pub daily_board_post_cap: Option<i64>,
     pub daily_external_action_cap: Option<i64>,
     pub working_presence: Option<String>,
     pub working_presence_expires_at: Option<Timestamp>,
@@ -119,7 +117,6 @@ impl Default for NewAgent {
             paused_at: None,
             paused_by_id: None,
             daily_message_cap: None,
-            daily_board_post_cap: None,
             daily_external_action_cap: None,
             working_presence: None,
             working_presence_expires_at: None,
@@ -140,11 +137,9 @@ pub struct AgentChanges {
     pub paused_at: Option<Option<Timestamp>>,
     pub paused_by_id: Option<Option<i64>>,
     pub daily_message_cap: Option<Option<i64>>,
-    pub daily_board_post_cap: Option<Option<i64>>,
     pub daily_external_action_cap: Option<Option<i64>>,
     /// Original permitted scalar, including null. None means no raw input was submitted.
     pub daily_message_cap_before_type_cast: Option<serde_json::Value>,
-    pub daily_board_post_cap_before_type_cast: Option<serde_json::Value>,
     pub daily_external_action_cap_before_type_cast: Option<serde_json::Value>,
 }
 
@@ -156,10 +151,6 @@ impl AgentChanges {
             "daily_message_cap" => (
                 &self.daily_message_cap_before_type_cast,
                 self.daily_message_cap,
-            ),
-            "daily_board_post_cap" => (
-                &self.daily_board_post_cap_before_type_cast,
-                self.daily_board_post_cap,
             ),
             "daily_external_action_cap" => (
                 &self.daily_external_action_cap_before_type_cast,
@@ -231,7 +222,6 @@ impl Agent {
             paused_at: r.get("paused_at")?,
             paused_by_id: r.get("paused_by_id")?,
             daily_message_cap: r.get("daily_message_cap")?,
-            daily_board_post_cap: r.get("daily_board_post_cap")?,
             daily_external_action_cap: r.get("daily_external_action_cap")?,
             working_presence: r.get("working_presence")?,
             working_presence_expires_at: r.get("working_presence_expires_at")?,
@@ -315,7 +305,7 @@ impl Agent {
         if a.kind == AgentKind::Personal
             && exists(
                 conn,
-                "SELECT 1 FROM agents previous_agent JOIN agent_grants g ON g.agent_id=previous_agent.id LEFT JOIN rooms r ON r.id=g.room_id WHERE previous_agent.id=? AND previous_agent.kind!='personal' AND (g.capability NOT IN ('read_messages','post_messages','react','manage_threads') OR g.room_id IS NULL OR r.type='Rooms::Direct')",
+                "SELECT 1 FROM agents previous_agent JOIN agent_grants g ON g.agent_id=previous_agent.id LEFT JOIN rooms r ON r.id=g.room_id WHERE previous_agent.id=? AND previous_agent.kind!='personal' AND (g.capability NOT IN ('read_messages','post_messages','react') OR g.room_id IS NULL OR r.type='Rooms::Direct')",
                 [exclude],
             )?
         {
@@ -356,7 +346,6 @@ impl Agent {
         }
         for (field, cap) in [
             ("daily_message_cap", a.daily_message_cap),
-            ("daily_board_post_cap", a.daily_board_post_cap),
             ("daily_external_action_cap", a.daily_external_action_cap),
         ] {
             if cap.is_some_and(|c| c <= 0) {
@@ -370,7 +359,7 @@ impl Agent {
             a.wake_policy = WakePolicy::Anyone;
         }
         Self::validate(tx.conn(), &a, None)?.into_result()?;
-        let id=tx.conn().query_row("INSERT INTO agents(user_id,owner_id,kind,wake_policy,paused_at,paused_by_id,description,provider,runtime,status,status_note,suspended_at,daily_message_cap,daily_board_post_cap,daily_external_action_cap,working_presence,working_presence_expires_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",params![a.user_id,a.owner_id,a.kind.name(),a.wake_policy,a.paused_at,a.paused_by_id,a.description,a.provider,a.runtime,a.status,a.status_note,a.suspended_at,a.daily_message_cap,a.daily_board_post_cap,a.daily_external_action_cap,a.working_presence,a.working_presence_expires_at,tx.now(),tx.now()],|r|r.get(0))?;
+        let id=tx.conn().query_row("INSERT INTO agents(user_id,owner_id,kind,wake_policy,paused_at,paused_by_id,description,provider,runtime,status,status_note,suspended_at,daily_message_cap,daily_external_action_cap,working_presence,working_presence_expires_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",params![a.user_id,a.owner_id,a.kind.name(),a.wake_policy,a.paused_at,a.paused_by_id,a.description,a.provider,a.runtime,a.status,a.status_note,a.suspended_at,a.daily_message_cap,a.daily_external_action_cap,a.working_presence,a.working_presence_expires_at,tx.now(),tx.now()],|r|r.get(0))?;
         if a.kind == AgentKind::Personal {
             tx.conn().execute(
                 "UPDATE users SET bot_token=NULL,bot_token_digest=NULL WHERE id=?",
@@ -394,7 +383,6 @@ impl Agent {
             paused_at: self.paused_at,
             paused_by_id: self.paused_by_id,
             daily_message_cap: self.daily_message_cap,
-            daily_board_post_cap: self.daily_board_post_cap,
             daily_external_action_cap: self.daily_external_action_cap,
             working_presence: self.working_presence.clone(),
             working_presence_expires_at: self.working_presence_expires_at,
@@ -417,10 +405,6 @@ impl Agent {
                 changes.daily_message_cap_before_type_cast.clone(),
             ),
             (
-                "daily_board_post_cap",
-                changes.daily_board_post_cap_before_type_cast.clone(),
-            ),
-            (
                 "daily_external_action_cap",
                 changes.daily_external_action_cap_before_type_cast.clone(),
             ),
@@ -439,7 +423,6 @@ impl Agent {
             status_note,
             suspended_at,
             daily_message_cap,
-            daily_board_post_cap,
             daily_external_action_cap
         );
         let mut raw_errors = Errors::default();
@@ -454,7 +437,6 @@ impl Agent {
                 out_of_range |= !input.value.is_null() && value.is_none();
                 match *field {
                     "daily_message_cap" => candidate.daily_message_cap = value,
-                    "daily_board_post_cap" => candidate.daily_board_post_cap = value,
                     _ => candidate.daily_external_action_cap = value,
                 }
             }
@@ -519,7 +501,6 @@ impl Agent {
             status_note,
             suspended_at,
             daily_message_cap,
-            daily_board_post_cap,
             daily_external_action_cap,
             working_presence,
             working_presence_expires_at
@@ -593,7 +574,7 @@ impl Agent {
                 approval.destroy(tx)?;
             }
         }
-        // Budget notices, steps and handoffs are not declared Agent dependents.
+        // Budget notices and steps are not declared Agent dependents.
         let notices = crate::sql::query_all(
             tx.conn(),
             "SELECT id FROM agent_budget_notices WHERE agent_id=?",
@@ -776,7 +757,7 @@ impl Agent {
     }
     /// The last 24 hours of deliveries, as [`Self::activity_summary`] counts them.
     pub fn activity_counts(&self, conn: &Connection, now: Timestamp) -> Result<ActivityCounts> {
-        Ok(conn.query_row("SELECT COUNT(CASE WHEN outcome='delivered' AND event_type IN ('mention','direct_message','reply','approval_decided','github_action_completed','fizzy_action_completed','work_assigned','work_unassigned','work_handed_off','slash_command') THEN 1 END),COUNT(CASE WHEN outcome='acknowledged' THEN 1 END),COUNT(CASE WHEN event_type='posted' THEN 1 END),COUNT(CASE WHEN outcome='suppressed' THEN 1 END) FROM agent_events WHERE agent_id=? AND created_at>=?",params![self.id,now.ago(jiff::SignedDuration::from_hours(24))],|r|Ok(ActivityCounts { delivered: r.get(0)?, acknowledged: r.get(1)?, posted: r.get(2)?, suppressed: r.get(3)? }))?)
+        Ok(conn.query_row("SELECT COUNT(CASE WHEN outcome='delivered' AND event_type IN ('mention','direct_message','reply','approval_decided','github_action_completed','fizzy_action_completed','slash_command') THEN 1 END),COUNT(CASE WHEN outcome='acknowledged' THEN 1 END),COUNT(CASE WHEN event_type='posted' THEN 1 END),COUNT(CASE WHEN outcome='suppressed' THEN 1 END) FROM agent_events WHERE agent_id=? AND created_at>=?",params![self.id,now.ago(jiff::SignedDuration::from_hours(24))],|r|Ok(ActivityCounts { delivered: r.get(0)?, acknowledged: r.get(1)?, posted: r.get(2)?, suppressed: r.get(3)? }))?)
     }
     pub fn activity_summary(&self, conn: &Connection, now: Timestamp) -> Result<String> {
         let ActivityCounts {

@@ -7,7 +7,6 @@ use serde_json::{Map, Value};
 pub const INBOX_KEYS: &[&str] = &[
     "github_review_requests",
     "agent_approvals",
-    "agent_work",
     "event_reminders",
     "huddle_invitations",
 ];
@@ -404,11 +403,7 @@ fn composite_rgb(fg: [u8; 3], alpha: f64, bg: [u8; 3]) -> [u8; 3] {
             .round()
             .clamp(0.0, 255.0) as u8
     };
-    [
-        mix(fg[0], bg[0]),
-        mix(fg[1], bg[1]),
-        mix(fg[2], bg[2]),
-    ]
+    [mix(fg[0], bg[0]), mix(fg[1], bg[1]), mix(fg[2], bg[2])]
 }
 
 fn surface_luminance_signal(rgb: [u8; 3], alpha: f64) -> Option<f64> {
@@ -743,7 +738,9 @@ mod tests {
                 tx,
                 user,
                 Changes {
-                    appearance_preferences: Some(json!({"lightTokens": {"--accent-solid": "#4353ff"}})),
+                    appearance_preferences: Some(
+                        json!({"lightTokens": {"--accent-solid": "#4353ff"}}),
+                    ),
                     ..Default::default()
                 },
             )
@@ -864,7 +861,10 @@ mod tests {
         // Scientific-notation CSS numbers (accepted on origin/main) stay valid on subsequent
         // non-token saves and migrate with the same polarity as JS.
         assert_eq!(parse_colour("rgb(1e2 0 0)"), Some(([100, 0, 0], 1.0)));
-        assert_eq!(parse_colour("rgb(255\n255 255)"), Some(([255, 255, 255], 1.0)));
+        assert_eq!(
+            parse_colour("rgb(255\n255 255)"),
+            Some(([255, 255, 255], 1.0))
+        );
         let t = TestDb::new();
         t.write(move |tx| {
             tx.conn().execute(

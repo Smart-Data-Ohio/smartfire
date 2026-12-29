@@ -30,7 +30,7 @@ async fn personal() -> TestApp {
                 .execute("DELETE FROM webhooks WHERE user_id=?", [BENDER])?;
             for room in [ALL_TALK, DESIGNERS] {
                 Room::find(tx.conn(), room)?.grant_to(tx, &[BENDER, DAVID])?;
-                for cap in ["read_messages", "post_messages", "react", "manage_threads"] {
+                for cap in ["read_messages", "post_messages", "react"] {
                     AgentGrant::create(
                         tx,
                         NewGrant {
@@ -128,7 +128,7 @@ async fn personal_agent_room_departure_filters_rooms_and_chat_mutations() {
 }
 
 #[tokio::test]
-async fn personal_agent_private_thread_removal_hides_mcp_context_work_events_and_media() {
+async fn personal_agent_private_thread_removal_hides_mcp_context_events_and_media() {
     let a = personal().await;
     let mut owner = a.sign_in(DAVID).await;
     let uploaded=owner.write(Req::new(Method::POST,"/api/v1/uploads").json_body(&json!({"filename":"personal.txt","contentType":"text/plain","byteSize":4,"checksum":campfire_storage::key::checksum(b"test")}))).await;
@@ -168,10 +168,6 @@ async fn personal_agent_private_thread_removal_hides_mcp_context_work_events_and
             )?;
             thread.add_access_member(tx, JASON, BENDER)?;
             thread.add_access_member(tx, JASON, DAVID)?;
-            tx.conn().execute(
-                "UPDATE channel_threads SET work_status='in_progress',work_owner_id=? WHERE id=?",
-                params![BENDER, thread.id],
-            )?;
             let message = campfire_db::Message::create(
                 tx,
                 campfire_db::NewMessage {
@@ -207,14 +203,6 @@ async fn personal_agent_private_thread_removal_hides_mcp_context_work_events_and
     );
     let read = tool(&a, "read_messages", json!({"thread_id":thread})).await;
     assert_eq!(read["result"]["isError"], false, "{read}");
-    let r = request(
-        &a,
-        Method::GET,
-        &format!("/agents/work/{thread}"),
-        json!({}),
-    )
-    .await;
-    assert_eq!(r.status.as_u16(), 200, "{}", r.text());
     a.db()
         .write(move |tx| {
             tx.conn().execute(
@@ -243,14 +231,6 @@ async fn personal_agent_private_thread_removal_hides_mcp_context_work_events_and
         context["result"]["structuredContent"]["status"], "forbidden",
         "{context}"
     );
-    let r = request(
-        &a,
-        Method::GET,
-        &format!("/agents/work/{thread}"),
-        json!({}),
-    )
-    .await;
-    assert_eq!(r.status.as_u16(), 404, "{}", r.text());
     assert_eq!(
         request(&a, Method::GET, &path, json!({}))
             .await
@@ -264,7 +244,6 @@ async fn personal_agent_private_thread_removal_hides_mcp_context_work_events_and
             json!({"room_id":DESIGNERS,"thread_id":thread,"body":"denied"}),
         ),
         ("react", json!({"message_id":message,"content":"👍"})),
-        ("update_work", json!({"work_id":thread,"status":"done"})),
     ] {
         assert_eq!(
             tool(&a, name, args).await["result"]["isError"],
@@ -272,8 +251,6 @@ async fn personal_agent_private_thread_removal_hides_mcp_context_work_events_and
             "{name}"
         );
     }
-    let listed = tool(&a, "list_work", json!({})).await;
-    assert!(!listed.to_string().contains("Owner ceiling"));
 }
 
 #[tokio::test]
@@ -665,11 +642,6 @@ async fn personal_agent_rest_denials_survive_planted_forbidden_grants() {
             format!("/rooms/{ALL_TALK}/agents/slash_commands/blocked"),
             json!({}),
         ),
-        (
-            Method::POST,
-            "/agents/work/1/handoff".to_owned(),
-            json!({"receiver_agent_id":AGENT,"summary":"blocked"}),
-        ),
         (Method::GET, "/agents/fizzy/boards".to_owned(), json!({})),
         (Method::GET, "/agents/fizzy/boards/1".to_owned(), json!({})),
         (
@@ -846,127 +818,11 @@ async fn personal_agent_post_only_reply_and_replay_do_not_disclose_source_body()
 }
 
 #[tokio::test]
-async fn personal_agent_member_owner_thread_removal_filters_board_work_and_events() {
-    const KEVIN: i64 = 712064548;
-    let a = personal().await;
-    let (board, thread, event) = a
-        .db()
-        .write(|tx| {
-            tx.conn().execute(
-                "UPDATE agents SET owner_id=? WHERE id=?",
-                params![KEVIN, AGENT],
-            )?;
-            tx.conn().execute(
-                "UPDATE agent_credentials SET created_by_id=? WHERE agent_id=?",
-                params![KEVIN, AGENT],
-            )?;
-            let board = Room::create_for(
-                tx,
-                campfire_db::RoomType::Board,
-                Some("Personal board"),
-                DAVID,
-                &[DAVID, KEVIN, BENDER],
-            )?;
-            for cap in ["read_messages", "post_messages", "react", "manage_threads"] {
-                AgentGrant::create(
-                    tx,
-                    NewGrant {
-                        agent_id: AGENT,
-                        room_id: Some(board.id),
-                        capability: cap.into(),
-                        granted_by_id: DAVID,
-                        ..Default::default()
-                    },
-                )?;
-            }
-            let thread = ChannelThread::create(
-                tx,
-                NewChannelThread {
-                    room_id: board.id,
-                    creator_id: DAVID,
-                    name: Some("Private board work".into()),
-                    work_status: Some("in_progress".into()),
-                    visibility: campfire_db::channel_thread::ThreadVisibility::Private,
-                    ..Default::default()
-                },
-            )?;
-            thread.add_access_member(tx, DAVID, KEVIN)?;
-            thread.add_access_member(tx, DAVID, BENDER)?;
-
-            tx.conn().execute(
-                "UPDATE channel_threads SET work_owner_id=? WHERE id=?",
-                params![BENDER, thread.id],
-            )?;
-            let event = AgentEvent::create(
-                tx,
-                NewEvent {
-                    agent_id: AGENT,
-                    room_id: Some(board.id),
-                    event_type: "work_assigned".into(),
-                    outcome: Some("delivered".into()),
-                    metadata: json!({"thread_id":thread.id,"thread_visibility":"private"}),
-                    ..Default::default()
-                },
-            )?;
-            Ok((board.id, thread.id, event.id))
-        })
-        .await
-        .unwrap();
-    let before = tool(&a, "list_board_posts", json!({"room_id":board})).await;
-    assert!(
-        before.to_string().contains("Private board work"),
-        "{before}"
-    );
-    a.db()
-        .write(move |tx| {
-            ChannelThread::find(tx.conn(), thread)?.remove_access_member(tx, DAVID, KEVIN)
-        })
-        .await
-        .unwrap();
-    for (name, args) in [
-        ("list_board_posts", json!({"room_id":board})),
-        ("list_work", json!({})),
-        ("poll_events", json!({})),
-    ] {
-        let after = tool(&a, name, args).await;
-        assert_eq!(after["result"]["isError"], false, "{name}: {after}");
-        assert!(
-            !after.to_string().contains("Private board work"),
-            "{name}: {after}"
-        );
-    }
-    assert_eq!(
-        request(
-            &a,
-            Method::GET,
-            &format!("/agents/work/{thread}"),
-            json!({})
-        )
-        .await
-        .status
-        .as_u16(),
-        404
-    );
-    a.db()
-        .write(move |tx| {
-            assert!(!events::delivery_authorized(tx.conn(), event)?);
-            assert!(!matches!(
-                events::acknowledge(tx, AGENT, event)?,
-                events::Acknowledgment::Acknowledged { .. }
-            ));
-            Ok(())
-        })
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
 async fn mcp_advertises_and_delivers_member_mentions() {
     let a = personal().await;
     let listed = rpc(&a, "tools/list", json!({})).await;
     for (tool_name, field) in [
         ("post_message", "markdown_source"),
-        ("create_board_post", "body"),
         ("start_stream", "markdown_source"),
         ("append_stream", "markdown_source"),
     ] {
@@ -1102,7 +958,6 @@ async fn owner_dms_allow_chat_as_the_agent_without_joining() {
             .unwrap();
         assert_eq!(entry["owner_dm"], true);
         assert_eq!(entry["direct"], true);
-        assert_eq!(entry["board"], false);
         assert_eq!(entry["type"], "direct");
         let mut participant = a.sign_in(JASON).await;
         let mut sync = super::spa::api_tests::Sync::connect(

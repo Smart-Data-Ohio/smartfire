@@ -85,7 +85,6 @@ pub fn is_unclaimed_slack_import_user(conn: &Connection, user: &User) -> Result<
          AND NOT EXISTS (SELECT 1 FROM github_repository_subscriptions WHERE created_by_id = ?1)
          AND NOT EXISTS (SELECT 1 FROM slack_workspaces WHERE configured_by_id = ?1)
          AND NOT EXISTS (SELECT 1 FROM email_address_deactivations WHERE user_id = ?1)
-         AND NOT EXISTS (SELECT 1 FROM work_handoffs WHERE sender_id = ?1)
          AND NOT EXISTS (SELECT 1 FROM bot_avatars WHERE user_id = ?1)
          AND NOT EXISTS (SELECT 1 FROM user_stars WHERE user_id = ?1)
          AND NOT EXISTS (SELECT 1 FROM user_blocks WHERE blocker_id = ?1)
@@ -137,21 +136,12 @@ pub fn claim_slack_placeholder(tx: &mut Tx<'_>, target: &User, placeholder: &Use
     move_authored_messages(tx, from, to)?;
     for (table, column) in [
         ("channel_threads", "creator_id"),
-        ("channel_threads", "work_owner_id"),
-        ("channel_threads", "result_updated_by_id"),
         ("message_pins", "pinner_id"),
         ("rooms", "creator_id"),
-        ("board_tag_assignments", "assignee_id"),
-        ("board_tag_assignments", "created_by_id"),
-        ("work_thread_events", "from_owner_id"),
-        ("work_thread_events", "to_owner_id"),
-        ("work_thread_events", "actor_id"),
-        ("work_thread_links", "created_by_id"),
         ("agent_grants", "granted_by_id"),
         ("agent_approvals", "decided_by_id"),
         ("agent_events", "actor_id"),
         ("thread_access_memberships", "added_by_id"),
-        ("board_sla_nudges", "recipient_id"),
     ] {
         conn.execute(
             &format!("UPDATE {table} SET {column} = ?2 WHERE {column} = ?1"),
@@ -483,7 +473,6 @@ fn merge_direct_rooms(
         "channel_threads",
         "events",
         "scheduled_messages",
-        "board_sla_nudges",
     ] {
         conn.execute(
             &format!("UPDATE {table} SET room_id = ?2 WHERE room_id = ?1"),
@@ -601,13 +590,9 @@ fn move_activity(tx: &mut Tx<'_>, from: i64, to: i64) -> Result<()> {
          WHERE src.user_id = ?1 AND (
              (src.source_type = 'Message' AND EXISTS (
                  SELECT 1 FROM messages WHERE id = src.source_id AND creator_id != ?2))
-             OR (src.source_type = 'WorkThreadEvent' AND EXISTS (
-                 SELECT 1 FROM work_thread_events WHERE id = src.source_id AND actor_id IS NOT ?2))
              OR (src.source_type = 'Event' AND EXISTS (
                  SELECT 1 FROM events e JOIN memberships m ON m.room_id = e.room_id
                  WHERE e.id = src.source_id AND e.organizer_id != ?2 AND m.user_id = ?2))
-             OR (src.source_type = 'BoardSlaNudge' AND EXISTS (
-                 SELECT 1 FROM board_sla_nudges WHERE id = src.source_id AND recipient_id = ?2))
              OR (src.source_type = 'HuddleGrant' AND EXISTS (
                  SELECT 1 FROM huddle_grants g JOIN memberships m ON m.room_id = g.room_id
                  WHERE g.id = src.source_id AND g.user_id != ?2 AND m.user_id = ?2)))

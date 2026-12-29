@@ -10,7 +10,7 @@ export interface AgentRecord {
   provider: string | null;
   runtime: string | null;
   description: string | null;
-  caps: [number | null, number | null, number | null];
+  caps: [number | null, number | null];
   suspended: boolean;
   /** Who can wake it; new personal agents start owner-only. */
   wakePolicy: WakePolicy;
@@ -36,7 +36,7 @@ type BotFields = Pick<
   removed: boolean;
 };
 
-export const PERSONAL_CAPABILITIES = ["read_messages", "post_messages", "react", "manage_threads"];
+export const PERSONAL_CAPABILITIES = ["read_messages", "post_messages", "react"];
 
 export interface PersonalBotRecord extends BotFields {
   kind: "personal";
@@ -68,7 +68,7 @@ export function agentRecord(id: number, ownerId: number | null = VIEWER_ID): Age
     provider: null,
     runtime: null,
     description: null,
-    caps: [null, null, null],
+    caps: [null, null],
     suspended: false,
     wakePolicy: "owner",
     pausedAt: null,
@@ -122,7 +122,6 @@ export const WORKSPACE_CAPABILITIES = [
   "read_messages",
   "post_messages",
   "react",
-  "manage_threads",
   "external_action",
   "fizzy",
   "dm_anyone",

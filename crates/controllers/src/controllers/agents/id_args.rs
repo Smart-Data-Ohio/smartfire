@@ -26,7 +26,7 @@ fn needs(op: &str, args: &Value) -> bool {
         | "register_slash_command"
         | "unregister_slash_command"
         | "request_approval" => &["room_id"],
-        "add_step" => &["message_id", "thread_id"],
+        "add_step" => &["message_id"],
         "update_step" => &["step_id"],
         "get_approval" | "cancel_approval" => &["approval_id"],
         _ => &[],
@@ -115,10 +115,7 @@ pub(super) fn normalize(
             "AND message_id IN (SELECT id FROM messages WHERE room_id=?)",
             vec![super::ruby_i64(&args["room_id"])],
         )],
-        "add_step" => vec![
-            ("message_id", "messages", "", vec![]),
-            ("thread_id", "channel_threads", "", vec![]),
-        ],
+        "add_step" => vec![("message_id", "messages", "", vec![])],
         "update_step" => vec![("step_id", "agent_steps", "AND agent_id=?", vec![agent_id])],
         "request_approval" => vec![("room_id", "rooms", "AND deleted_at IS NULL", vec![])],
         "get_approval" | "cancel_approval" => vec![(

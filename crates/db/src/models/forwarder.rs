@@ -175,7 +175,7 @@ pub fn forward_with_client_ids(
 }
 
 /// `normalize_destinations`: 1 to 5 destinations, each a room of the creator's that isn't a
-/// board, optionally one of its threads that isn't locked, with no destination twice.
+/// optionally one of its threads that isn't locked, with no destination twice.
 fn normalize_destinations(
     conn: &Connection,
     destinations: &[Destination],
@@ -194,9 +194,6 @@ fn normalize_destinations(
         let Some(room) = Room::find_for_user(conn, creator_id, room_id)? else {
             return Ok(Err(invalid("You cannot forward to that room")));
         };
-        if room.board() {
-            return Ok(Err(invalid("You cannot forward to a board")));
-        }
         let thread = match destination.thread_id {
             Some(thread_id) => {
                 let Some(thread) = ChannelThread::find_by_id(conn, thread_id)?

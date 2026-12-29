@@ -1,4 +1,4 @@
-//! The activity inbox: the viewer's mentions, replies, followed threads, work, events,
+//! The activity inbox: the viewer's mentions, replies, followed threads, events,
 //! reminders, agent requests and security notices (`activity_items`).
 //!
 //! Ports `activity_items#index/open/read/handled/unread_count`
@@ -8,7 +8,7 @@
 //!
 //! Who sees an item (`ActivityItem::accessible_to`, `crates/db/src/models/activity_item/access.sql`):
 //! only its owner, and only while they're an active human. Items sourced on a message, saved
-//! item, work event, SLA nudge, huddle or event also need the owner to be a member of the
+//! item, huddle or event also need the owner to be a member of the
 //! source's room now; agent approvals and budget notices need the owner to own the agent or be
 //! an administrator; scheduled messages, sign-ins and two-step lockouts must be the owner's own.
 //! An item the viewer can't see is a 404 everywhere and never counted.
@@ -28,17 +28,10 @@ pub enum ActivityEventType {
     Mention,
     /// "Reply": someone replied to the viewer's message.
     Reply,
-    /// "Followed thread": a reply in a thread the viewer follows, or a new post on a board they
-    /// open. Grouped: one unhandled item per thread is re-pointed at the newest reply.
+    /// The newest reply in a followed thread, grouped by thread.
     ThreadActivity,
     /// "Keyword alert": a message matched one of the viewer's notification keywords.
     KeywordAlert,
-    /// "Work update": a work thread's status or owner changed. Grouped like `thread_activity`.
-    WorkUpdate,
-    /// "Work assignment": the viewer was made a work thread's owner.
-    WorkAssignment,
-    /// "SLA breach": a board post sat in a status past its SLA.
-    WorkSla,
     /// "Incoming huddle".
     HuddleStarted,
     /// "Missed huddle".
@@ -78,8 +71,6 @@ pub enum ActivityEventType {
 /// |---|---|---|
 /// | `message` | `Message` | `messages` |
 /// | `saved_item` | `SavedItem` | `saved_items` |
-/// | `work_thread_event` | `WorkThreadEvent` | `work_thread_events` |
-/// | `board_sla_nudge` | `BoardSlaNudge` | `board_sla_nudges` |
 /// | `huddle_grant` | `HuddleGrant` | `huddle_grants` |
 /// | `event` | `Event` | `events` |
 /// | `agent_approval` | `AgentApproval` | `agent_approvals` |
@@ -93,8 +84,6 @@ pub enum ActivityEventType {
 pub enum ActivitySourceType {
     Message,
     SavedItem,
-    WorkThreadEvent,
-    BoardSlaNudge,
     HuddleGrant,
     Event,
     AgentApproval,
@@ -125,7 +114,7 @@ pub enum ActivityTab {
     All,
     /// "Mentions and replies": `mention`, `reply`, `keyword_alert`.
     Mentions,
-    /// "Threads and work": `thread_activity`, `work_update`, `work_assignment`, `work_sla`.
+    /// Replies in followed threads.
     Threads,
     /// "Events": `event_invitation`, `event_update`, `event_cancelled`, `event_reminder`.
     Events,
@@ -154,7 +143,7 @@ pub struct ActivityItem {
     /// When the item was first recorded.
     pub created_at: Timestamp,
     /// The inbox's sort key: bumped by every state change (`save_state`), when a grouped thread
-    /// or work item is re-pointed at newer activity, and when an old item is re-armed
+    /// item is re-pointed at newer activity, and when an old item is re-armed
     /// (`refresh_unread`). New on the wire: the classic JSON sorts by it but leaves it out.
     pub updated_at: Timestamp,
     /// What it's about. Always present: an item whose source is gone isn't accessible
@@ -166,7 +155,7 @@ pub struct ActivityItem {
 /// (`presenters::activity::payload_with_sources` for the ids and body, `campfire_views::activity::Item`
 /// for the title and timestamp).
 ///
-/// Unlike the classic JSON, which leaves `source` null for SLA nudges, scheduled messages and
+/// Unlike the classic JSON, which leaves `source` null for scheduled messages and
 /// two-step lockouts (following Rails' JSON), this is filled for every type the HTML inbox
 /// renders, with the same title and body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -178,15 +167,15 @@ pub struct ActivitySource {
     /// The room it happened in; `null` for agent budget notices, sign-ins and lockouts (and an
     /// approval outside a room).
     pub room_id: Option<i64>,
-    /// The thread, for messages in a thread, work events and SLA nudges.
+    /// The thread containing the message, if any.
     pub thread_id: Option<i64>,
     /// The message to open at, for `message` and `saved_item` sources (a saved item's message).
     pub message_id: Option<i64>,
     /// `event` sources only: the calendar event.
     pub event_id: Option<i64>,
     /// Who's behind it: the message's creator, the event's organizer, the huddle's caller, the
-    /// work event's actor, the agent's user, or the scheduled message's owner. `null` for
-    /// sign-ins, lockouts and a work event without an actor.
+    /// the agent's user, or the scheduled message's owner. `null` for
+    /// sign-ins and lockouts.
     pub creator_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -312,7 +301,6 @@ pub enum AgentApprovalStatus {
 #[ts(export)]
 pub enum AgentBudgetCap {
     Messages,
-    BoardPosts,
     ExternalActions,
 }
 

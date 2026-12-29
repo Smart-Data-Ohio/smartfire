@@ -80,7 +80,7 @@ describe("Announcement settings", () => {
     const unfollow = vi.spyOn(actions.announcements, "unfollow").mockResolvedValue(undefined);
     const user = userEvent.setup();
 
-    render(<AnnouncementSettings roomId={ENGINEERING} kind="open" manage />);
+    render(<AnnouncementSettings roomId={ENGINEERING} manage />);
 
     const following = await screen.findByRole("region", { name: "Following" });
 
@@ -129,7 +129,7 @@ describe("Announcement settings", () => {
       following: [follow(NEWS, ENGINEERING)],
     });
 
-    render(<AnnouncementSettings roomId={ENGINEERING} kind="open" manage={false} />);
+    render(<AnnouncementSettings roomId={ENGINEERING} manage={false} />);
 
     const following = await screen.findByRole("region", { name: "Following" });
 
@@ -154,7 +154,7 @@ describe("Announcement settings", () => {
 
     const user = userEvent.setup();
 
-    render(<AnnouncementSettings roomId={NEWS} kind="open" manage />);
+    render(<AnnouncementSettings roomId={NEWS} manage />);
 
     const toggle = screen.getByRole("switch", { name: /Announcement channel/ });
 
@@ -182,7 +182,7 @@ describe("Announcement settings", () => {
 
     const user = userEvent.setup();
 
-    render(<AnnouncementSettings roomId={ENGINEERING} kind="open" manage />);
+    render(<AnnouncementSettings roomId={ENGINEERING} manage />);
 
     const toggle = screen.getByRole("switch", { name: /Announcement channel/ });
 
@@ -201,7 +201,7 @@ describe("Announcement settings", () => {
     await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
   });
 
-  it("shows a board's follower read failing, and retries it", async () => {
+  it("shows a channel's follower read failing, and retries it", async () => {
     const follows = vi
       .spyOn(actions.announcements, "follows")
       .mockRejectedValueOnce(new ActionError("NetworkError", "The server didn't answer"))
@@ -209,21 +209,20 @@ describe("Announcement settings", () => {
 
     const user = userEvent.setup();
 
-    render(<AnnouncementSettings roomId={NEWS} kind="board" manage />);
+    render(<AnnouncementSettings roomId={NEWS} manage />);
 
-    const followedBy = screen.getByRole("region", { name: "Followed by" });
+    const following = screen.getByRole("region", { name: "Following" });
 
-    expect((await within(followedBy).findByRole("alert")).textContent).toContain(
+    expect((await within(following).findByRole("alert")).textContent).toContain(
       "The server didn't answer",
     );
-    await user.click(within(followedBy).getByRole("button", { name: "Try again" }));
-
+    await user.click(within(following).getByRole("button", { name: "Try again" }));
     expect(follows).toHaveBeenCalledTimes(2);
-    expect(await within(followedBy).findByText("engineering")).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Following" })).toBeNull();
+    const followedBy = await screen.findByRole("region", { name: "Followed by" });
+    expect(within(followedBy).getByText("engineering")).toBeTruthy();
   });
 
-  it("shows the server's refusal and leaves a board without follows", async () => {
+  it("shows the server's refusal and leaves a channel without follows", async () => {
     vi.spyOn(actions.announcements, "follows").mockResolvedValue({ followers: [], following: [] });
     vi.spyOn(actions.announcements, "follow").mockRejectedValue(
       new ActionError("Validation", "Target room would create an announcement cycle", {
@@ -232,18 +231,13 @@ describe("Announcement settings", () => {
     );
 
     const user = userEvent.setup();
-    const { unmount } = render(<AnnouncementSettings roomId={ENGINEERING} kind="open" manage />);
-
+    render(<AnnouncementSettings roomId={ENGINEERING} manage />);
     await user.click(await screen.findByRole("button", { name: "Follow" }));
 
     expect((await screen.findByRole("alert")).textContent).toContain(
       "would create an announcement cycle",
     );
 
-    unmount();
-    render(<AnnouncementSettings roomId={ENGINEERING} kind="board" manage />);
-
-    expect(screen.getByRole("switch", { name: /Announcement channel/ })).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Following" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Unfollow/ })).toBeNull();
   });
 });

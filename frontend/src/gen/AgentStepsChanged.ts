@@ -2,21 +2,10 @@
 import type { AgentStep } from "./AgentStep";
 
 /**
- * The `agent.steps` event: a parent's steps changed (a step was added or updated). The JSON
- * twin of `Agents::Steps#broadcast_parent`, which re-renders the message, or the thread's
- * `agent_steps_channel_thread_<id>` list.
- *
- * For a message, on its conversation topic (`room:<id>`, or `thread:<id>` for a reply); for a
- * work thread, on `thread:<id>`. Carries every step of the parent in `(position, id)` order;
- * the client merges them by `updatedAt` (see [`AgentStep`]).
+ * All steps for a message, on its room or reply thread topic, in position and id order.
  */
-export type AgentStepsChanged = { roomId: number,
+export type AgentStepsChanged = { roomId: number, messageId: number,
 /**
- * The message parent; `null` for a thread's steps.
- */
-messageId: number | null,
-/**
- * The thread parent, or the thread a message parent is a reply in; `null` for a message on
- * the room's root timeline.
+ * The thread containing the message, if it is a reply.
  */
 threadId: number | null, steps: Array<AgentStep>, };

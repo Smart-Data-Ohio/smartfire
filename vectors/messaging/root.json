@@ -60,13 +60,6 @@
             "closed_at": null,
             "locked_at": null,
             "auto_archive_after_minutes": 4320,
-            "work": false,
-            "work_status": null,
-            "work_owner_id": null,
-            "work_owner": null,
-            "work_owner_active": false,
-            "work_history": null,
-            "work_owner_options": null,
             "joined": false,
             "unread": null,
             "involvement": null,
@@ -88,12 +81,7 @@
               "can_reopen": false,
               "can_lock": true,
               "can_unlock": true,
-              "can_delete": true,
-              "can_convert_work": true,
-              "can_manage_work": false,
-              "can_update_work_status": false,
-              "can_assign_work": false,
-              "can_remove_work": false
+              "can_delete": true
             }
           },
           "forward_url": "http://campfire.test/rooms/486777696/messages/935962058/forwards.json",
@@ -147,7 +135,7 @@
           "saved_item_url": "http://campfire.test/saved/3.json"
         }
       },
-      "json_text": "{\"actions\":{\"can_edit\":true,\"can_delete\":true,\"can_remove_embeds\":false,\"suppress_embeds_url\":\"http://campfire.test/rooms/486777696/messages/935962058/embed_suppression\",\"edit_source\":\"**Before**\\n\\n@[David]\",\"edit_format\":\"markdown\",\"copy_text\":\"Before\\n\\n@David\",\"thread_url\":\"http://campfire.test/rooms/486777696/threads/9\",\"thread_summary\":{\"id\":9,\"name\":\"Root thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"work\":false,\"work_status\":null,\"work_owner_id\":null,\"work_owner\":null,\"work_owner_active\":false,\"work_history\":null,\"work_owner_options\":null,\"joined\":false,\"unread\":null,\"involvement\":null,\"message_count\":0,\"member_count\":0,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":false,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true,\"can_convert_work\":true,\"can_manage_work\":false,\"can_update_work_status\":false,\"can_assign_work\":false,\"can_remove_work\":false}},\"forward_url\":\"http://campfire.test/rooms/486777696/messages/935962058/forwards.json\",\"forward_destinations_url\":\"http://campfire.test/rooms/486777696/messages/935962058/forwards/destinations.json\",\"reactions\":{\"👍\":{\"title\":\"Thumbs up\",\"count\":2,\"active\":true},\"👏\":{\"title\":\"Clapping\",\"count\":0,\"active\":false},\"👋\":{\"title\":\"Waving hand\",\"count\":0,\"active\":false},\"💪\":{\"title\":\"Muscle\",\"count\":0,\"active\":false},\"❤️\":{\"title\":\"Red heart\",\"count\":0,\"active\":false},\"😂\":{\"title\":\"Face with tears of joy\",\"count\":0,\"active\":false},\"🎉\":{\"title\":\"Party popper\",\"count\":0,\"active\":false},\"🔥\":{\"title\":\"Fire\",\"count\":0,\"active\":false}},\"pinned\":true,\"pin_url\":\"http://campfire.test/messages/935962058/pin.json\",\"saved\":true,\"save_url\":\"http://campfire.test/saved.json\",\"saved_item_url\":\"http://campfire.test/saved/3.json\"}}"
+      "json_text": "{\"actions\":{\"can_edit\":true,\"can_delete\":true,\"can_remove_embeds\":false,\"suppress_embeds_url\":\"http://campfire.test/rooms/486777696/messages/935962058/embed_suppression\",\"edit_source\":\"**Before**\\n\\n@[David]\",\"edit_format\":\"markdown\",\"copy_text\":\"Before\\n\\n@David\",\"thread_url\":\"http://campfire.test/rooms/486777696/threads/9\",\"thread_summary\":{\"id\":9,\"name\":\"Root thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"joined\":false,\"unread\":null,\"involvement\":null,\"message_count\":0,\"member_count\":0,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":false,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true}},\"forward_url\":\"http://campfire.test/rooms/486777696/messages/935962058/forwards.json\",\"forward_destinations_url\":\"http://campfire.test/rooms/486777696/messages/935962058/forwards/destinations.json\",\"reactions\":{\"👍\":{\"title\":\"Thumbs up\",\"count\":2,\"active\":true},\"👏\":{\"title\":\"Clapping\",\"count\":0,\"active\":false},\"👋\":{\"title\":\"Waving hand\",\"count\":0,\"active\":false},\"💪\":{\"title\":\"Muscle\",\"count\":0,\"active\":false},\"❤️\":{\"title\":\"Red heart\",\"count\":0,\"active\":false},\"😂\":{\"title\":\"Face with tears of joy\",\"count\":0,\"active\":false},\"🎉\":{\"title\":\"Party popper\",\"count\":0,\"active\":false},\"🔥\":{\"title\":\"Fire\",\"count\":0,\"active\":false}},\"pinned\":true,\"pin_url\":\"http://campfire.test/messages/935962058/pin.json\",\"saved\":true,\"save_url\":\"http://campfire.test/saved.json\",\"saved_item_url\":\"http://campfire.test/saved/3.json\"}}"
     },
     {
       "index": 0,
@@ -174,13 +162,6 @@
             "closed_at": null,
             "locked_at": null,
             "auto_archive_after_minutes": 4320,
-            "work": false,
-            "work_status": null,
-            "work_owner_id": null,
-            "work_owner": null,
-            "work_owner_active": false,
-            "work_history": null,
-            "work_owner_options": null,
             "joined": false,
             "unread": null,
             "involvement": null,
@@ -202,12 +183,7 @@
               "can_reopen": false,
               "can_lock": true,
               "can_unlock": true,
-              "can_delete": true,
-              "can_convert_work": true,
-              "can_manage_work": false,
-              "can_update_work_status": false,
-              "can_assign_work": false,
-              "can_remove_work": false
+              "can_delete": true
             }
           },
           "forward_url": "http://campfire.test/rooms/486777696/messages/935962058/forwards.json",
@@ -260,7 +236,7 @@
           "save_url": "http://campfire.test/saved.json"
         }
       },
-      "json_text": "{\"actions\":{\"can_edit\":false,\"can_delete\":true,\"can_remove_embeds\":false,\"suppress_embeds_url\":\"http://campfire.test/rooms/486777696/messages/935962058/embed_suppression\",\"edit_source\":\"**Before**\\n\\n@[David]\",\"edit_format\":\"markdown\",\"copy_text\":\"Before\\n\\n@David\",\"thread_url\":\"http://campfire.test/rooms/486777696/threads/9\",\"thread_summary\":{\"id\":9,\"name\":\"Root thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"work\":false,\"work_status\":null,\"work_owner_id\":null,\"work_owner\":null,\"work_owner_active\":false,\"work_history\":null,\"work_owner_options\":null,\"joined\":false,\"unread\":null,\"involvement\":null,\"message_count\":0,\"member_count\":0,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":false,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true,\"can_convert_work\":true,\"can_manage_work\":false,\"can_update_work_status\":false,\"can_assign_work\":false,\"can_remove_work\":false}},\"forward_url\":\"http://campfire.test/rooms/486777696/messages/935962058/forwards.json\",\"forward_destinations_url\":\"http://campfire.test/rooms/486777696/messages/935962058/forwards/destinations.json\",\"reactions\":{\"👍\":{\"title\":\"Thumbs up\",\"count\":2,\"active\":true},\"👏\":{\"title\":\"Clapping\",\"count\":0,\"active\":false},\"👋\":{\"title\":\"Waving hand\",\"count\":0,\"active\":false},\"💪\":{\"title\":\"Muscle\",\"count\":0,\"active\":false},\"❤️\":{\"title\":\"Red heart\",\"count\":0,\"active\":false},\"😂\":{\"title\":\"Face with tears of joy\",\"count\":0,\"active\":false},\"🎉\":{\"title\":\"Party popper\",\"count\":0,\"active\":false},\"🔥\":{\"title\":\"Fire\",\"count\":0,\"active\":false}},\"pinned\":true,\"pin_url\":\"http://campfire.test/messages/935962058/pin.json\",\"saved\":false,\"save_url\":\"http://campfire.test/saved.json\"}}"
+      "json_text": "{\"actions\":{\"can_edit\":false,\"can_delete\":true,\"can_remove_embeds\":false,\"suppress_embeds_url\":\"http://campfire.test/rooms/486777696/messages/935962058/embed_suppression\",\"edit_source\":\"**Before**\\n\\n@[David]\",\"edit_format\":\"markdown\",\"copy_text\":\"Before\\n\\n@David\",\"thread_url\":\"http://campfire.test/rooms/486777696/threads/9\",\"thread_summary\":{\"id\":9,\"name\":\"Root thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"joined\":false,\"unread\":null,\"involvement\":null,\"message_count\":0,\"member_count\":0,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":false,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true}},\"forward_url\":\"http://campfire.test/rooms/486777696/messages/935962058/forwards.json\",\"forward_destinations_url\":\"http://campfire.test/rooms/486777696/messages/935962058/forwards/destinations.json\",\"reactions\":{\"👍\":{\"title\":\"Thumbs up\",\"count\":2,\"active\":true},\"👏\":{\"title\":\"Clapping\",\"count\":0,\"active\":false},\"👋\":{\"title\":\"Waving hand\",\"count\":0,\"active\":false},\"💪\":{\"title\":\"Muscle\",\"count\":0,\"active\":false},\"❤️\":{\"title\":\"Red heart\",\"count\":0,\"active\":false},\"😂\":{\"title\":\"Face with tears of joy\",\"count\":0,\"active\":false},\"🎉\":{\"title\":\"Party popper\",\"count\":0,\"active\":false},\"🔥\":{\"title\":\"Fire\",\"count\":0,\"active\":false}},\"pinned\":true,\"pin_url\":\"http://campfire.test/messages/935962058/pin.json\",\"saved\":false,\"save_url\":\"http://campfire.test/saved.json\"}}"
     },
     {
       "index": 1,
@@ -874,13 +850,6 @@
           "closed_at": null,
           "locked_at": null,
           "auto_archive_after_minutes": 4320,
-          "work": false,
-          "work_status": null,
-          "work_owner_id": null,
-          "work_owner": null,
-          "work_owner_active": false,
-          "work_history": null,
-          "work_owner_options": null,
           "joined": false,
           "unread": null,
           "involvement": null,
@@ -902,12 +871,7 @@
             "can_reopen": false,
             "can_lock": true,
             "can_unlock": true,
-            "can_delete": true,
-            "can_convert_work": true,
-            "can_manage_work": false,
-            "can_update_work_status": false,
-            "can_assign_work": false,
-            "can_remove_work": false
+            "can_delete": true
           }
         },
         "drive_attachments": [
@@ -922,7 +886,7 @@
         ],
         "url": "http://campfire.test/rooms/486777696/@935962058"
       },
-      "json_text": "{\"id\":935962058,\"client_message_id\":\"root-changed\",\"created_at\":\"2026-03-02T16:00:00.000Z\",\"updated_at\":\"2026-03-02T16:00:10.000Z\",\"body\":{\"plain_text\":\"After\\n\\ncode\",\"html\":\"<div class=\\\"markdown-body\\\"><h2>After</h2>\\n<p><code>code</code></p></div>\",\"markdown_source\":\"## After\\n\\n`code`\"},\"creator\":{\"id\":127326141,\"name\":\"David\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTI3MzI2MTQxLCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--4797fcf598034a8a095504797960dd67b938cc08fc3ec05e40e4e5decb9e1106/avatar?v=20260302160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"room\":{\"id\":486777696,\"icon_name\":null},\"thread_summary\":{\"id\":9,\"name\":\"Root thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"work\":false,\"work_status\":null,\"work_owner_id\":null,\"work_owner\":null,\"work_owner_active\":false,\"work_history\":null,\"work_owner_options\":null,\"joined\":false,\"unread\":null,\"involvement\":null,\"message_count\":0,\"member_count\":0,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":false,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true,\"can_convert_work\":true,\"can_manage_work\":false,\"can_update_work_status\":false,\"can_assign_work\":false,\"can_remove_work\":false}},\"drive_attachments\":[{\"file_id\":\"abcdefghij\",\"url\":\"https://drive.google.com/open?id=abcdefghij\"},{\"file_id\":\"klmnopqrst\",\"url\":\"https://drive.google.com/open?id=klmnopqrst\"}],\"url\":\"http://campfire.test/rooms/486777696/@935962058\"}",
+      "json_text": "{\"id\":935962058,\"client_message_id\":\"root-changed\",\"created_at\":\"2026-03-02T16:00:00.000Z\",\"updated_at\":\"2026-03-02T16:00:10.000Z\",\"body\":{\"plain_text\":\"After\\n\\ncode\",\"html\":\"<div class=\\\"markdown-body\\\"><h2>After</h2>\\n<p><code>code</code></p></div>\",\"markdown_source\":\"## After\\n\\n`code`\"},\"creator\":{\"id\":127326141,\"name\":\"David\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTI3MzI2MTQxLCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--4797fcf598034a8a095504797960dd67b938cc08fc3ec05e40e4e5decb9e1106/avatar?v=20260302160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"room\":{\"id\":486777696,\"icon_name\":null},\"thread_summary\":{\"id\":9,\"name\":\"Root thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"joined\":false,\"unread\":null,\"involvement\":null,\"message_count\":0,\"member_count\":0,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":false,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true}},\"drive_attachments\":[{\"file_id\":\"abcdefghij\",\"url\":\"https://drive.google.com/open?id=abcdefghij\"},{\"file_id\":\"klmnopqrst\",\"url\":\"https://drive.google.com/open?id=klmnopqrst\"}],\"url\":\"http://campfire.test/rooms/486777696/@935962058\"}",
       "edit_html": "<turbo-frame id=\"edit_message_root-changed\">\n  <form class=\"message-edit\" action=\"/rooms/486777696/messages/935962058\" accept-charset=\"UTF-8\" method=\"post\"><input type=\"hidden\" name=\"_method\" value=\"patch\" />\n    <div class=\"message-edit__field\">\n      <label for=\"message_markdown_source\">Message</label>\n      <textarea rows=\"5\" maxlength=\"50000\" class=\"message-edit__textarea input\" name=\"message[markdown_source]\" id=\"message_markdown_source\">\n## After\n\n`code`</textarea>\n    </div>\n\n    <div class=\"message-edit__field\">\n      <span class=\"message-edit__label\" id=\"drive_attachments_label_message_root-changed\">Drive attachments</span>\n      <div class=\"drive-attachment-chips\" role=\"group\" aria-labelledby=\"drive_attachments_label_message_root-changed\">\n          <span class=\"drive-attachment-chip\" data-controller=\"element-removal\">\n            <input type=\"hidden\" name=\"message[drive_file_ids][]\" id=\"message_drive_file_ids_\" value=\"abcdefghij\" />\n            <span class=\"drive-attachment-chip__icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 1.5h5.5L13 5v9.5H4z\"/><path d=\"M9.5 1.5V5H13\"/></svg></span>\n            <span class=\"drive-attachment-chip__name\">Google Drive file</span>\n            <a class=\"drive-attachment-chip__open\" target=\"_blank\" rel=\"noopener\" href=\"https://drive.google.com/open?id=abcdefghij\">Open in Drive</a>\n            <button type=\"button\" class=\"drive-attachment-chip__remove\" aria-label=\"Remove Google Drive file\"\n                    data-action=\"element-removal#remove\">×</button>\n          </span>\n          <span class=\"drive-attachment-chip\" data-controller=\"element-removal\">\n            <input type=\"hidden\" name=\"message[drive_file_ids][]\" id=\"message_drive_file_ids_\" value=\"klmnopqrst\" />\n            <span class=\"drive-attachment-chip__icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 1.5h5.5L13 5v9.5H4z\"/><path d=\"M9.5 1.5V5H13\"/></svg></span>\n            <span class=\"drive-attachment-chip__name\">Google Drive file</span>\n            <a class=\"drive-attachment-chip__open\" target=\"_blank\" rel=\"noopener\" href=\"https://drive.google.com/open?id=klmnopqrst\">Open in Drive</a>\n            <button type=\"button\" class=\"drive-attachment-chip__remove\" aria-label=\"Remove Google Drive file\"\n                    data-action=\"element-removal#remove\">×</button>\n          </span>\n        <input type=\"hidden\" name=\"message[drive_file_ids][]\" id=\"message_drive_file_ids_\" value=\"\" />\n      </div>\n    </div>\n\n    <div class=\"message-edit__actions\">\n      <input type=\"submit\" name=\"commit\" value=\"Save changes\" class=\"btn btn--reversed\" data-disable-with=\"Save changes\" />\n    </div>\n</form></turbo-frame>\n",
       "row": {
         "markdown_source": "## After\n\n`code`",
@@ -977,13 +941,6 @@
           "closed_at": null,
           "locked_at": null,
           "auto_archive_after_minutes": 4320,
-          "work": false,
-          "work_status": null,
-          "work_owner_id": null,
-          "work_owner": null,
-          "work_owner_active": false,
-          "work_history": null,
-          "work_owner_options": null,
           "joined": false,
           "unread": null,
           "involvement": null,
@@ -1005,12 +962,7 @@
             "can_reopen": false,
             "can_lock": true,
             "can_unlock": true,
-            "can_delete": true,
-            "can_convert_work": true,
-            "can_manage_work": false,
-            "can_update_work_status": false,
-            "can_assign_work": false,
-            "can_remove_work": false
+            "can_delete": true
           }
         },
         "drive_attachments": [
@@ -1025,7 +977,7 @@
         ],
         "url": "http://campfire.test/rooms/486777696/@935962058"
       },
-      "json_text": "{\"id\":935962058,\"client_message_id\":\"root-changed\",\"created_at\":\"2026-03-02T16:00:00.000Z\",\"updated_at\":\"2026-03-02T16:00:10.000Z\",\"body\":{\"plain_text\":\"After\\n\\ncode\",\"html\":\"<div class=\\\"markdown-body\\\"><h2>After</h2>\\n<p><code>code</code></p></div>\",\"markdown_source\":\"## After\\n\\n`code`\"},\"creator\":{\"id\":127326141,\"name\":\"David\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTI3MzI2MTQxLCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--4797fcf598034a8a095504797960dd67b938cc08fc3ec05e40e4e5decb9e1106/avatar?v=20260302160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"room\":{\"id\":486777696,\"icon_name\":null},\"thread_summary\":{\"id\":9,\"name\":\"Root thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"work\":false,\"work_status\":null,\"work_owner_id\":null,\"work_owner\":null,\"work_owner_active\":false,\"work_history\":null,\"work_owner_options\":null,\"joined\":false,\"unread\":null,\"involvement\":null,\"message_count\":0,\"member_count\":0,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":false,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true,\"can_convert_work\":true,\"can_manage_work\":false,\"can_update_work_status\":false,\"can_assign_work\":false,\"can_remove_work\":false}},\"drive_attachments\":[{\"file_id\":\"abcdefghij\",\"url\":\"https://drive.google.com/open?id=abcdefghij\"},{\"file_id\":\"klmnopqrst\",\"url\":\"https://drive.google.com/open?id=klmnopqrst\"}],\"url\":\"http://campfire.test/rooms/486777696/@935962058\"}",
+      "json_text": "{\"id\":935962058,\"client_message_id\":\"root-changed\",\"created_at\":\"2026-03-02T16:00:00.000Z\",\"updated_at\":\"2026-03-02T16:00:10.000Z\",\"body\":{\"plain_text\":\"After\\n\\ncode\",\"html\":\"<div class=\\\"markdown-body\\\"><h2>After</h2>\\n<p><code>code</code></p></div>\",\"markdown_source\":\"## After\\n\\n`code`\"},\"creator\":{\"id\":127326141,\"name\":\"David\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTI3MzI2MTQxLCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--4797fcf598034a8a095504797960dd67b938cc08fc3ec05e40e4e5decb9e1106/avatar?v=20260302160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"room\":{\"id\":486777696,\"icon_name\":null},\"thread_summary\":{\"id\":9,\"name\":\"Root thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"joined\":false,\"unread\":null,\"involvement\":null,\"message_count\":0,\"member_count\":0,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":false,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true}},\"drive_attachments\":[{\"file_id\":\"abcdefghij\",\"url\":\"https://drive.google.com/open?id=abcdefghij\"},{\"file_id\":\"klmnopqrst\",\"url\":\"https://drive.google.com/open?id=klmnopqrst\"}],\"url\":\"http://campfire.test/rooms/486777696/@935962058\"}",
       "edit_html": "<turbo-frame id=\"edit_message_root-changed\">\n  <form class=\"message-edit\" action=\"/rooms/486777696/messages/935962058\" accept-charset=\"UTF-8\" method=\"post\"><input type=\"hidden\" name=\"_method\" value=\"patch\" />\n    <div class=\"message-edit__field\">\n      <label for=\"message_markdown_source\">Message</label>\n      <textarea rows=\"5\" maxlength=\"50000\" class=\"message-edit__textarea input\" name=\"message[markdown_source]\" id=\"message_markdown_source\">\n## After\n\n`code`</textarea>\n    </div>\n\n    <div class=\"message-edit__field\">\n      <span class=\"message-edit__label\" id=\"drive_attachments_label_message_root-changed\">Drive attachments</span>\n      <div class=\"drive-attachment-chips\" role=\"group\" aria-labelledby=\"drive_attachments_label_message_root-changed\">\n          <span class=\"drive-attachment-chip\" data-controller=\"element-removal\">\n            <input type=\"hidden\" name=\"message[drive_file_ids][]\" id=\"message_drive_file_ids_\" value=\"abcdefghij\" />\n            <span class=\"drive-attachment-chip__icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 1.5h5.5L13 5v9.5H4z\"/><path d=\"M9.5 1.5V5H13\"/></svg></span>\n            <span class=\"drive-attachment-chip__name\">Google Drive file</span>\n            <a class=\"drive-attachment-chip__open\" target=\"_blank\" rel=\"noopener\" href=\"https://drive.google.com/open?id=abcdefghij\">Open in Drive</a>\n            <button type=\"button\" class=\"drive-attachment-chip__remove\" aria-label=\"Remove Google Drive file\"\n                    data-action=\"element-removal#remove\">×</button>\n          </span>\n          <span class=\"drive-attachment-chip\" data-controller=\"element-removal\">\n            <input type=\"hidden\" name=\"message[drive_file_ids][]\" id=\"message_drive_file_ids_\" value=\"klmnopqrst\" />\n            <span class=\"drive-attachment-chip__icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 1.5h5.5L13 5v9.5H4z\"/><path d=\"M9.5 1.5V5H13\"/></svg></span>\n            <span class=\"drive-attachment-chip__name\">Google Drive file</span>\n            <a class=\"drive-attachment-chip__open\" target=\"_blank\" rel=\"noopener\" href=\"https://drive.google.com/open?id=klmnopqrst\">Open in Drive</a>\n            <button type=\"button\" class=\"drive-attachment-chip__remove\" aria-label=\"Remove Google Drive file\"\n                    data-action=\"element-removal#remove\">×</button>\n          </span>\n        <input type=\"hidden\" name=\"message[drive_file_ids][]\" id=\"message_drive_file_ids_\" value=\"\" />\n      </div>\n    </div>\n\n    <div class=\"message-edit__actions\">\n      <input type=\"submit\" name=\"commit\" value=\"Save changes\" class=\"btn btn--reversed\" data-disable-with=\"Save changes\" />\n    </div>\n</form></turbo-frame>\n",
       "row": {
         "markdown_source": "## After\n\n`code`",
@@ -1079,13 +1031,6 @@
           "closed_at": null,
           "locked_at": null,
           "auto_archive_after_minutes": 4320,
-          "work": false,
-          "work_status": null,
-          "work_owner_id": null,
-          "work_owner": null,
-          "work_owner_active": false,
-          "work_history": null,
-          "work_owner_options": null,
           "joined": false,
           "unread": null,
           "involvement": null,
@@ -1107,12 +1052,7 @@
             "can_reopen": false,
             "can_lock": true,
             "can_unlock": true,
-            "can_delete": true,
-            "can_convert_work": true,
-            "can_manage_work": false,
-            "can_update_work_status": false,
-            "can_assign_work": false,
-            "can_remove_work": false
+            "can_delete": true
           }
         },
         "drive_attachments": [
@@ -1127,7 +1067,7 @@
         ],
         "url": "http://campfire.test/rooms/486777696/@935962058"
       },
-      "json_text": "{\"id\":935962058,\"client_message_id\":\"root-changed\",\"created_at\":\"2026-03-02T16:00:00.000Z\",\"updated_at\":\"2026-03-02T16:00:30.000Z\",\"body\":{\"plain_text\":\"Legacy again\",\"html\":\"<div class=\\\"trix-content\\\">\\n  <div>Legacy again</div>\\n</div>\\n\"},\"creator\":{\"id\":127326141,\"name\":\"David\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTI3MzI2MTQxLCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--4797fcf598034a8a095504797960dd67b938cc08fc3ec05e40e4e5decb9e1106/avatar?v=20260302160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"room\":{\"id\":486777696,\"icon_name\":null},\"thread_summary\":{\"id\":9,\"name\":\"Root thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"work\":false,\"work_status\":null,\"work_owner_id\":null,\"work_owner\":null,\"work_owner_active\":false,\"work_history\":null,\"work_owner_options\":null,\"joined\":false,\"unread\":null,\"involvement\":null,\"message_count\":0,\"member_count\":0,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":false,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true,\"can_convert_work\":true,\"can_manage_work\":false,\"can_update_work_status\":false,\"can_assign_work\":false,\"can_remove_work\":false}},\"drive_attachments\":[{\"file_id\":\"abcdefghij\",\"url\":\"https://drive.google.com/open?id=abcdefghij\"},{\"file_id\":\"klmnopqrst\",\"url\":\"https://drive.google.com/open?id=klmnopqrst\"}],\"url\":\"http://campfire.test/rooms/486777696/@935962058\"}",
+      "json_text": "{\"id\":935962058,\"client_message_id\":\"root-changed\",\"created_at\":\"2026-03-02T16:00:00.000Z\",\"updated_at\":\"2026-03-02T16:00:30.000Z\",\"body\":{\"plain_text\":\"Legacy again\",\"html\":\"<div class=\\\"trix-content\\\">\\n  <div>Legacy again</div>\\n</div>\\n\"},\"creator\":{\"id\":127326141,\"name\":\"David\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTI3MzI2MTQxLCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--4797fcf598034a8a095504797960dd67b938cc08fc3ec05e40e4e5decb9e1106/avatar?v=20260302160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"room\":{\"id\":486777696,\"icon_name\":null},\"thread_summary\":{\"id\":9,\"name\":\"Root thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"joined\":false,\"unread\":null,\"involvement\":null,\"message_count\":0,\"member_count\":0,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":false,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true}},\"drive_attachments\":[{\"file_id\":\"abcdefghij\",\"url\":\"https://drive.google.com/open?id=abcdefghij\"},{\"file_id\":\"klmnopqrst\",\"url\":\"https://drive.google.com/open?id=klmnopqrst\"}],\"url\":\"http://campfire.test/rooms/486777696/@935962058\"}",
       "edit_html": "<turbo-frame id=\"edit_message_root-changed\">\n  <form class=\"message-edit\" action=\"/rooms/486777696/messages/935962058\" accept-charset=\"UTF-8\" method=\"post\"><input type=\"hidden\" name=\"_method\" value=\"patch\" />\n    <div class=\"message-edit__field\">\n      <label for=\"message_markdown_source\">Message</label>\n      <textarea rows=\"5\" maxlength=\"50000\" class=\"message-edit__textarea input\" name=\"message[markdown_source]\" id=\"message_markdown_source\">\nLegacy again</textarea>\n    </div>\n\n    <div class=\"message-edit__field\">\n      <span class=\"message-edit__label\" id=\"drive_attachments_label_message_root-changed\">Drive attachments</span>\n      <div class=\"drive-attachment-chips\" role=\"group\" aria-labelledby=\"drive_attachments_label_message_root-changed\">\n          <span class=\"drive-attachment-chip\" data-controller=\"element-removal\">\n            <input type=\"hidden\" name=\"message[drive_file_ids][]\" id=\"message_drive_file_ids_\" value=\"abcdefghij\" />\n            <span class=\"drive-attachment-chip__icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 1.5h5.5L13 5v9.5H4z\"/><path d=\"M9.5 1.5V5H13\"/></svg></span>\n            <span class=\"drive-attachment-chip__name\">Google Drive file</span>\n            <a class=\"drive-attachment-chip__open\" target=\"_blank\" rel=\"noopener\" href=\"https://drive.google.com/open?id=abcdefghij\">Open in Drive</a>\n            <button type=\"button\" class=\"drive-attachment-chip__remove\" aria-label=\"Remove Google Drive file\"\n                    data-action=\"element-removal#remove\">×</button>\n          </span>\n          <span class=\"drive-attachment-chip\" data-controller=\"element-removal\">\n            <input type=\"hidden\" name=\"message[drive_file_ids][]\" id=\"message_drive_file_ids_\" value=\"klmnopqrst\" />\n            <span class=\"drive-attachment-chip__icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 1.5h5.5L13 5v9.5H4z\"/><path d=\"M9.5 1.5V5H13\"/></svg></span>\n            <span class=\"drive-attachment-chip__name\">Google Drive file</span>\n            <a class=\"drive-attachment-chip__open\" target=\"_blank\" rel=\"noopener\" href=\"https://drive.google.com/open?id=klmnopqrst\">Open in Drive</a>\n            <button type=\"button\" class=\"drive-attachment-chip__remove\" aria-label=\"Remove Google Drive file\"\n                    data-action=\"element-removal#remove\">×</button>\n          </span>\n        <input type=\"hidden\" name=\"message[drive_file_ids][]\" id=\"message_drive_file_ids_\" value=\"\" />\n      </div>\n    </div>\n\n    <div class=\"message-edit__actions\">\n      <input type=\"submit\" name=\"commit\" value=\"Save changes\" class=\"btn btn--reversed\" data-disable-with=\"Save changes\" />\n    </div>\n</form></turbo-frame>\n",
       "row": {
         "markdown_source": null,
@@ -1181,13 +1121,6 @@
           "closed_at": null,
           "locked_at": null,
           "auto_archive_after_minutes": 4320,
-          "work": false,
-          "work_status": null,
-          "work_owner_id": null,
-          "work_owner": null,
-          "work_owner_active": false,
-          "work_history": null,
-          "work_owner_options": null,
           "joined": false,
           "unread": null,
           "involvement": null,
@@ -1209,12 +1142,7 @@
             "can_reopen": false,
             "can_lock": true,
             "can_unlock": true,
-            "can_delete": true,
-            "can_convert_work": true,
-            "can_manage_work": false,
-            "can_update_work_status": false,
-            "can_assign_work": false,
-            "can_remove_work": false
+            "can_delete": true
           }
         },
         "drive_attachments": [
@@ -1229,7 +1157,7 @@
         ],
         "url": "http://campfire.test/rooms/486777696/@935962058"
       },
-      "json_text": "{\"id\":935962058,\"client_message_id\":\"root-changed\",\"created_at\":\"2026-03-02T16:00:00.000Z\",\"updated_at\":\"2026-03-02T16:00:40.000Z\",\"body\":{\"plain_text\":\"Legacy again\",\"html\":\"<div class=\\\"trix-content\\\">\\n  <div><strong>Legacy again</strong></div>\\n</div>\\n\"},\"creator\":{\"id\":127326141,\"name\":\"David\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTI3MzI2MTQxLCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--4797fcf598034a8a095504797960dd67b938cc08fc3ec05e40e4e5decb9e1106/avatar?v=20260302160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"room\":{\"id\":486777696,\"icon_name\":null},\"thread_summary\":{\"id\":9,\"name\":\"Root thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"work\":false,\"work_status\":null,\"work_owner_id\":null,\"work_owner\":null,\"work_owner_active\":false,\"work_history\":null,\"work_owner_options\":null,\"joined\":false,\"unread\":null,\"involvement\":null,\"message_count\":0,\"member_count\":0,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":false,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true,\"can_convert_work\":true,\"can_manage_work\":false,\"can_update_work_status\":false,\"can_assign_work\":false,\"can_remove_work\":false}},\"drive_attachments\":[{\"file_id\":\"abcdefghij\",\"url\":\"https://drive.google.com/open?id=abcdefghij\"},{\"file_id\":\"klmnopqrst\",\"url\":\"https://drive.google.com/open?id=klmnopqrst\"}],\"url\":\"http://campfire.test/rooms/486777696/@935962058\"}",
+      "json_text": "{\"id\":935962058,\"client_message_id\":\"root-changed\",\"created_at\":\"2026-03-02T16:00:00.000Z\",\"updated_at\":\"2026-03-02T16:00:40.000Z\",\"body\":{\"plain_text\":\"Legacy again\",\"html\":\"<div class=\\\"trix-content\\\">\\n  <div><strong>Legacy again</strong></div>\\n</div>\\n\"},\"creator\":{\"id\":127326141,\"name\":\"David\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTI3MzI2MTQxLCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--4797fcf598034a8a095504797960dd67b938cc08fc3ec05e40e4e5decb9e1106/avatar?v=20260302160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"room\":{\"id\":486777696,\"icon_name\":null},\"thread_summary\":{\"id\":9,\"name\":\"Root thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"joined\":false,\"unread\":null,\"involvement\":null,\"message_count\":0,\"member_count\":0,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":false,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true}},\"drive_attachments\":[{\"file_id\":\"abcdefghij\",\"url\":\"https://drive.google.com/open?id=abcdefghij\"},{\"file_id\":\"klmnopqrst\",\"url\":\"https://drive.google.com/open?id=klmnopqrst\"}],\"url\":\"http://campfire.test/rooms/486777696/@935962058\"}",
       "edit_html": "<turbo-frame id=\"edit_message_root-changed\">\n  <form class=\"message-edit\" action=\"/rooms/486777696/messages/935962058\" accept-charset=\"UTF-8\" method=\"post\"><input type=\"hidden\" name=\"_method\" value=\"patch\" />\n    <div class=\"message-edit__field\">\n      <label for=\"message_markdown_source\">Message</label>\n      <textarea rows=\"5\" maxlength=\"50000\" class=\"message-edit__textarea input\" name=\"message[markdown_source]\" id=\"message_markdown_source\">\n**Legacy again**</textarea>\n    </div>\n\n    <div class=\"message-edit__field\">\n      <span class=\"message-edit__label\" id=\"drive_attachments_label_message_root-changed\">Drive attachments</span>\n      <div class=\"drive-attachment-chips\" role=\"group\" aria-labelledby=\"drive_attachments_label_message_root-changed\">\n          <span class=\"drive-attachment-chip\" data-controller=\"element-removal\">\n            <input type=\"hidden\" name=\"message[drive_file_ids][]\" id=\"message_drive_file_ids_\" value=\"abcdefghij\" />\n            <span class=\"drive-attachment-chip__icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 1.5h5.5L13 5v9.5H4z\"/><path d=\"M9.5 1.5V5H13\"/></svg></span>\n            <span class=\"drive-attachment-chip__name\">Google Drive file</span>\n            <a class=\"drive-attachment-chip__open\" target=\"_blank\" rel=\"noopener\" href=\"https://drive.google.com/open?id=abcdefghij\">Open in Drive</a>\n            <button type=\"button\" class=\"drive-attachment-chip__remove\" aria-label=\"Remove Google Drive file\"\n                    data-action=\"element-removal#remove\">×</button>\n          </span>\n          <span class=\"drive-attachment-chip\" data-controller=\"element-removal\">\n            <input type=\"hidden\" name=\"message[drive_file_ids][]\" id=\"message_drive_file_ids_\" value=\"klmnopqrst\" />\n            <span class=\"drive-attachment-chip__icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 1.5h5.5L13 5v9.5H4z\"/><path d=\"M9.5 1.5V5H13\"/></svg></span>\n            <span class=\"drive-attachment-chip__name\">Google Drive file</span>\n            <a class=\"drive-attachment-chip__open\" target=\"_blank\" rel=\"noopener\" href=\"https://drive.google.com/open?id=klmnopqrst\">Open in Drive</a>\n            <button type=\"button\" class=\"drive-attachment-chip__remove\" aria-label=\"Remove Google Drive file\"\n                    data-action=\"element-removal#remove\">×</button>\n          </span>\n        <input type=\"hidden\" name=\"message[drive_file_ids][]\" id=\"message_drive_file_ids_\" value=\"\" />\n      </div>\n    </div>\n\n    <div class=\"message-edit__actions\">\n      <input type=\"submit\" name=\"commit\" value=\"Save changes\" class=\"btn btn--reversed\" data-disable-with=\"Save changes\" />\n    </div>\n</form></turbo-frame>\n",
       "row": {
         "markdown_source": null,
@@ -1289,13 +1217,6 @@
           "closed_at": null,
           "locked_at": null,
           "auto_archive_after_minutes": 4320,
-          "work": false,
-          "work_status": null,
-          "work_owner_id": null,
-          "work_owner": null,
-          "work_owner_active": false,
-          "work_history": null,
-          "work_owner_options": null,
           "joined": false,
           "unread": null,
           "involvement": null,
@@ -1317,12 +1238,7 @@
             "can_reopen": false,
             "can_lock": true,
             "can_unlock": true,
-            "can_delete": true,
-            "can_convert_work": true,
-            "can_manage_work": false,
-            "can_update_work_status": false,
-            "can_assign_work": false,
-            "can_remove_work": false
+            "can_delete": true
           }
         },
         "reply_to": {
@@ -1346,7 +1262,7 @@
         "drive_attachments": [],
         "url": "http://campfire.test/rooms/486777696/@935962058"
       },
-      "json_text": "{\"id\":935962058,\"client_message_id\":\"root-changed\",\"created_at\":\"2026-03-02T16:00:00.000Z\",\"updated_at\":\"2026-03-02T16:00:50.000Z\",\"body\":{\"plain_text\":\"converted\",\"html\":\"<div class=\\\"markdown-body\\\"><p>converted</p></div>\",\"markdown_source\":\"converted\"},\"creator\":{\"id\":127326141,\"name\":\"David\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTI3MzI2MTQxLCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--4797fcf598034a8a095504797960dd67b938cc08fc3ec05e40e4e5decb9e1106/avatar?v=20260302160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"room\":{\"id\":486777696,\"icon_name\":null},\"thread_summary\":{\"id\":9,\"name\":\"Root thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"work\":false,\"work_status\":null,\"work_owner_id\":null,\"work_owner\":null,\"work_owner_active\":false,\"work_history\":null,\"work_owner_options\":null,\"joined\":false,\"unread\":null,\"involvement\":null,\"message_count\":0,\"member_count\":0,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":false,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true,\"can_convert_work\":true,\"can_manage_work\":false,\"can_update_work_status\":false,\"can_assign_work\":false,\"can_remove_work\":false}},\"reply_to\":{\"id\":935962059,\"url\":\"http://campfire.test/rooms/486777696/@935962059\",\"deleted\":false,\"creator\":{\"id\":127326141,\"name\":\"David\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTI3MzI2MTQxLCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--4797fcf598034a8a095504797960dd67b938cc08fc3ec05e40e4e5decb9e1106/avatar?v=20260302160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"body\":{\"plain_text\":\"**literal** & bold\",\"html\":\"<div class=\\\"trix-content\\\">\\n  <div>**literal** &amp; <strong>bold</strong></div>\\n</div>\\n\"},\"notify_author\":false},\"drive_attachments\":[],\"url\":\"http://campfire.test/rooms/486777696/@935962058\"}",
+      "json_text": "{\"id\":935962058,\"client_message_id\":\"root-changed\",\"created_at\":\"2026-03-02T16:00:00.000Z\",\"updated_at\":\"2026-03-02T16:00:50.000Z\",\"body\":{\"plain_text\":\"converted\",\"html\":\"<div class=\\\"markdown-body\\\"><p>converted</p></div>\",\"markdown_source\":\"converted\"},\"creator\":{\"id\":127326141,\"name\":\"David\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTI3MzI2MTQxLCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--4797fcf598034a8a095504797960dd67b938cc08fc3ec05e40e4e5decb9e1106/avatar?v=20260302160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"room\":{\"id\":486777696,\"icon_name\":null},\"thread_summary\":{\"id\":9,\"name\":\"Root thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"joined\":false,\"unread\":null,\"involvement\":null,\"message_count\":0,\"member_count\":0,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":false,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true}},\"reply_to\":{\"id\":935962059,\"url\":\"http://campfire.test/rooms/486777696/@935962059\",\"deleted\":false,\"creator\":{\"id\":127326141,\"name\":\"David\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTI3MzI2MTQxLCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--4797fcf598034a8a095504797960dd67b938cc08fc3ec05e40e4e5decb9e1106/avatar?v=20260302160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"body\":{\"plain_text\":\"**literal** & bold\",\"html\":\"<div class=\\\"trix-content\\\">\\n  <div>**literal** &amp; <strong>bold</strong></div>\\n</div>\\n\"},\"notify_author\":false},\"drive_attachments\":[],\"url\":\"http://campfire.test/rooms/486777696/@935962058\"}",
       "edit_html": "<turbo-frame id=\"edit_message_root-changed\">\n  <form class=\"message-edit\" action=\"/rooms/486777696/messages/935962058\" accept-charset=\"UTF-8\" method=\"post\"><input type=\"hidden\" name=\"_method\" value=\"patch\" />\n    <div class=\"message-edit__field\">\n      <label for=\"message_markdown_source\">Message</label>\n      <textarea rows=\"5\" maxlength=\"50000\" class=\"message-edit__textarea input\" name=\"message[markdown_source]\" id=\"message_markdown_source\">\nconverted</textarea>\n    </div>\n\n    <div class=\"message-edit__field\">\n      <span class=\"message-edit__label\" id=\"drive_attachments_label_message_root-changed\">Drive attachments</span>\n      <div class=\"drive-attachment-chips\" role=\"group\" aria-labelledby=\"drive_attachments_label_message_root-changed\">\n        <input type=\"hidden\" name=\"message[drive_file_ids][]\" id=\"message_drive_file_ids_\" value=\"\" />\n      </div>\n    </div>\n\n    <div class=\"message-edit__actions\">\n      <input type=\"submit\" name=\"commit\" value=\"Save changes\" class=\"btn btn--reversed\" data-disable-with=\"Save changes\" />\n    </div>\n</form></turbo-frame>\n",
       "row": {
         "markdown_source": "converted",

@@ -1,8 +1,7 @@
 //! Named original recorder clauses, compared after each real committed writer step.
 use super::*;
 use crate::{
-    ChannelThread, Involvement, KeywordAlert, Membership, Message, NewMessage, ThreadInvolvement,
-    ThreadMembership,
+    Involvement, KeywordAlert, Membership, Message, NewMessage, ThreadInvolvement, ThreadMembership,
 };
 use serde_json::{Value, json};
 fn facts(conn: &crate::Connection) -> crate::Result<Value> {
@@ -104,17 +103,6 @@ fn compare(key: &str) {
                             .id,
                         );
                     }
-                    "work" => {
-                        let mut thread = ChannelThread::find(tx.conn(), 901860001)?;
-                        thread.update_work(
-                            tx,
-                            &crate::User::find(tx.conn(), id("jz"))?,
-                            crate::models::channel_thread::WorkChanges {
-                                status: Some(Some(action["status"].as_str().unwrap().into())),
-                                ..Default::default()
-                            },
-                        )?;
-                    }
                     other => panic!("unknown action {other}"),
                 }
                 Ok(created)
@@ -170,11 +158,6 @@ fn ws12_recorder_c204_complete_named_rails_comparison() {
 }
 
 #[test]
-fn ws12_recorder_c205_complete_named_rails_comparison() {
-    compare("c205");
-}
-
-#[test]
 fn ws12_recorder_c208_complete_named_rails_comparison() {
     compare("c208");
 }
@@ -227,55 +210,6 @@ fn ws12_recorder_c148_shared_presence_sets_and_clears_complete_rails_payload() {
         reads[0], reads[1]
     );
     assert_eq!(reads[0], reads[1]);
-}
-#[test]
-fn ws12_recorder_c177_agent_owner_filter_and_update_work_eligibility_match() {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../../vectors/ws12_recorder_remaining.json"
-    ))
-    .unwrap();
-    let row = oracle["extra"]["c177"].clone();
-    let mut counts = Vec::new();
-    for size in [10, 100] {
-        let t = channel_thread_test::frozen();
-        let setup = row["setup"].clone();
-        t.write(move |tx| {
-            for sql in setup.as_array().unwrap() {
-                tx.conn().execute_batch(sql.as_str().unwrap())?;
-            }
-            let mut post = ChannelThread::find(tx.conn(), 901860001)?;
-            post.update_work(
-                tx,
-                &crate::User::find(tx.conn(), id("jz"))?,
-                crate::models::channel_thread::WorkChanges {
-                    status: Some(Some("planned".into())),
-                    owner_id: Some(json!(id("bender"))),
-                },
-            )
-        });
-        t.write(move|tx|{for i in 0..size {let uid=901864000+i;
-        tx.conn().execute("INSERT INTO users(id,name,role,status,created_at,updated_at) VALUES(?,'Owner candidate',0,0,?,?)",rusqlite::params![uid,tx.now(),tx.now()])?;
-        tx.conn().execute("INSERT INTO memberships(room_id,user_id,involvement,created_at,updated_at) VALUES(?,?,'mentions',?,?)",rusqlite::params![id("designers"),uid,tx.now(),tx.now()])?;
-    }Ok(())});
-        let queries = t.db.capture_queries();
-        let result=t.read(|conn| {
-        let ids=ChannelThread::board_posts_for(conn,id("designers"),"open","agents","",None,1)?.into_iter().map(|p|p.id).collect::<Vec<_>>();
-        let (humans,agents)=ChannelThread::work_owner_candidates_for(conn,id("designers"))?;
-        Ok(json!({"ids":ids,"human_kevin":humans.iter().any(|u|u.id==id("kevin")),"agent_bender":agents.iter().any(|u|u.id==id("bender"))}))
-    });
-        t.db.stop_capturing_queries();
-        counts.push(queries.lock().unwrap().len());
-        assert_eq!(
-            result,
-            json!({"ids":row["ids"],"human_kevin":row["human_kevin"],"agent_bender":row["agent_bender"]}),
-            "c177 agent filter preserves the same eligible work owner"
-        );
-    }
-    println!(
-        "WS12_OWNER_FILTER_READS members=10/100 SELECTs={}/{}",
-        counts[0], counts[1]
-    );
-    assert_eq!(counts[0], counts[1]);
 }
 #[test]
 fn ws12_recorder_c143_converting_missed_invitation_broadcasts_the_exact_recipient_frame() {

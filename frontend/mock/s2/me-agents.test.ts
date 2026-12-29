@@ -334,7 +334,7 @@ describe("personal agents", () => {
   it("marks member-list rooms private and open rooms public", async () => {
     const { server } = harness();
 
-    for (const [index, kind] of ["open", "closed", "voice", "stage", "board"].entries()) {
+    for (const [index, kind] of ["open", "closed", "voice", "stage"].entries()) {
       const room = {
         type: kind,
         clientRoomId: `d35352aa-5906-4d78-9236-673af121a78${index}`,

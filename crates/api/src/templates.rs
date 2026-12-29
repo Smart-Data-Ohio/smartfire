@@ -15,7 +15,7 @@ use campfire_db::models::{
     audit_log::{AuditLog, Context, NewAuditLog},
     workspace_category::WorkspaceCategory,
 };
-use campfire_db::{BoardTag, BoardTagPolicy, Connection, Room, RoomType, Tx};
+use campfire_db::{Connection, Room, RoomType, Tx};
 use campfire_kit::{Ctx, Error, Kit, Result, StatusCode, action, unparsed_action};
 use campfire_runtime::context::db_error;
 use serde::de::DeserializeOwned;
@@ -169,7 +169,6 @@ fn kind(kind: api::TemplateRoomKind) -> RoomType {
         api::TemplateRoomKind::Closed => RoomType::Closed,
         api::TemplateRoomKind::Voice => RoomType::Voice,
         api::TemplateRoomKind::Stage => RoomType::Stage,
-        api::TemplateRoomKind::Board => RoomType::Board,
     }
 }
 
@@ -180,28 +179,7 @@ fn export_room(conn: &Connection, id: i64) -> campfire_db::Result<api::TemplateR
         RoomType::Closed => api::TemplateRoomKind::Closed,
         RoomType::Voice => api::TemplateRoomKind::Voice,
         RoomType::Stage => api::TemplateRoomKind::Stage,
-        RoomType::Board => api::TemplateRoomKind::Board,
         RoomType::Direct => return Err(campfire_db::Error::RecordNotFound("TemplateRoom")),
-    };
-    let board = if room.board() {
-        let tags = BoardTag::for_room(conn, id)?;
-        let policy = BoardTagPolicy::for_room(conn, id)?;
-        Some(api::TemplateBoard {
-            default_tag: tags
-                .iter()
-                .position(|tag| Some(tag.id) == policy.default_board_tag_id)
-                .map(|i| i as u32),
-            tags_required: policy.tags_required,
-            tags: tags
-                .into_iter()
-                .map(|tag| api::TemplateBoardTag {
-                    name: tag.name,
-                    emoji: tag.emoji,
-                })
-                .collect(),
-        })
-    } else {
-        None
     };
     Ok(api::TemplateRoom {
         kind: room_kind,
@@ -211,7 +189,6 @@ fn export_room(conn: &Connection, id: i64) -> campfire_db::Result<api::TemplateR
         announcement: room.announcement,
         voice_bitrate: room.voice_bitrate,
         voice_user_limit: room.voice_user_limit,
-        board,
     })
 }
 
@@ -367,20 +344,6 @@ fn size_error(document: &api::WorkspaceTemplate) -> Option<String> {
                 "Room {label:?}: name must be at most 100 characters."
             ));
         }
-        if let Some(board) = &room.board {
-            if board.tags.len() > campfire_db::models::thread_tag::BOARD_TAG_LIMIT {
-                return Some(format!("Room {label:?}: board tags are limited to 20."));
-            }
-            for tag in &board.tags {
-                if tag.name.trim().chars().count()
-                    > campfire_db::models::thread_tag::BOARD_TAG_NAME_LIMIT
-                {
-                    return Some(format!(
-                        "Room {label:?}: board tag names must contain 1 to 20 characters."
-                    ));
-                }
-            }
-        }
         if let Err(error) = Room::normalize_topic(room.topic.as_deref()) {
             return Some(format!("Room {label:?}: {error}"));
         }
@@ -398,31 +361,6 @@ fn validate_room(room: &mut api::TemplateRoom, errors: &mut Vec<String>) {
     .filter_map(std::result::Result::err)
     {
         errors.push(format!("Room {label:?}: {error}"));
-    }
-    if (room.kind == api::TemplateRoomKind::Board) != room.board.is_some() {
-        errors.push(format!(
-            "Room {label:?}: board settings must be present only for board rooms."
-        ));
-    }
-    if let Some(board) = &mut room.board {
-        if (board.tags_required && board.tags.is_empty())
-            || board
-                .default_tag
-                .is_some_and(|i| i as usize >= board.tags.len())
-        {
-            errors.push(format!(
-                "Room {label:?}: invalid required tags or default tag index."
-            ));
-        }
-        let mut names = BTreeSet::new();
-        for tag in &mut board.tags {
-            tag.name = tag.name.trim().into();
-            if tag.name.is_empty() || !names.insert(caseless::default_case_fold_str(&tag.name)) {
-                errors.push(format!(
-                    "Room {label:?}: board tag names must be unique and contain 1 to 20 characters."
-                ));
-            }
-        }
     }
     room.icon_name = Room::normalize_icon_name(room.icon_name.as_deref());
     room.topic =
@@ -585,19 +523,6 @@ fn create_room(
     room.update_voice_bitrate(tx, input.voice_bitrate)?;
     room.update_voice_user_limit(tx, input.voice_user_limit)?;
     room = announcement::set_flag(tx, room.id, input.announcement)?;
-    if let Some(board) = &input.board {
-        let tags = board
-            .tags
-            .iter()
-            .map(|tag| BoardTag::create(tx, room.id, &tag.name, tag.emoji.as_deref()))
-            .collect::<campfire_db::Result<Vec<_>>>()?;
-        BoardTagPolicy::update(
-            tx,
-            room.id,
-            board.tags_required,
-            board.default_tag.map(|index| tags[index as usize].id),
-        )?;
-    }
     AuditLog::record(
         tx,
         NewAuditLog {
@@ -633,24 +558,6 @@ mod tests {
                 .chars()
                 .count(),
             50
-        );
-    }
-    #[test]
-    fn template_oversize_catalog_is_rejected_before_database_reads() {
-        let input = serde_json::json!({"format":"smartfire-template","version":1,"categories":[],"rooms":[{
-            "kind":"board","name":"Large board","announcement":false,
-            "board":{"tags":(0..20_000).map(|index| serde_json::json!({"name":format!("tag{index}"),"emoji":null})).collect::<Vec<_>>(),"tagsRequired":false,"defaultTag":null}
-        }]});
-        let contents = input.to_string();
-        assert!(contents.len() < FILE_LIMIT);
-        let conn = Connection::open_in_memory().unwrap();
-        // No schema exists: an invalid file must not query workspace data at all.
-        let result = plan(&conn, &contents).expect("Catalog limits must precede database reads");
-        assert!(result.template.is_none());
-        assert!(result.changes.is_empty());
-        assert_eq!(
-            result.errors,
-            ["Room \"Large board\": board tags are limited to 20."]
         );
     }
 }

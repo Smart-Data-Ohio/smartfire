@@ -92,7 +92,6 @@ fn run_case(case: &Value) -> (TestDb, Value) {
         }
         if !case["intervals"].is_null() {tx.conn().execute("INSERT INTO calendar_meeting_caches (user_id,ooo_intervals,busy_intervals,fetched_at,created_at,updated_at) VALUES (?,?,'[]',?,?,?)",rusqlite::params![user,case["intervals"].to_string(),tx.now(),tx.now(),tx.now()])?;}
         let place=case["place"].as_str().unwrap();
-        if place=="board" {tx.conn().execute("UPDATE rooms SET type='Rooms::Board' WHERE id=?",[room])?;}
         let thread=if place=="thread" || place=="locked" {
             let th=crate::ChannelThread::create(tx,crate::NewChannelThread{room_id:room,creator_id:user,name:Some("Slash test".into()),..Default::default()})?;
             if place=="locked" {tx.conn().execute("UPDATE channel_threads SET locked_at=? WHERE id=?",rusqlite::params![tx.now(),th.id])?;}

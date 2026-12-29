@@ -30,16 +30,6 @@ impl RepositoryReader for super::github::accounts::Accounts {
 pub struct State {
     reader: RwLock<Option<Arc<dyn RepositoryReader>>>,
 }
-#[derive(Clone, Copy)]
-enum Surface {
-    Work,
-    Messages,
-    #[allow(
-        dead_code,
-        reason = "Combined thread seam retained for WS11-api source compatibility"
-    )]
-    Both,
-}
 impl State {
     #[cfg(any(test, feature = "test-support"))]
     pub fn fixture_snapshot(&self) -> Self {
@@ -66,42 +56,20 @@ impl State {
     pub fn install(&self, reader: Arc<dyn RepositoryReader>) {
         *self.reader.write().unwrap_or_else(|p| p.into_inner()) = Some(reader);
     }
-    /// Compatibility seam for callers needing both kinds of thread context.
-    /// Payload-specific callers use work/messages; polling uses event order.
-    #[allow(
-        dead_code,
-        reason = "Combined thread seam retained for WS11-api source compatibility"
-    )]
-    pub async fn resolve_threads(
-        &self,
-        db: &Database,
-        agent: i64,
-        threads: Vec<i64>,
-    ) -> Result<RepositoryAccess> {
-        self.resolve(db, agent, threads, Surface::Both).await
-    }
-    pub async fn resolve_work(
-        &self,
-        db: &Database,
-        agent: i64,
-        threads: Vec<i64>,
-    ) -> Result<RepositoryAccess> {
-        self.resolve(db, agent, threads, Surface::Work).await
-    }
     pub async fn resolve_messages(
         &self,
         db: &Database,
         agent: i64,
         threads: Vec<i64>,
     ) -> Result<RepositoryAccess> {
-        self.resolve(db, agent, threads, Surface::Messages).await
+        let requests = db
+            .read(move |conn| requests(conn, agent, &threads))
+            .await?
+            .into_iter()
+            .map(|(entry, request)| (0, entry, request))
+            .collect();
+        self.resolve_requests(db, agent, requests, false).await
     }
-    /// Polling reads events in ledger order, including repeated work/thread
-    /// occurrences. Each event gets its own decisions from the same batch.
-    #[allow(
-        dead_code,
-        reason = "Polling REST/MCP caller is owned by WS11-api; batch seam is tested here"
-    )]
     pub async fn resolve_events(
         &self,
         db: &Database,
@@ -115,23 +83,16 @@ impl State {
                 if events.is_empty() {
                     return Ok(vec![]);
                 }
-                let mut query = conn.prepare("SELECT e.id,e.event_type,e.metadata,m.thread_id FROM agent_events e LEFT JOIN messages m ON m.id=e.message_id WHERE e.agent_id=? AND e.id IN (SELECT value FROM json_each(?)) ORDER BY e.id")?;
+                let mut query = conn.prepare("SELECT e.id,m.thread_id FROM agent_events e LEFT JOIN messages m ON m.id=e.message_id WHERE e.agent_id=? AND e.id IN (SELECT value FROM json_each(?)) ORDER BY e.id")?;
                 let rows = query.query_map(params![agent,serde_json::json!(events).to_string()],|row| {
-                    let kind:String=row.get(1)?;
-                    let metadata=row.get::<_,Option<serde_json::Value>>(2)?.unwrap_or_default();
-                    let work=campfire_db::models::agent_delivery::WORK_TYPES.contains(&kind.as_str());
-                    let thread = if work {metadata.get("thread_id").map(campfire_db::models::agent_delivery::ruby_i64)} else {row.get(3)?};
-                    Ok((row.get::<_,i64>(0)?,thread,work))
+Ok((row.get::<_,i64>(0)?,row.get::<_,Option<i64>>(1)?))
                 })?.collect::<std::result::Result<Vec<_>,_>>()?;
-                let work_threads=rows.iter().filter(|r|r.2).filter_map(|r|r.1).collect::<Vec<_>>();
-                let message_threads=rows.iter().filter(|r|!r.2).filter_map(|r|r.1).collect::<Vec<_>>();
-                let mut work:HashMap<i64,Vec<_>>=HashMap::new();
+let message_threads=rows.iter().filter_map(|r|r.1).collect::<Vec<_>>();
                 let mut messages:HashMap<i64,Vec<_>>=HashMap::new();
-                for (thread,entry,request) in requests_by_thread(conn,agent,&work_threads,Surface::Work)? {work.entry(thread).or_default().push((entry,request));}
-                for (thread,entry,request) in requests_by_thread(conn,agent,&message_threads,Surface::Messages)? {messages.entry(thread).or_default().push((entry,request));}
+                for (thread,entry,request) in requests_by_thread(conn,agent,&message_threads)? {messages.entry(thread).or_default().push((entry,request));}
                 let mut result=Vec::new();
-                for (event,thread,is_work) in rows {
-                    if let Some(requests)=thread.and_then(|thread|if is_work {work.get(&thread)} else {messages.get(&thread)}) {
+for (event,thread) in rows {
+if let Some(requests)=thread.and_then(|thread|messages.get(&thread)) {
                         result.extend(requests.iter().cloned().map(|(entry,request)|(event,entry,request)));
                     }
                 }
@@ -139,21 +100,6 @@ impl State {
             })
             .await?;
         self.resolve_requests(db, agent, requests, true).await
-    }
-    async fn resolve(
-        &self,
-        db: &Database,
-        agent: i64,
-        threads: Vec<i64>,
-        surface: Surface,
-    ) -> Result<RepositoryAccess> {
-        let requests = db
-            .read(move |conn| requests(conn, agent, &threads, surface))
-            .await?
-            .into_iter()
-            .map(|(entry, request)| (0, entry, request))
-            .collect();
-        self.resolve_requests(db, agent, requests, false).await
     }
     async fn resolve_requests(
         &self,
@@ -259,9 +205,8 @@ fn requests(
     conn: &Connection,
     agent: i64,
     threads: &[i64],
-    surface: Surface,
 ) -> Result<Vec<(RepositoryEntry, RepositoryRequest)>> {
-    Ok(requests_by_thread(conn, agent, threads, surface)?
+    Ok(requests_by_thread(conn, agent, threads)?
         .into_iter()
         .map(|(_, entry, request)| (entry, request))
         .collect())
@@ -270,7 +215,6 @@ fn requests_by_thread(
     conn: &Connection,
     agent: i64,
     threads: &[i64],
-    surface: Surface,
 ) -> Result<Vec<(i64, RepositoryEntry, RepositoryRequest)>> {
     if threads.is_empty() {
         return Ok(vec![]);
@@ -278,38 +222,19 @@ fn requests_by_thread(
     let slots = std::iter::repeat_n("?", threads.len())
         .collect::<Vec<_>>()
         .join(",");
-    let mut work: HashMap<i64, Vec<(i64, String, String)>> = HashMap::new();
-    if matches!(surface, Surface::Work | Surface::Both) {
-        let mut query=conn.prepare(&format!("SELECT w.channel_thread_id,w.id,p.owner,p.repo FROM work_thread_links w JOIN github_pull_requests p ON p.id=w.github_pull_request_id WHERE w.channel_thread_id IN ({slots}) AND w.kind='pull_request' AND (p.private IS NULL OR p.private!=0) ORDER BY w.id"))?;
-        for row in query.query_map(rusqlite::params_from_iter(threads), |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-            ))
-        })? {
-            let (thread, id, owner, repo) = row?;
-            work.entry(thread).or_default().push((id, owner, repo));
-        }
-    }
     let mut messages: HashMap<i64, (String, String)> = HashMap::new();
-    if matches!(surface, Surface::Messages | Surface::Both) {
-        let mut query=conn.prepare(&format!("SELECT t.channel_thread_id,p.owner,p.repo FROM github_pull_request_threads t JOIN github_pull_requests p ON p.id=t.github_pull_request_id WHERE t.channel_thread_id IN ({slots}) AND (p.private IS NULL OR p.private!=0) ORDER BY t.id"))?;
-        for row in query.query_map(rusqlite::params_from_iter(threads), |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })? {
-            let (thread, owner, repo) = row?;
-            messages.entry(thread).or_insert((owner, repo));
-        }
+    let mut query=conn.prepare(&format!("SELECT t.channel_thread_id,p.owner,p.repo FROM github_pull_request_threads t JOIN github_pull_requests p ON p.id=t.github_pull_request_id WHERE t.channel_thread_id IN ({slots}) AND (p.private IS NULL OR p.private!=0) ORDER BY t.id"))?;
+    for row in query.query_map(rusqlite::params_from_iter(threads), |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })? {
+        let (thread, owner, repo) = row?;
+        messages.entry(thread).or_insert((owner, repo));
     }
-    // Plain/public work needs no repository identity. Keep owner/account facts
-    // current for actual private links, after loading their bounded candidate set.
-    if work.is_empty() && messages.is_empty() {
+    if messages.is_empty() {
         return Ok(vec![]);
     }
     let Some(user) = Agent::find(conn, agent)?.and_then(|a| a.owner_id) else {
@@ -333,18 +258,6 @@ fn requests_by_thread(
     for &thread in threads {
         if !seen.insert(thread) {
             continue;
-        }
-        for (id, owner, repo) in work.remove(&thread).unwrap_or_default() {
-            result.push((
-                thread,
-                RepositoryEntry::WorkLink(id),
-                RepositoryRequest {
-                    account_id: account,
-                    user_id: user,
-                    owner: owner.to_lowercase(),
-                    repo: repo.to_lowercase(),
-                },
-            ));
         }
         if let Some((owner, repo)) = messages.remove(&thread) {
             result.push((

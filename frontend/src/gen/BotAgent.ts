@@ -7,9 +7,9 @@ export type BotAgent = { id: number, provider: string | null, runtime: string | 
 /**
  * `null` is unlimited.
  */
-dailyMessageCap: number | null, dailyBoardPostCap: number | null, dailyExternalActionCap: number | null,
+dailyMessageCap: number | null, dailyExternalActionCap: number | null,
 /**
- * "2/50 messages · 0 board posts · 0 external actions", in the viewer's day.
+ * "2/50 messages · 0 external actions", in the viewer's day.
  */
 usage: string,
 /**

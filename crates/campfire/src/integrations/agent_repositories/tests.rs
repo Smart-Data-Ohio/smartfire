@@ -47,10 +47,9 @@ pub(super) async fn setup(
         tx.conn().execute("UPDATE agents SET owner_id=? WHERE id=?", params![DAVID,agent.id])?;
         tx.conn().execute("INSERT INTO github_connected_accounts(user_id,github_login,access_token,created_at,updated_at) VALUES (?,'ws11-owner',?,?,?)", params![DAVID,crypto.encrypt("ws11-public-fake-repository-token"),tx.now(),tx.now()])?;
         let thread=ChannelThread::create(tx, NewChannelThread {room_id:ALL_TALK,creator_id:DAVID,name:Some("Private context".into()),..Default::default()})?;
-        for (id,private) in [(900130001,Some(true)),(900130002,None),(900130003,Some(false))] {
+let id=900130001;let private=true;
             tx.conn().execute("INSERT INTO github_pull_requests(id,owner,repo,number,title,private,created_at,updated_at) VALUES (?,'mixed','repo',?,'Private title',?,?,?)", params![id,id,private,tx.now(),tx.now()])?;
-            tx.conn().execute("INSERT INTO work_thread_links(channel_thread_id,kind,github_pull_request_id,created_by_id,created_at,updated_at) VALUES (?,'pull_request',?,?,?,?)",params![thread.id,id,DAVID,tx.now(),tx.now()])?;
-        }
+tx.conn().execute("INSERT INTO github_pull_request_threads(github_pull_request_id,channel_thread_id,room_id,created_at,updated_at) VALUES (900130001,?,?,?,?)",rusqlite::params![thread.id,ALL_TALK,tx.now(),tx.now()])?;
         Ok((agent.id,thread.id))
     }).await.unwrap()
 }
@@ -64,7 +63,7 @@ async fn ws11_repository_owner_access_is_live_and_outside_the_writer() {
     let detached = State::default();
     assert!(
         detached
-            .resolve_threads(db, agent, vec![thread])
+            .resolve_messages(db, agent, vec![thread])
             .await
             .unwrap()
             .is_empty()
@@ -76,7 +75,7 @@ async fn ws11_repository_owner_access_is_live_and_outside_the_writer() {
     });
     state.install(reader.clone());
     let access = state
-        .resolve_threads(db, agent, vec![thread, thread])
+        .resolve_messages(db, agent, vec![thread, thread])
         .await
         .unwrap();
     assert_eq!(
@@ -85,7 +84,7 @@ async fn ws11_repository_owner_access_is_live_and_outside_the_writer() {
     );
     {
         let calls = reader.calls.lock().unwrap();
-        assert_eq!(calls.len(), 2);
+        assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].user_id, DAVID);
     }
     db.write(move |tx| {
@@ -97,12 +96,12 @@ async fn ws11_repository_owner_access_is_live_and_outside_the_writer() {
     .unwrap();
     assert!(
         state
-            .resolve_threads(db, agent, vec![thread])
+            .resolve_messages(db, agent, vec![thread])
             .await
             .unwrap()
             .is_empty()
     );
-    assert_eq!(reader.calls.lock().unwrap().len(), 2);
+    assert_eq!(reader.calls.lock().unwrap().len(), 1);
 }
 #[tokio::test]
 async fn ws11_repository_disconnected_accounts_and_denials_reveal_nothing() {
@@ -118,7 +117,7 @@ async fn ws11_repository_disconnected_accounts_and_denials_reveal_nothing() {
     state.install(reader.clone());
     assert!(
         state
-            .resolve_threads(db, agent, vec![thread])
+            .resolve_messages(db, agent, vec![thread])
             .await
             .unwrap()
             .is_empty()
@@ -134,10 +133,10 @@ async fn ws11_repository_disconnected_accounts_and_denials_reveal_nothing() {
     .unwrap();
     assert!(
         state
-            .resolve_threads(db, agent, vec![thread])
+            .resolve_messages(db, agent, vec![thread])
             .await
             .unwrap()
             .is_empty()
     );
-    assert_eq!(reader.calls.lock().unwrap().len(), 2);
+    assert_eq!(reader.calls.lock().unwrap().len(), 1);
 }

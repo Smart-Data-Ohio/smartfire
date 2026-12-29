@@ -21,11 +21,7 @@ impl JobKind for Delivery {
     }
 }
 #[derive(Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum EventWebhook {
-    Published(domain::EventWebhookJob),
-    Deleted(Box<campfire_db::models::agent_work_events::DeletedWorkWebhookJob>),
-}
+pub struct EventWebhook(pub domain::EventWebhookJob);
 impl campfire_db::Job for EventWebhook {
     const CLASS: &'static str = "Agent::EventWebhookJob";
 }
@@ -46,40 +42,9 @@ pub async fn deliver(app: App, job: Delivery, _: Execution) -> JobResult {
         .await?;
     Ok(Outcome::Done)
 }
-async fn post(app: App, job: EventWebhook, execution: Execution) -> JobResult {
-    post_deferred_with_network(&app, job, execution.id, &app.subscription_network).await?;
+async fn post(app: App, job: EventWebhook, _: Execution) -> JobResult {
+    post_with_network(&app, job.0, &app.subscription_network).await?;
     Ok(Outcome::Done)
-}
-
-pub async fn post_deferred_with_network(
-    app: &App,
-    job: EventWebhook,
-    job_id: i64,
-    net: &Network,
-) -> anyhow::Result<()> {
-    use rusqlite::OptionalExtension;
-    let job = match job {
-        EventWebhook::Published(job) => Some(job),
-        EventWebhook::Deleted(_) => app.db.write(move |tx| {
-            // A claim may have loaded the intent just before after_commit bound
-            // it. Re-read the row, so deletion of its published event stays a no-op.
-            let current: Option<serde_json::Value> = tx.conn().query_row(
-                "SELECT arguments FROM background_jobs WHERE id=? AND job_class='Agent::EventWebhookJob'",[job_id],|r|r.get(0)).optional()?;
-            let Some(current) = current else {return Ok(None)};
-            let current: EventWebhook=serde_json::from_value(current).map_err(|e|campfire_db::Error::Other(e.to_string()))?;
-            Ok(Some(match current {
-                EventWebhook::Published(job) => job,
-                // Rails never reconstructs an after_destroy_commit side effect
-                // after a process stop or callback failure. The atomic intent
-                // survives, but missing publication makes this job a no-op.
-                EventWebhook::Deleted(_) => return Ok(None),
-            }))
-        }).await?,
-    };
-    if let Some(job) = job {
-        post_with_network(app, job, net).await?;
-    }
-    Ok(())
 }
 
 pub async fn post_with_network(
@@ -119,13 +84,6 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
             {
                 ids.push(thread_id);
             }
-            if let Some(thread_id) = event
-                .metadata
-                .get("thread_id")
-                .and_then(serde_json::Value::as_i64)
-            {
-                ids.push(thread_id);
-            }
             Ok(ids)
         })
         .await
@@ -133,16 +91,10 @@ pub async fn post_event(app: &App, e: &AgentEvent, net: &Network) -> AttemptOutc
         Ok(ids) => ids,
         Err(error) => return AttemptOutcome::Retry(error.to_string(), None),
     };
-    let access_result =
-        if campfire_db::models::agent_delivery::MESSAGE_TYPES.contains(&e.event_type.as_str()) {
-            app.agent_repositories
-                .resolve_messages(&app.db, id, threads)
-                .await
-        } else {
-            app.agent_repositories
-                .resolve_work(&app.db, id, threads)
-                .await
-        };
+    let access_result = app
+        .agent_repositories
+        .resolve_messages(&app.db, id, threads)
+        .await;
     let access = match access_result {
         Ok(access) => access,
         Err(error) => return AttemptOutcome::Retry(error.to_string(), None),

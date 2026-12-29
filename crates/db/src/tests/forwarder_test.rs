@@ -6,7 +6,7 @@ use super::channel_thread_test::{create_thread, frozen};
 use super::*;
 use crate::models::forwarder::{self, BlobCopier, Destination, Forwarded, Refusal};
 use crate::sql::count;
-use crate::{Blob, Error, Message, NewMessage, Room, RoomType, ThreadMembership, Tx};
+use crate::{Blob, Error, Message, NewMessage, ThreadMembership, Tx};
 
 /// Stands in for `campfire_storage`'s upload: each copy is a new blob row under a new key, and
 /// the copier remembers what it made and what it was told to discard. `fail_on` makes the nth
@@ -375,40 +375,6 @@ fn forwarding_a_markdown_forward_keeps_the_markdown_flag() {
     assert_eq!(
         t.read(|c| second.body_html(c)).unwrap(),
         format!("<p>First note<br>&lt;b&gt;bold&lt;/b&gt;</p>{first_html}")
-    );
-}
-
-#[test]
-fn refuses_board_rooms_as_destinations() {
-    let t = frozen();
-    let source = source(&t);
-    let david = id("david");
-    let (board, post) = t.write(move |tx| {
-        let board = Room::create_for(tx, RoomType::Board, Some("Launch"), david, &[david])?;
-        let post = crate::ChannelThread::create(
-            tx,
-            crate::NewChannelThread {
-                room_id: board.id,
-                creator_id: david,
-                name: Some("Ship it".into()),
-                work_status: Some("planned".into()),
-                ..Default::default()
-            },
-        )?;
-        Ok((board, post))
-    });
-    let refused = |destination| {
-        forward(&t, &source, vec![destination], None, &Copier::default())
-            .unwrap()
-            .unwrap_err()
-    };
-    assert_eq!(
-        refused(Destination::room(board.id)),
-        Refusal::InvalidDestination("You cannot forward to a board".into())
-    );
-    assert_eq!(
-        refused(Destination::thread(board.id, post.id)),
-        Refusal::InvalidDestination("You cannot forward to a board".into())
     );
 }
 

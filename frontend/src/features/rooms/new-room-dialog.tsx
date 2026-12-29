@@ -45,21 +45,18 @@ const TITLE = {
   text: "Create a channel",
   voice: "Create a voice channel",
   stage: "Create a stage",
-  board: "Create a board",
 } as const satisfies Record<Channel, string>;
 
 const ROOM_WORD = {
   text: "channel",
   voice: "voice channel",
   stage: "stage",
-  board: "board",
 } as const satisfies Record<Channel, string>;
 
 const MEMBERS_HINT = {
   closed: "Only the people you add can see this channel or its history.",
   voice: "The people you add see this channel in their sidebar and can drop in.",
   stage: "You host. The people you add join as listeners; you can bring them up to speak later.",
-  board: "The people you add can see the board, post, and pick up tasks.",
 } as const;
 
 /** The create form for each kind, fetched fresh per dialog opening so candidates stay current. */
@@ -108,7 +105,7 @@ function useNewForms(open: boolean, kind: ManagedKind) {
   }, [open, kind, loaded, tries]);
 
   // The first form that arrives says which types the workspace lets the viewer create.
-  const any = forms.open ?? forms.closed ?? forms.voice ?? forms.stage ?? forms.board ?? null;
+  const any = forms.open ?? forms.closed ?? forms.voice ?? forms.stage ?? null;
 
   return {
     form: forms[kind] ?? null,
@@ -387,7 +384,7 @@ export default function NewRoomDialog({ open, onOpenChange }: NewRoomDialogProps
   const allowed = choice.allowed;
 
   const available: readonly Channel[] =
-    allowed === null ? ["text", "voice", "stage", "board"] : availableChannels(allowed);
+    allowed === null ? ["text", "voice", "stage"] : availableChannels(allowed);
 
   const privacy = allowed === null ? "both" : privacyChoice(allowed);
   const effectivePrivate = privacy === "both" ? isPrivate : privacy === "closed";

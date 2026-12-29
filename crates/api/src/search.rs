@@ -97,13 +97,8 @@ fn chip(chip: search_query::Chip) -> Option<api::SearchChip> {
 }
 
 fn section(section: SearchSection) -> api::SearchSection {
-    let kind = match section.kind {
-        "board-posts" => api::SearchSectionKind::BoardPosts,
-        "work-threads" => api::SearchSectionKind::WorkThreads,
-        _ => api::SearchSectionKind::Events,
-    };
     api::SearchSection {
-        kind,
+kind:api::SearchSectionKind::Events,
         rows: section
             .records
             .into_iter()
@@ -118,13 +113,6 @@ fn section(section: SearchSection) -> api::SearchSection {
                 ),
                 title: row.title,
                 time: dto::time(row.time),
-                work_status: row.status.as_deref().and_then(|status| match status {
-                    "planned" => Some(api::WorkStatus::Planned),
-                    "in_progress" => Some(api::WorkStatus::InProgress),
-                    "blocked" => Some(api::WorkStatus::Blocked),
-                    "done" => Some(api::WorkStatus::Done),
-                    _ => None,
-                }),
                 cancelled: row.cancelled,
             })
             .collect(),
@@ -180,12 +168,11 @@ async fn index_search(c: &mut Ctx) -> Result {
                 .messages
                 .iter()
                 .map(|message| (message.room_id, message.thread_id))
-                .chain(sections.iter().flat_map(|section| {
-                    section.rows.iter().map(move |row| match section.kind {
-                        api::SearchSectionKind::Events => (row.room_id, None),
-                        _ => (row.room_id, Some(row.id)),
-                    })
-                }))
+                .chain(
+                    sections
+                        .iter()
+                        .flat_map(|section| section.rows.iter().map(|row| (row.room_id, None))),
+                )
                 .collect::<Vec<_>>();
             let users = dto::users(
                 conn,

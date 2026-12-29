@@ -839,7 +839,7 @@ export const ACTIVITY_TAB_TYPES: Readonly<
   Record<Exclude<ActivityTab, "all">, readonly ActivityEventType[]>
 > = {
   mentions: ["mention", "reply", "keyword_alert"],
-  threads: ["thread_activity", "work_update", "work_assignment", "work_sla"],
+  threads: ["thread_activity"],
   events: ["event_invitation", "event_update", "event_cancelled", "event_reminder"],
   agents: ["agent_approval_request", "agent_budget_exceeded"],
   github: ["pr_review_request"],
@@ -2684,13 +2684,6 @@ export function activityDestination(item: ActivityItem): ActivityDestination {
     case "saved_item":
       if (roomId !== null && messageId !== null) {
         return { kind: "message", roomId, messageId, threadId };
-      }
-
-      break;
-    case "work_thread_event":
-    case "board_sla_nudge":
-      if (roomId !== null && threadId !== null) {
-        return { kind: "thread", roomId, threadId };
       }
 
       break;

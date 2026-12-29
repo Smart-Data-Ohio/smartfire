@@ -135,7 +135,6 @@ pub fn room_param_key(room_type: RoomType) -> &'static str {
         RoomType::Direct => "rooms_direct",
         RoomType::Voice => "rooms_voice",
         RoomType::Stage => "rooms_stage",
-        RoomType::Board => "rooms_board",
     }
 }
 
@@ -358,7 +357,6 @@ pub fn bot_form(
             )?;
             let cells = [
                 (Cap::Messages, agent.daily_message_cap, "messages"),
-                (Cap::BoardPosts, agent.daily_board_post_cap, "board posts"),
                 (
                     Cap::ExternalActions,
                     agent.daily_external_action_cap,
@@ -410,7 +408,6 @@ pub fn bot_form(
             runtime: agent.runtime,
             description: agent.description,
             daily_message_cap: agent.daily_message_cap,
-            daily_board_post_cap: agent.daily_board_post_cap,
             daily_external_action_cap: agent.daily_external_action_cap,
             raw_caps: Default::default(),
             suspended: agent.suspended_at.is_some(),

@@ -38,11 +38,10 @@ pub struct Grant {
     pub status: GrantStatus,
 }
 /// The capabilities the grant form offers, in its order.
-pub const CAPABILITIES: [&str; 7] = [
+pub const CAPABILITIES: [&str; 6] = [
     "read_messages",
     "post_messages",
     "react",
-    "manage_threads",
     "external_action",
     "fizzy",
     "dm_anyone",

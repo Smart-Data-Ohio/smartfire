@@ -17,10 +17,8 @@ const JASONS_REPLY: i64 = 935962046;
 const LOCKED_THREAD: i64 = 3;
 /// David's newest root message in Designers, with no thread.
 const UNTHREADED: i64 = 935962057;
-/// A board thread; Kevin isn't on the board.
-const BOARD_THREAD: i64 = 4;
-/// Its board, which David created.
-const BOARD: i64 = 699448332;
+/// A thread in a room Kevin hasn't joined.
+const RESTRICTED_THREAD: i64 = 4;
 /// JZ: a plain member, like Kevin.
 const JZ: i64 = 773523953;
 /// A root message in All Talk (another room).
@@ -163,12 +161,6 @@ async fn threads_list_show_and_page() {
             can_lock: true,
             can_unlock: false,
             can_delete: true,
-            // Untracked: David, its creator, may start tracking it.
-            can_convert_work: true,
-            can_manage_work: false,
-            can_update_work_status: false,
-            can_assign_work: false,
-            can_remove_work: false,
         }
     );
     // Kevin isn't a moderator or the creator, nor a member of the thread.
@@ -184,17 +176,12 @@ async fn threads_list_show_and_page() {
             can_lock: false,
             can_unlock: false,
             can_delete: false,
-            can_convert_work: false,
-            can_manage_work: false,
-            can_update_work_status: false,
-            can_assign_work: false,
-            can_remove_work: false,
         }
     );
     // A room Kevin isn't in, and a thread that doesn't exist.
     for path in [
-        format!("/api/v1/threads/{BOARD_THREAD}"),
-        format!("/api/v1/threads/{BOARD_THREAD}/messages"),
+        format!("/api/v1/threads/{RESTRICTED_THREAD}"),
+        format!("/api/v1/threads/{RESTRICTED_THREAD}/messages"),
         "/api/v1/threads/999999".into(),
         "/api/v1/threads/nope".into(),
         "/api/v1/rooms/699448332/threads".into(),
@@ -672,73 +659,6 @@ async fn setting_the_auto_archive_duration_answers_and_publishes() {
     server.abort();
 }
 
-/// A board never auto-archives, so its post refuses a duration, even from its owner, and keeps
-/// the stored one. Other fields in later updates still save.
-#[tokio::test]
-async fn a_board_post_refuses_an_auto_archive_duration() {
-    let Some(a) = app(true).await else { return };
-    let (_addr, server) = serve(&a).await;
-    let mut kevin = a.sign_in(KEVIN).await;
-    a.db()
-        .write(|tx| {
-            tx.conn().execute(
-                "INSERT INTO memberships (room_id, user_id, created_at, updated_at) VALUES (?, ?, '2026-03-02 15:00:00', '2026-03-02 15:00:00')",
-                [BOARD, KEVIN],
-            )?;
-            tx.conn().execute(
-                "UPDATE channel_threads SET work_owner_id = ? WHERE id = ?",
-                [KEVIN, BOARD_THREAD],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let path = format!("/api/v1/threads/{BOARD_THREAD}");
-    let before: api::ThreadDetail = parse(&kevin.send(get(&path)).await);
-    assert!(before.permissions.can_rename, "{before:?}");
-    let stored = before.thread.auto_archive_after_minutes;
-    let target = if stored == 60 { 10080 } else { 60 };
-
-    let reply = kevin
-        .write(json_body(
-            Method::PATCH,
-            &path,
-            &json!({"autoArchiveAfterMinutes": target}),
-        ))
-        .await;
-    assert_eq!(
-        (reply.status, tag(&reply)),
-        (StatusCode::UNPROCESSABLE_ENTITY, "Validation".into()),
-        "{}",
-        reply.text()
-    );
-    let envelope: api::ApiErrorResponse = parse(&reply);
-    let api::ApiError::Validation { fields, .. } = envelope.error else {
-        panic!("{envelope:?}")
-    };
-    assert!(fields.contains_key("autoArchiveAfterMinutes"), "{fields:?}");
-    let after: api::ThreadDetail = parse(&kevin.send(get(&path)).await);
-    assert_eq!(after.thread.auto_archive_after_minutes, stored);
-
-    let reply = kevin
-        .write(json_body(
-            Method::PATCH,
-            &path,
-            &json!({"name": "Still works"}),
-        ))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    let renamed: api::ThreadDetail = parse(&reply);
-    assert_eq!(
-        (
-            renamed.thread.name.as_str(),
-            renamed.thread.auto_archive_after_minutes
-        ),
-        ("Still works", stored)
-    );
-    server.abort();
-}
-
 #[tokio::test]
 async fn changing_and_deleting_threads_answer_and_publish() {
     let Some(a) = app(true).await else { return };
@@ -879,274 +799,6 @@ async fn deleting_a_thread_clears_its_parents_indicator() {
     };
     assert_eq!(changed.thread, None);
     server.abort();
-}
-
-#[tokio::test]
-async fn a_board_posts_owner_may_rename_it_and_boards_take_no_threads() {
-    let Some(a) = app(true).await else { return };
-    let (addr, server) = serve(&a).await;
-    let mut david = a.sign_in(DAVID).await;
-    let mut kevin = a.sign_in(KEVIN).await;
-    let mut jz = a.sign_in(JZ).await;
-    // Kevin owns the post's work; JZ is on the board too, with no say over it.
-    a.db()
-        .write(|tx| {
-            for user in [KEVIN, JZ] {
-                tx.conn().execute(
-                    "INSERT INTO memberships (room_id, user_id, created_at, updated_at) VALUES (?, ?, '2026-03-02 15:00:00', '2026-03-02 15:00:00')",
-                    [BOARD, user],
-                )?;
-            }
-            tx.conn().execute(
-                "UPDATE channel_threads SET work_owner_id = ? WHERE id = ?",
-                [KEVIN, BOARD_THREAD],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let path = format!("/api/v1/threads/{BOARD_THREAD}");
-    let detail: api::ThreadDetail = parse(&kevin.send(get(&path)).await);
-    assert!(detail.permissions.can_rename, "{detail:?}");
-    let detail: api::ThreadDetail = parse(&jz.send(get(&path)).await);
-    assert!(!detail.permissions.can_rename, "{detail:?}");
-    let reply = jz
-        .write(json_body(Method::PATCH, &path, &json!({"name": "JZ's"})))
-        .await;
-    assert_eq!(reply.status, StatusCode::FORBIDDEN, "{}", reply.text());
-
-    let mut sync = Sync::connect(addr, &kevin.cookie_header(), &[format!("room:{BOARD}")]).await;
-    sync.welcome().await;
-    // An empty change publishes nothing; the rename that follows is the first update.
-    let reply = kevin
-        .write(json_body(Method::PATCH, &path, &json!({})))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    let reply = kevin
-        .write(json_body(
-            Method::PATCH,
-            &path,
-            &json!({"name": "Kevin's post"}),
-        ))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    let event = sync
-        .until(
-            |event| matches!(event.payload, api::SyncPayload::ThreadUpdated(_)),
-            |_| false,
-        )
-        .await;
-    let api::SyncPayload::ThreadUpdated(updated) = event.payload else {
-        unreachable!()
-    };
-    assert_eq!(updated.name, "Kevin's post");
-
-    // A board takes posts, not threads.
-    let body = json!({"parentMessageId": THREAD_PARENT, "name": null, "message": reply_body("on-board", "Hi")});
-    let reply = david
-        .write(json_body(
-            Method::POST,
-            &format!("/api/v1/rooms/{BOARD}/threads"),
-            &body,
-        ))
-        .await;
-    assert_eq!(
-        (reply.status, tag(&reply)),
-        (StatusCode::FORBIDDEN, "Forbidden".into()),
-        "{}",
-        reply.text()
-    );
-    server.abort();
-}
-
-#[tokio::test]
-async fn board_post_permissions_follow_each_classic_role_and_lifecycle() {
-    use campfire_db::{NewUser, Room, ThreadMembership, User};
-
-    let a = app(true)
-        .await
-        .expect("the default frozen seed is required");
-    let other = a
-        .db()
-        .write(|tx| {
-            let other = User::create(
-                tx,
-                NewUser {
-                    name: "Board reader".into(),
-                    email_address: Some("board-reader@example.test".into()),
-                    ..Default::default()
-                },
-            )?;
-            // Give each authority to a different person. Jason is a human member who created
-            // the board, JZ authored its post, Kevin owns it, and David is an administrator.
-            tx.conn().execute("UPDATE users SET role = 0 WHERE id = ?", [JASON])?;
-            tx.conn().execute("UPDATE rooms SET creator_id = ? WHERE id = ?", [JASON, BOARD])?;
-            Room::find(tx.conn(), BOARD)?.grant_to(tx, &[KEVIN, JZ, other.id])?;
-            tx.conn().execute(
-                "UPDATE channel_threads SET creator_id = ?, work_owner_id = ?, closed_at = NULL, locked_at = NULL WHERE id = ?",
-                [JZ, KEVIN, BOARD_THREAD],
-            )?;
-            tx.conn().execute("DELETE FROM thread_memberships WHERE thread_id = ?", [BOARD_THREAD])?;
-            Ok(other.id)
-        })
-        .await
-        .unwrap();
-    let path = format!("/api/v1/threads/{BOARD_THREAD}");
-    let flags = |permissions: api::ThreadPermissions| {
-        [
-            permissions.can_rename,
-            permissions.can_close,
-            permissions.can_reopen,
-            permissions.can_lock,
-            permissions.can_unlock,
-            permissions.can_delete,
-            permissions.can_convert_work,
-            permissions.can_manage_work,
-            permissions.can_update_work_status,
-            permissions.can_assign_work,
-            permissions.can_remove_work,
-        ]
-    };
-    // Rename, close, reopen, lock, unlock, delete, convert, manage, status, assign, remove.
-    for (user, wanted) in [
-        (
-            JZ,
-            [
-                true, false, false, false, false, false, false, true, true, true, false,
-            ],
-        ),
-        (
-            KEVIN,
-            [
-                true, false, false, false, false, false, false, true, true, false, false,
-            ],
-        ),
-        (
-            JASON,
-            [
-                true, true, false, true, false, true, false, true, true, true, false,
-            ],
-        ),
-        (
-            DAVID,
-            [
-                true, true, false, true, false, true, false, true, true, true, false,
-            ],
-        ),
-        (other, [false; 11]),
-    ] {
-        let mut browser = a.sign_in(user).await;
-        let detail: api::ThreadDetail = parse(&browser.send(get(&path)).await);
-        assert_eq!(flags(detail.permissions), wanted, "user {user}: {detail:?}");
-    }
-    for user in [JZ, KEVIN, other] {
-        let mut browser = a.sign_in(user).await;
-        for status in ["closed", "locked"] {
-            let reply = browser
-                .write(json_body(Method::PATCH, &path, &json!({"status": status})))
-                .await;
-            assert_eq!(
-                reply.status,
-                StatusCode::FORBIDDEN,
-                "user {user}, {status}: {}",
-                reply.text()
-            );
-        }
-        let reply = browser
-            .write(json_body(Method::DELETE, &path, &json!({})))
-            .await;
-        assert_eq!(
-            reply.status,
-            StatusCode::FORBIDDEN,
-            "user {user}: {}",
-            reply.text()
-        );
-    }
-
-    let mut creator = a.sign_in(JASON).await;
-    let reply = creator
-        .write(json_body(
-            Method::PATCH,
-            &path,
-            &json!({"status": "closed"}),
-        ))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    // Closing does not join the moderator. Even author/creator/admin authority cannot reopen
-    // a closed post until the person joins it; a joined ordinary member can reopen it.
-    for user in [JZ, JASON, DAVID, other] {
-        let mut browser = a.sign_in(user).await;
-        let detail: api::ThreadDetail = parse(&browser.send(get(&path)).await);
-        assert!(!detail.permissions.can_reopen, "user {user}: {detail:?}");
-        let reply = browser
-            .write(json_body(
-                Method::PATCH,
-                &path,
-                &json!({"status": "active"}),
-            ))
-            .await;
-        assert_eq!(
-            reply.status,
-            StatusCode::FORBIDDEN,
-            "user {user}: {}",
-            reply.text()
-        );
-    }
-    a.db()
-        .write(move |tx| ThreadMembership::join(tx, BOARD_THREAD, other).map(|_| ()))
-        .await
-        .unwrap();
-    let mut reader = a.sign_in(other).await;
-    let detail: api::ThreadDetail = parse(&reader.send(get(&path)).await);
-    assert!(detail.permissions.can_reopen, "{detail:?}");
-    assert!(!detail.permissions.can_manage_work);
-    let reply = reader
-        .write(json_body(
-            Method::PATCH,
-            &path,
-            &json!({"status": "active"}),
-        ))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-
-    let reply = creator
-        .write(json_body(
-            Method::PATCH,
-            &path,
-            &json!({"status": "locked"}),
-        ))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    let detail: api::ThreadDetail = parse(&reader.send(get(&path)).await);
-    assert!(
-        !detail.permissions.can_reopen && !detail.permissions.can_unlock,
-        "{detail:?}"
-    );
-    let reply = reader
-        .write(json_body(
-            Method::PATCH,
-            &path,
-            &json!({"status": "active"}),
-        ))
-        .await;
-    assert_eq!(reply.status, StatusCode::FORBIDDEN, "{}", reply.text());
-    let detail: api::ThreadDetail = parse(&creator.send(get(&path)).await);
-    assert!(
-        detail.permissions.can_unlock && !detail.permissions.can_lock,
-        "{detail:?}"
-    );
-    let reply = creator
-        .write(json_body(
-            Method::PATCH,
-            &path,
-            &json!({"status": "active"}),
-        ))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    let reply = creator
-        .write(json_body(Method::DELETE, &path, &json!({})))
-        .await;
-    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.text());
 }
 
 #[tokio::test]
@@ -1725,14 +1377,6 @@ async fn private_thread_review_classic_links_treat_hidden_ids_as_missing() {
         (
             format!("/messages/{message}/boosts/new"),
             "/messages/9999999998/boosts/new".into(),
-        ),
-        (
-            format!("/threads/{id}/work/handoff/new"),
-            "/threads/9999999999/work/handoff/new".into(),
-        ),
-        (
-            format!("/threads/{id}/work/links"),
-            "/threads/9999999999/work/links".into(),
         ),
     ] {
         for method in [Method::GET, Method::HEAD] {

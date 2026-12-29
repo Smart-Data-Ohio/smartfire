@@ -572,7 +572,6 @@ pub struct SearchSectionRecord {
     pub room_name: Option<String>,
     pub title: String,
     pub time: Timestamp,
-    pub status: Option<String>,
     pub cancelled: bool,
 }
 impl SearchQuery {
@@ -589,87 +588,52 @@ impl SearchQuery {
             return Ok(vec![]);
         }
         let mut sections = vec![];
-        for kind in ["board-posts", "work-threads", "events"] {
-            let events = kind == "events";
-            let table = if events { "events" } else { "channel_threads" };
-            let title = if events { "title" } else { "name" };
-            let time = if events {
-                "starts_at"
-            } else {
-                "last_activity_at"
-            };
-            let status = if events { "NULL" } else { "rec.work_status" };
-            let cancelled = if events {
-                "rec.cancelled_at IS NOT NULL"
-            } else {
-                "0"
-            };
-            let mut sql = format!(
-                "SELECT rec.id,rec.room_id,rooms.type,rooms.name,rec.{title},rec.{time},{status},{cancelled} FROM {table} rec JOIN rooms ON rooms.id=rec.room_id WHERE rooms.deleted_at IS NULL AND EXISTS (SELECT 1 FROM memberships mem WHERE mem.room_id=rooms.id AND mem.user_id=?)"
+
+        let mut sql = String::from(
+            "SELECT rec.id,rec.room_id,rooms.type,rooms.name,rec.title,rec.starts_at,rec.cancelled_at IS NOT NULL FROM events rec JOIN rooms ON rooms.id=rec.room_id WHERE rooms.deleted_at IS NULL AND EXISTS (SELECT 1 FROM memberships mem WHERE mem.user_id=?1 AND mem.room_id=rec.room_id)",
+        );
+
+        let mut values: Vec<Value> = vec![user.into()];
+        sql.push_str(" AND ");
+        sql.push_str(&super::ignore_policy::visible_sql("?", "rec.organizer_id"));
+        values.push(user.into());
+        if !self.in_rooms.is_empty() {
+            sql.push_str(" AND (");
+            sql.push_str(
+                &vec!["LOWER(rooms.name) LIKE ? ESCAPE '\\'"; self.in_rooms.len()].join(" OR "),
             );
-            if !events {
-                sql.push_str(&format!(
-                    " AND {}",
-                    super::channel_thread::readable_by_sql("rec.id", "?1")
-                ));
-            }
-            let mut values: Vec<Value> = vec![user.into()];
-            let author = if events {
-                "rec.organizer_id"
-            } else {
-                "rec.creator_id"
-            };
-            sql.push_str(" AND ");
-            sql.push_str(&super::ignore_policy::visible_sql("?", author));
-            values.push(user.into());
-            if !events {
-                sql.push_str(if kind == "board-posts" {
-                    " AND rooms.type='Rooms::Board'"
-                } else {
-                    " AND rooms.type!='Rooms::Board' AND rec.work_status IS NOT NULL"
-                });
-            }
-            if !self.in_rooms.is_empty() {
-                sql.push_str(" AND (");
-                sql.push_str(
-                    &vec!["LOWER(rooms.name) LIKE ? ESCAPE '\\'"; self.in_rooms.len()].join(" OR "),
-                );
-                sql.push(')');
-                values.extend(self.in_rooms.iter().map(|name| Value::from(like(name))));
-            }
-            if !self.channel_ids.is_empty() {
-                sql.push_str(&format!(
-                    " AND rooms.id IN ({})",
-                    crate::sql::placeholders(self.channel_ids.len())
-                ));
-                values.extend(self.channel_ids.iter().copied().map(Value::from));
-            }
-            for token in self.text_tokens() {
-                if events {
-                    sql.push_str(" AND (LOWER(rec.title) LIKE ? ESCAPE '\\' OR LOWER(rec.description) LIKE ? ESCAPE '\\')");
-                    values.push(like(&token).into());
-                    values.push(like(&token).into());
-                } else {
-                    sql.push_str(" AND LOWER(rec.name) LIKE ? ESCAPE '\\'");
-                    values.push(like(&token).into());
-                }
-            }
-            sql.push_str(&format!(" ORDER BY rec.{time} DESC,rec.id DESC LIMIT 10"));
-            let records = query_all(conn, &sql, rusqlite::params_from_iter(values), |r| {
-                Ok(SearchSectionRecord {
-                    id: r.get(0)?,
-                    room_id: r.get(1)?,
-                    room_type: r.get(2)?,
-                    room_name: r.get(3)?,
-                    title: r.get(4)?,
-                    time: r.get(5)?,
-                    status: r.get(6)?,
-                    cancelled: r.get(7)?,
-                })
-            })?;
-            if !records.is_empty() {
-                sections.push(SearchSection { kind, records });
-            }
+            sql.push(')');
+            values.extend(self.in_rooms.iter().map(|name| Value::from(like(name))));
+        }
+        if !self.channel_ids.is_empty() {
+            sql.push_str(&format!(
+                " AND rooms.id IN ({})",
+                crate::sql::placeholders(self.channel_ids.len())
+            ));
+            values.extend(self.channel_ids.iter().copied().map(Value::from));
+        }
+        for token in self.text_tokens() {
+            sql.push_str(" AND (LOWER(rec.title) LIKE ? ESCAPE '\\' OR LOWER(rec.description) LIKE ? ESCAPE '\\')");
+            values.push(like(&token).into());
+            values.push(like(&token).into());
+        }
+        sql.push_str(" ORDER BY rec.starts_at DESC,rec.id DESC LIMIT 10");
+        let records = query_all(conn, &sql, rusqlite::params_from_iter(values), |r| {
+            Ok(SearchSectionRecord {
+                id: r.get(0)?,
+                room_id: r.get(1)?,
+                room_type: r.get(2)?,
+                room_name: r.get(3)?,
+                title: r.get(4)?,
+                time: r.get(5)?,
+                cancelled: r.get(6)?,
+            })
+        })?;
+        if !records.is_empty() {
+            sections.push(SearchSection {
+                kind: "events",
+                records,
+            });
         }
         Ok(sections)
     }

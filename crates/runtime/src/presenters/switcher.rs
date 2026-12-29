@@ -89,7 +89,6 @@ pub fn load(
                 }
                 RoomType::Voice => "voice",
                 RoomType::Stage => "stage",
-                RoomType::Board => "board",
                 _ => "channel",
             };
             SwitcherRoom {

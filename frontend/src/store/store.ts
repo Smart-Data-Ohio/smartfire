@@ -14,8 +14,6 @@ import type { AgentLedgerPage } from "../gen/AgentLedgerPage.ts";
 import type { AgentProfile } from "../gen/AgentProfile.ts";
 import type { BlockList } from "../gen/BlockList.ts";
 import type { BlockState } from "../gen/BlockState.ts";
-import type { BoardListing } from "../gen/BoardListing.ts";
-import type { BoardTagCatalog } from "../gen/BoardTagCatalog.ts";
 import type { HuddlePresence } from "../gen/HuddlePresence.ts";
 import type { HuddlePresenceList } from "../gen/HuddlePresenceList.ts";
 import type { MessageReactions } from "../gen/MessageReactions.ts";
@@ -31,15 +29,11 @@ import type { StageState } from "../gen/StageState.ts";
 import type { ThreadCreated } from "../gen/ThreadCreated.ts";
 import type { ThreadDetail } from "../gen/ThreadDetail.ts";
 import type { ThreadList } from "../gen/ThreadList.ts";
-import type { WorkFacts } from "../gen/WorkFacts.ts";
-import type { WorkFilter } from "../gen/WorkFilter.ts";
-import type { WorkList } from "../gen/WorkList.ts";
 import type { WorkspaceBranding } from "../gen/WorkspaceBranding.ts";
 import type { WorkspaceLayout } from "../gen/WorkspaceLayout.ts";
 import * as activity from "./activity.ts";
 import * as agents from "./agents.ts";
 import * as approvals from "./approvals.ts";
-import * as boards from "./boards.ts";
 import * as freshness from "./freshness.ts";
 import * as huddles from "./huddles.ts";
 import {
@@ -49,6 +43,7 @@ import {
   dirtyRoomReread,
 } from "./join-state.ts";
 import * as ledger from "./ledger.ts";
+import type { ThreadRead } from "./membership-changes.ts";
 import * as extras from "./message-extras.ts";
 import type {
   Boot,
@@ -87,7 +82,6 @@ import { sampleServerClock, serverNow } from "./server-clock.ts";
 import { settleWith } from "./settle.ts";
 import { initialState, type State } from "./state.ts";
 import * as threads from "./threads.ts";
-import * as work from "./work.ts";
 import * as workspaceLayout from "./workspace-layout.ts";
 import { setWorkspaceBranding, setWorkspaceStyles } from "./workspace.ts";
 
@@ -283,46 +277,6 @@ function membershipChanged(previous: SidebarRow | undefined, row: SidebarRow): b
 
 /** Every write to the store. Each is one `setState`, so one React commit. */
 export const mutations = {
-  setBoardLoading: (roomId: number, query: boards.BoardQuery, more = false) =>
-    apply((state) => boards.setBoardLoading(state, roomId, query, more)),
-  setBoardError: (roomId: number, generation: number, error: string) =>
-    apply((state) => boards.setBoardError(state, roomId, generation, error)),
-  loadBoardListing: (listing: BoardListing, generation: number, read?: work.WorkRead) =>
-    apply((state) => {
-      const held = state.boards[listing.roomId];
-
-      if (held === undefined || held.generation !== generation) return state;
-      let next = state;
-
-      for (const { thread } of listing.posts) {
-        if (!held.removedPostIds.includes(thread.id) && !held.changedPostIds.includes(thread.id)) {
-          next = work.receiveWorkThread(
-            threads.revive(next, thread.id, read?.since ?? state.removalCount),
-            thread,
-            read,
-            "read",
-          );
-        }
-      }
-
-      return boards.loadBoardListing(
-        next,
-        {
-          ...listing,
-          posts: listing.posts.map((summary) => ({
-            ...summary,
-            thread: next.threads[summary.thread.id] ?? summary.thread,
-          })),
-        },
-        generation,
-        read,
-      );
-    }),
-  addBoardPost: (thread: Thread) => apply((state) => boards.addBoardPost(state, thread)),
-  boardAutomationsChanged: (roomId: number) =>
-    apply((state) => boards.boardAutomationsChanged(state, roomId)),
-  setBoardTagCatalog: (catalog: BoardTagCatalog) =>
-    apply((state) => boards.setBoardTagCatalog(state, catalog)),
   startRead: (list: string, reload = true) => {
     const read = freshness.startRead(store.getState().freshness, list, reload);
 
@@ -677,36 +631,28 @@ export const mutations = {
   loadThreadDetail: (
     detail: ThreadDetail,
     since: number = store.getState().removalCount,
-    read?: work.WorkRead,
-  ) => apply((state) => work.loadWorkThreadDetail(state, detail, read, since)),
+    read?: ThreadRead,
+  ) => apply((state) => threads.loadThreadDetail(state, detail, since, read)),
   /** A thread started here: its pane data, and the first reply on its (new) timeline. */
   threadCreated: (
     created: ThreadCreated,
     since: number = store.getState().removalCount,
-    read?: work.WorkRead,
+    read?: ThreadRead,
   ) =>
     apply((state) =>
       reduce.receiveMessage(
-        work.loadWorkThreadDetail(state, created.detail, read, since),
+        threads.loadThreadDetail(state, created.detail, since, read),
         created.message,
       ),
     ),
-  mergeWorkFacts: (thread: Thread, read: work.WorkRead) =>
-    apply((state) => {
-      const held = state.threads[thread.id];
-
-      return held === undefined || threads.removedSince(state, thread.id, read.since)
-        ? state
-        : work.receiveWorkThread(state, { ...held, work: thread.work }, read, "read");
-    }),
-  upsertThread: (thread: Thread) => apply((state) => work.receiveWorkThread(state, thread)),
+  upsertThread: (thread: Thread) => apply((state) => threads.upsertThread(state, thread)),
   /**
    * A private thread the viewer was added back to, its pane closed: the record and the parent's
    * reply summary come back (`read` captured when it was asked for), and no pane is made for it.
    */
-  regainedThread: (detail: ThreadDetail, read: work.WorkRead) =>
+  regainedThread: (detail: ThreadDetail, read: ThreadRead) =>
     apply((state) => {
-      const next = work.loadWorkThreadDetail(state, detail, read);
+      const next = threads.loadThreadDetail(state, detail, read.since, read);
       const threadId = detail.thread.id;
 
       if (state.threadPanes[threadId] !== undefined || next.threadPanes[threadId] === undefined) {
@@ -723,7 +669,7 @@ export const mutations = {
   reconcileThreadMembership: (
     threadId: number,
     membership: ThreadMembership | null,
-    read: work.WorkRead,
+    read: ThreadRead,
   ) =>
     apply((state) =>
       threads.reconcileThreadMembership(state, threadId, membership, read.since, read),
@@ -743,7 +689,7 @@ export const mutations = {
     filter: ThreadFilter,
     list: ThreadList,
     since: number = store.getState().removalCount,
-    read?: work.WorkRead,
+    read?: ThreadRead,
     before: string | null = null,
   ) =>
     apply((state) => {
@@ -752,11 +698,9 @@ export const mutations = {
       const summaries = list.threads
         .filter(({ thread }) => !threads.removedSince(state, thread.id, since))
         .map((summary) => {
-          next = work.receiveWorkThread(
+          next = threads.upsertThread(
             threads.revive(next, summary.thread.id, since),
             summary.thread,
-            read,
-            "read",
           );
 
           return { ...summary, thread: next.threads[summary.thread.id] ?? summary.thread };
@@ -881,34 +825,6 @@ export const mutations = {
         scheduled.markScheduledStale(savedList.markSavedStale(activity.markActivityStale(state))),
       ),
     ),
-  // --- S4: work tracking ---
-  /** Shows work facts on a thread at once: an optimistic change or its rollback. */
-  putWorkFacts: (threadId: number, facts: WorkFacts | null) =>
-    apply((state) => work.putWorkFacts(state, threadId, facts)),
-  rollbackWork: (threadId: number, shown: WorkFacts | null) =>
-    apply((state) => work.rollbackWork(state, threadId, shown)),
-  landWorkReply: (
-    detail: ThreadDetail,
-    shown: WorkFacts | null | undefined,
-    read?: work.WorkRead,
-  ) => apply((state) => work.landWorkReply(state, detail, shown, read)),
-  countWorkWrite: (threadId: number, delta: 1 | -1) =>
-    apply((state) => work.countWorkWrite(state, threadId, delta)),
-  setWorkListLoading: (filter: WorkFilter) =>
-    apply((state) => work.setWorkListLoading(state, filter)),
-  setWorkListFailed: (filter: WorkFilter, error: string, generation: number) =>
-    apply((state) => work.setWorkListFailed(state, filter, error, generation)),
-  setWorkListLoadingMore: (filter: WorkFilter) =>
-    apply((state) => work.setWorkListLoadingMore(state, filter)),
-  setWorkListMoreFailed: (filter: WorkFilter, error: string, generation: number, before: string) =>
-    apply((state) => work.setWorkListMoreFailed(state, filter, error, generation, before)),
-  landWorkList: (
-    filter: WorkFilter,
-    list: WorkList,
-    generation: number,
-    read?: work.WorkRead,
-    before?: string | null,
-  ) => apply((state) => work.landWorkList(state, filter, list, generation, read, before)),
   // --- S4: agents ---
   setAgentDirectoryLoading: () => apply((state) => agents.setDirectoryLoading(state)),
   landAgentDirectory: (page: AgentDirectory, generation: number, read?: agents.AgentRead) =>

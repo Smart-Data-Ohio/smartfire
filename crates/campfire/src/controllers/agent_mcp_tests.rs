@@ -132,14 +132,6 @@ async fn check(names: &[&str]) {
                 &mut rooms["description"],
                 " Rooms marked owner_dm are the owner's own direct messages (group DMs and their note to self included). The agent's posts there appear under the agent's name to everyone in them.",
             );
-            let board = tools
-                .iter_mut()
-                .find(|tool| tool["name"] == "create_board_post")
-                .unwrap();
-            strip_instructions(
-                &mut board["inputSchema"]["properties"]["body"]["description"],
-                " Mention a board member with their verified user ID <@123> or unique exact display name @[Full Name]. Plain @Name stays text. Tagging someone in the opening message does not trigger a mention alert.",
-            );
             for name in ["start_stream", "append_stream"] {
                 let stream = tools.iter_mut().find(|tool| tool["name"] == name).unwrap();
                 let properties = &mut stream["inputSchema"]["properties"];
@@ -318,11 +310,6 @@ async fn mcp_protocol_vectors() {
         "tool_empty_read_messages",
         "tool_empty_post_message",
         "tool_empty_react",
-        "tool_empty_list_board_posts",
-        "tool_empty_create_board_post",
-        "tool_empty_update_board_post",
-        "tool_empty_set_result",
-        "tool_empty_update_work",
         "tool_empty_request_approval",
         "tool_empty_get_approval",
         "tool_empty_get_context",
@@ -340,7 +327,6 @@ async fn mcp_protocol_vectors() {
         "tool_empty_unpin_message",
         "tool_empty_create_poll",
         "tool_empty_get_poll",
-        "tool_empty_handoff_work",
         "tool_empty_start_stream",
         "tool_empty_append_stream",
         "tool_empty_finalize_stream",
@@ -379,8 +365,8 @@ async fn mcp_shares_rest_buckets_and_counts_endpoint_before_origin() {
 }
 
 #[tokio::test]
-async fn mcp_lists_rooms_and_owned_work() {
-    check(&["tool_empty_list_rooms", "tool_empty_list_work"]).await;
+async fn mcp_lists_rooms() {
+    check(&["tool_empty_list_rooms"]).await;
 }
 
 #[tokio::test]

@@ -10,8 +10,6 @@ use serde_json::{Value, json};
 
 const MESSAGE: i64 = 900060001;
 const FOREIGN: i64 = 900060002;
-const WORK: i64 = 900060003;
-const CHAT: i64 = 900060004;
 
 fn create_step(
     tx: &mut crate::Tx<'_>,
@@ -43,9 +41,6 @@ fn setup() -> TestDb {
         for (message, creator, client) in [(MESSAGE,id("bender"),"ws11-steps-parent"),(FOREIGN,id("david"),"ws11-steps-foreign")] {
             tx.conn().execute("INSERT INTO messages(id,room_id,creator_id,client_message_id,created_at,updated_at) VALUES (?,?,?,?,?,?)", params![message,id("watercooler"),creator,client,tx.now(),tx.now()])?;
         }
-        for (thread, name, status, owner) in [(WORK,"Work",Some("in_progress"),Some(id("bender"))),(CHAT,"Chat",None,None)] {
-            tx.conn().execute("INSERT INTO channel_threads(id,room_id,creator_id,name,work_status,work_owner_id,last_activity_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",params![thread,id("watercooler"),id("david"),name,status,owner,tx.now(),tx.now(),tx.now()])?;
-        }
         Ok(())
     });
     t
@@ -53,7 +48,7 @@ fn setup() -> TestDb {
 fn base() -> NewAgentStep {
     NewAgentStep {
         agent_id: id("bender_agent"),
-        message_id: Some(MESSAGE),
+        message_id: MESSAGE,
         name: "Run tests".into(),
         ..Default::default()
     }
@@ -91,7 +86,7 @@ fn check(key: &str, result: ServiceResult) {
 }
 
 #[test]
-fn ws11_step_model_validation_ownership_sizes_and_optional_orphan_match_rails() {
+fn step_validation_rejects_invalid_fields_and_foreign_messages() {
     let t = setup();
     t.write(|tx| {
         for (key, a) in [
@@ -103,31 +98,9 @@ fn ws11_step_model_validation_ownership_sizes_and_optional_orphan_match_rails() 
                 },
             ),
             (
-                "no_parent",
-                NewAgentStep {
-                    message_id: None,
-                    ..base()
-                },
-            ),
-            (
-                "both",
-                NewAgentStep {
-                    channel_thread_id: Some(WORK),
-                    ..base()
-                },
-            ),
-            (
                 "foreign",
                 NewAgentStep {
-                    message_id: Some(FOREIGN),
-                    ..base()
-                },
-            ),
-            (
-                "unowned",
-                NewAgentStep {
-                    message_id: None,
-                    channel_thread_id: Some(CHAT),
+                    message_id: FOREIGN,
                     ..base()
                 },
             ),
@@ -158,13 +131,6 @@ fn ws11_step_model_validation_ownership_sizes_and_optional_orphan_match_rails() 
                     ..base()
                 },
             ),
-            (
-                "orphan",
-                NewAgentStep {
-                    message_id: Some(-1),
-                    ..base()
-                },
-            ),
         ] {
             assert_eq!(
                 errors(AgentStep::validate(tx.conn(), &a, None)?),
@@ -172,38 +138,6 @@ fn ws11_step_model_validation_ownership_sizes_and_optional_orphan_match_rails() 
                 "{key}"
             );
         }
-        tx.conn().execute(
-            "UPDATE channel_threads SET work_owner_id=? WHERE id=?",
-            params![id("david"), WORK],
-        )?;
-        assert!(
-            !AgentStep::validate(
-                tx.conn(),
-                &NewAgentStep {
-                    message_id: None,
-                    channel_thread_id: Some(WORK),
-                    ..base()
-                },
-                None
-            )?
-            .is_empty()
-        );
-        tx.conn().execute(
-            "UPDATE channel_threads SET work_status=' ', work_owner_id=? WHERE id=?",
-            params![id("bender"), WORK],
-        )?;
-        assert!(
-            !AgentStep::validate(
-                tx.conn(),
-                &NewAgentStep {
-                    message_id: None,
-                    channel_thread_id: Some(WORK),
-                    ..base()
-                },
-                None
-            )?
-            .is_empty()
-        );
         Ok(())
     });
 }
@@ -240,23 +174,12 @@ fn ws11_step_services_payload_grants_denial_order_and_parent_broadcasts_match_ra
             )?,
         );
         check(
-            "no_parent",
-            create_step(
-                tx,
-                agent,
-                NewAgentStep {
-                    message_id: None,
-                    ..base()
-                },
-            )?,
-        );
-        check(
             "foreign",
             create_step(
                 tx,
                 agent,
                 NewAgentStep {
-                    message_id: Some(FOREIGN),
+                    message_id: FOREIGN,
                     ..base()
                 },
             )?,
@@ -271,24 +194,10 @@ fn ws11_step_services_payload_grants_denial_order_and_parent_broadcasts_match_ra
                 agent_id: agent,
                 granted_by_id: id("david"),
                 room_id: Some(id("watercooler")),
-                capability: "manage_threads".into(),
+                capability: "read_messages".into(),
                 ..Default::default()
             },
         )?;
-        check(
-            "thread",
-            create_step(
-                tx,
-                agent,
-                NewAgentStep {
-                    message_id: None,
-                    channel_thread_id: Some(WORK),
-                    name: "Reproduce".into(),
-                    output_summary: Some("Found".into()),
-                    ..base()
-                },
-            )?,
-        );
         check("missing_post_grant", create_step(tx, agent, base())?);
         check(
             "revoked_update",
@@ -303,34 +212,15 @@ fn ws11_step_services_payload_grants_denial_order_and_parent_broadcasts_match_ra
             )?,
         );
         grant.revoke(tx)?;
-        check(
-            "revoked_thread",
-            create_step(
-                tx,
-                agent,
-                NewAgentStep {
-                    message_id: None,
-                    channel_thread_id: Some(WORK),
-                    ..base()
-                },
-            )?,
-        );
         Ok(())
     });
     let parents: Vec<_> = t
         .events()
         .iter()
         .filter_map(parent_change)
-        .map(|p| (p.message_id, p.thread_id))
+        .map(|p| p.message_id)
         .collect();
-    assert_eq!(
-        parents,
-        vec![
-            (Some(MESSAGE), None),
-            (Some(MESSAGE), None),
-            (None, Some(WORK))
-        ]
-    );
+    assert_eq!(parents, vec![MESSAGE, MESSAGE]);
 }
 
 #[test]
@@ -422,10 +312,7 @@ fn ws11_step_update_immutable_parent_noop_and_live_ownership_rechecks() {
         1
     );
     t.read(|conn| {
-        assert_eq!(
-            AgentStep::find(conn, step.id)?.unwrap().message_id,
-            Some(MESSAGE)
-        );
+        assert_eq!(AgentStep::find(conn, step.id)?.unwrap().message_id, MESSAGE);
         Ok(())
     });
 }
@@ -449,14 +336,6 @@ fn ws11_step_parent_destruction_cascades_and_transaction_rollback_drops_broadcas
             []
         )?);
         AgentStep::create(tx, base())?;
-        AgentStep::create(
-            tx,
-            NewAgentStep {
-                message_id: None,
-                channel_thread_id: Some(WORK),
-                ..base()
-            },
-        )?;
         Message::find_by_id(tx.conn(), MESSAGE)?
             .unwrap()
             .destroy(tx)?;
@@ -465,14 +344,6 @@ fn ws11_step_parent_destruction_cascades_and_transaction_rollback_drops_broadcas
             "SELECT 1 FROM agent_steps WHERE message_id=?",
             [MESSAGE]
         )?);
-        assert!(crate::sql::exists(
-            tx.conn(),
-            "SELECT 1 FROM agent_steps WHERE channel_thread_id=?",
-            [WORK]
-        )?);
-        ChannelThread::find_by_id(tx.conn(), WORK)?
-            .unwrap()
-            .destroy(tx)?;
         assert!(!crate::sql::exists(
             tx.conn(),
             "SELECT 1 FROM agent_steps",
@@ -533,25 +404,21 @@ fn private_step_parents_recheck_access_after_agent_removal() {
         if crate::Membership::find_by_room_and_user(tx.conn(), id("watercooler"), user)?.is_none() {
             crate::Membership::create_default(tx, id("watercooler"), user)?;
         }
-        for capability in ["post_messages", "manage_threads"] {
-            AgentGrant::create(
-                tx,
-                NewGrant {
-                    agent_id: agent,
-                    capability: capability.into(),
-                    granted_by_id: id("david"),
-                    ..Default::default()
-                },
-            )?;
-        }
+        AgentGrant::create(
+            tx,
+            NewGrant {
+                agent_id: agent,
+                capability: "post_messages".into(),
+                granted_by_id: id("david"),
+                ..Default::default()
+            },
+        )?;
         let mut thread = ChannelThread::create(
             tx,
             crate::NewChannelThread {
                 room_id: id("watercooler"),
                 creator_id: user,
                 visibility: crate::models::channel_thread::ThreadVisibility::Private,
-                work_status: Some("in_progress".into()),
-                work_owner_id: Some(user),
                 ..Default::default()
             },
         )?;
@@ -563,44 +430,52 @@ fn private_step_parents_recheck_access_after_agent_removal() {
                 ..Default::default()
             },
         )?;
-        let parents = [
-            NewAgentStep {
-                message_id: Some(message.id),
-                ..base()
-            },
-            NewAgentStep {
-                message_id: None,
-                channel_thread_id: Some(thread.id),
-                ..base()
-            },
-        ];
-        let mut ids = Vec::new();
-        for attrs in &parents {
-            let result = create_step(tx, agent, attrs.clone())?;
-            assert_eq!(result.status, 201);
-            ids.push(result.payload.unwrap()["id"].as_i64().unwrap());
-        }
+        let attrs = NewAgentStep {
+            message_id: message.id,
+            ..base()
+        };
+        let result = create_step(tx, agent, attrs.clone())?;
+        assert_eq!(result.status, 201);
+        let step_id = result.payload.unwrap()["id"].as_i64().unwrap();
         thread.remove_access_member(tx, user, user)?;
-        for (attrs, step_id) in parents.into_iter().zip(ids) {
-            assert_eq!(create_step(tx, agent, attrs)?.status, 404);
-            let result = update_step(
-                tx,
-                agent,
-                step_id,
-                AgentStepChanges {
-                    output_summary: Some(Some("Changed".into())),
-                    ..Default::default()
-                },
-            )?;
-            assert_eq!(result.status, 403);
-            assert!(result.payload.is_none());
-            assert!(
-                AgentStep::find(tx.conn(), step_id)?
-                    .unwrap()
-                    .output_summary
-                    .is_none()
-            );
-        }
+        assert_eq!(create_step(tx, agent, attrs)?.status, 404);
+        let result = update_step(
+            tx,
+            agent,
+            step_id,
+            AgentStepChanges {
+                output_summary: Some(Some("Changed".into())),
+                ..Default::default()
+            },
+        )?;
+        assert_eq!(result.status, 403);
+        assert!(result.payload.is_none());
+        assert!(
+            AgentStep::find(tx.conn(), step_id)?
+                .unwrap()
+                .output_summary
+                .is_none()
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn historical_steps_without_a_message_are_invisible() {
+    let t = setup();
+    t.write(|tx| {
+        let agent = id("bender_agent");
+        tx.conn().execute(
+            "INSERT INTO agent_steps(agent_id,name,status,position,created_at,updated_at)
+             VALUES(?1,'Archived','done',1,?2,?2)",
+            params![agent, tx.now()],
+        )?;
+        let step = tx.conn().last_insert_rowid();
+        assert!(AgentStep::find(tx.conn(), step)?.is_none());
+        assert_eq!(
+            update_step(tx, agent, step, Default::default())?.status,
+            404
+        );
         Ok(())
     });
 }

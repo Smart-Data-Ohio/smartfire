@@ -3,4 +3,4 @@
 /**
  * The switcher's room kinds: `group` is a direct room with more than 2 members.
  */
-export type SwitcherRoomKind = "channel" | "dm" | "group" | "voice" | "stage" | "board";
+export type SwitcherRoomKind = "channel" | "dm" | "group" | "voice" | "stage";

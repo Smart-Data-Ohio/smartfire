@@ -807,3 +807,31 @@ fn ws11_agent_case_unrelated_updates_broadcast_nothing() {
     });
     assert!(t.events().is_empty());
 }
+
+#[test]
+fn historical_grants_do_not_authorize_or_restore_legacy_access() {
+    let t = frozen();
+    t.write(|tx| {
+        let agent = agent(tx)?;
+        let conn = tx.conn();
+        conn.execute(
+            "INSERT INTO agent_grants(agent_id,capability,granted_by_id,created_at,updated_at)
+             VALUES(?1,'manage_threads',?2,?3,?3)",
+            params![agent.id,id("david"),tx.now()],
+        )?;
+        conn.execute(
+            r#"UPDATE agents SET chosen_capabilities='["read_messages","manage_threads"]' WHERE id=?"#,
+            [agent.id],
+        )?;
+        assert_eq!(
+            crate::models::agent_access::chosen_capabilities(conn,agent.id)?,
+            Some(vec!["read_messages".into()]),
+        );
+        assert!(AgentGrant::effective_for_agent(conn,agent.id)?.is_empty());
+        assert!(!agent.legacy_capabilities(conn)?);
+        for cap in ["manage_threads","post_messages"] {
+            assert!(!agent.can(conn,cap,Some(id("watercooler")))?);
+        }
+        Ok(())
+    });
+}

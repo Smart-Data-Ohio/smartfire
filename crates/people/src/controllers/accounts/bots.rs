@@ -204,7 +204,7 @@ pub async fn update_bot(c: &Ctx, bot: User, update: BotUpdate) -> Result<campfir
         if before_bot.icon_name != bot.icon_name { pairs.insert("icon_name".into(), audit_log::pair(json!(before_bot.icon_name), json!(bot.icon_name))); }
         if let (Some(before), Some(after)) = (&before_agent, &agent) {
             macro_rules! changed { ($($field:ident),*) => {$(if agent_field_submitted(&audit_changes, stringify!($field)) && before.$field != after.$field { pairs.insert(stringify!($field).into(), audit_log::pair(json!(before.$field), json!(after.$field))); })*}; }
-            changed!(provider, runtime, description, daily_message_cap, daily_board_post_cap, daily_external_action_cap);
+            changed!(provider, runtime, description, daily_message_cap, daily_external_action_cap);
         }
         if !pairs.is_empty() {
             let audit = NewAuditLog { action: "agent.update".into(), target: Some(target), changes: Some(Value::Object(pairs)), ..Default::default() };
@@ -232,7 +232,6 @@ fn dirty_agent_changes(before: &Agent, mut changes: AgentChanges) -> AgentChange
         };
     }
     cap!(daily_message_cap, daily_message_cap_before_type_cast);
-    cap!(daily_board_post_cap, daily_board_post_cap_before_type_cast);
     cap!(
         daily_external_action_cap,
         daily_external_action_cap_before_type_cast

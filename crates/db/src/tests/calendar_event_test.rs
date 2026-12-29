@@ -1189,8 +1189,8 @@ fn event_after_commit_rejection_keeps_rails_rows() {
     let room = t.write(|tx| {
         Room::create_for(
             tx,
-            RoomType::Board,
-            Some("Rejected event board"),
+            RoomType::Closed,
+            Some("Rejected event room"),
             id("david"),
             &[id("david"), id("jason")],
         )
@@ -1199,6 +1199,10 @@ fn event_after_commit_rejection_keeps_rails_rows() {
     let before = tables.map(|table| count(&t, table));
     let mut a = attrs(&t);
     a.room_id = room.id;
+    t.write(|tx| {
+        tx.conn().execute_batch("CREATE TRIGGER reject_announcement BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'rejected announcement'); END;")?;
+        Ok(())
+    });
     assert!(t.try_write(move |tx| CalendarEvent::create(tx, a)).is_err());
     let actual: Vec<i64> = tables
         .into_iter()

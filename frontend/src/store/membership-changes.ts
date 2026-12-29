@@ -4,9 +4,9 @@
  *
  * - A change here after it was asked for: a `thread.read` or `thread.unread`, a mark-read, a
  *   follow or leave, a removal. Each of those advances the `membershipClock`, and a request takes
- *   the clock as its mark when sent (`WorkRead.mark`).
+ *   the clock as its mark when sent (`ThreadRead.mark`).
  * - Another reply installed first that was asked for later. Each reply records the order its
- *   request was sent in (`WorkRead.at`) per thread, so an older one landing after it is dropped.
+ *   request was sent in (`ThreadRead.at`) per thread, so an older one landing after it is dropped.
  *
  * Replies themselves don't advance the clock: two requests sent with nothing changing in between
  * share a mark, and whichever landed first would otherwise drop the other.
@@ -19,6 +19,14 @@ import type { State } from "./state.ts";
 export interface MembershipRead {
   readonly mark: number;
   readonly at: number;
+}
+
+export interface ThreadRead extends MembershipRead {
+  readonly since: number;
+}
+
+export function captureThreadRead(state: State): ThreadRead {
+  return { at: nextObservation(), since: state.removalCount, mark: state.membershipClock };
 }
 
 /** Records that the memberships of `threadIds` changed here now, held or not. */

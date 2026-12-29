@@ -12,7 +12,6 @@ import {
   type Scope,
   Stream,
 } from "effect";
-import { board } from "../api/board-endpoints.ts";
 import type { ApiClient } from "../api/client.ts";
 import {
   boot,
@@ -31,13 +30,13 @@ import type { SyncEvent } from "../gen/SyncEvent.ts";
 import { browserDeviceClass } from "../lib/device-class.ts";
 import { ignoresStale } from "../store/ignores.ts";
 import { beginRoomRequest } from "../store/join-state.ts";
+import { captureThreadRead } from "../store/membership-changes.ts";
 import type { ConnectionStatus, Timeline } from "../store/model.ts";
 import { nextExpiry } from "../store/reducers.ts";
 import { detailWithRowFacts } from "../store/room-facts.ts";
 import { searchMutations } from "../store/search.ts";
 import type { SidebarState, State } from "../store/state.ts";
 import { mutations, store } from "../store/store.ts";
-import { captureWorkRead, workDetailStale } from "../store/work.ts";
 import { ACTIVITY_REQUEST_TIMEOUT, loadUnreadCount } from "./activity-actions.ts";
 import { Cursor } from "./cursor.ts";
 import { Lifecycle } from "./lifecycle.ts";
@@ -72,7 +71,6 @@ import {
 } from "./thread-loads.ts";
 import { reconcileMembership, unreadsToReconcile } from "./thread-membership-sync.ts";
 import { Topics } from "./topics.ts";
-import { refresh as refreshWork } from "./work-actions.ts";
 
 /**
  * A loaded window that stops short of the present: a permalink, a jump back, or a window the
@@ -406,51 +404,7 @@ export class Engine extends Context.Service<
        * window away from the present, the page around its middle re-read in place.
        */
       const resyncRoom = Effect.fnUntraced(function* (roomId: number) {
-        const state = store.getState();
-        const held = state.boards[roomId];
         const revision = roomRevision(roomId);
-
-        const kind =
-          state.rooms[roomId]?.detail?.room.kind ?? state.sidebar.rows[roomId]?.room.kind;
-
-        if (kind === "board") {
-          // A missed `board.automations.changed` can't be replayed either.
-          mutations.boardAutomationsChanged(roomId);
-
-          if (held !== undefined) mutations.setBoardLoading(roomId, held.query);
-          const generation = store.getState().boards[roomId]?.generation;
-
-          const read = captureWorkRead(store.getState());
-
-          const [available, listing] = yield* Effect.all(
-            [
-              resyncRoomDetail(roomId, revision),
-              held === undefined
-                ? Effect.succeed(null)
-                : Effect.result(board(roomId, { ...held.query, page: held.page })),
-            ],
-            { concurrency: 2 },
-          );
-
-          if (available !== true) {
-            if (available === false && generation !== undefined) {
-              mutations.setBoardError(roomId, generation, "This room is no longer available.");
-            }
-
-            return;
-          }
-
-          if (listing !== null && generation !== undefined) {
-            if (Result.isSuccess(listing)) {
-              mutations.loadBoardListing(listing.success, generation, read);
-            } else {
-              mutations.setBoardError(roomId, generation, listing.failure.message);
-              yield* Effect.logWarning("sync: board resync failed", listing.failure.message);
-            }
-          }
-
-          return;
-        }
 
         // Ended however the newest page does not land (unavailable, failed, interrupted), so
         // live messages are never held for a window that will not come.
@@ -915,7 +869,7 @@ export class Engine extends Context.Service<
               scope,
             );
           } else {
-            const read = captureWorkRead(store.getState());
+            const read = captureThreadRead(store.getState());
 
             yield* Effect.forkIn(
               refetchThread(threadId).pipe(
@@ -1015,20 +969,6 @@ export class Engine extends Context.Service<
 
         emitSyncEvents(fresh, yield* Ref.get(replayThrough));
         const open = new Set(yield* topics.subscribed);
-
-        const workIds = new Set(
-          fresh.flatMap((event) =>
-            event.type === "thread.updated" &&
-            open.has(`thread:${event.data.id}`) &&
-            workDetailStale(store.getState(), event.data.id)
-              ? [event.data.id]
-              : [],
-          ),
-        );
-
-        for (const threadId of workIds) {
-          yield* Effect.forkIn(refreshWork(threadId).pipe(Effect.provideContext(api)), scope);
-        }
 
         yield* followThreadAccess(before, fresh, open, scope);
 

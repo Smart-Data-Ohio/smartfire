@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { messageFixture, pageFixture, userFixture } from "../api/testing.ts";
-import {
-  factsFixture,
-  threadDetailFixture,
-  workDetailFixture,
-} from "../features/work/test-fixtures.ts";
 import type { AgentDirectoryRow } from "../gen/AgentDirectoryRow.ts";
 import type { AgentStatusChanged } from "../gen/AgentStatusChanged.ts";
 import type { AgentStep } from "../gen/AgentStep.ts";
@@ -26,7 +21,6 @@ import {
 import type { SyncEvent } from "./model.ts";
 import { applyEvents, applyPage, receiveMessage, updateMessage } from "./reducers.ts";
 import { initialState, type State } from "./state.ts";
-import { landWorkDetail } from "./work.ts";
 
 const NOW = Date.UTC(2026, 9, 6, 16, 30, 0);
 
@@ -67,7 +61,6 @@ function step(id: number, updated: number, change: Partial<AgentStep> = {}): Age
   return {
     id,
     messageId: 100,
-    threadId: null,
     name: `Step ${id}`,
     status: "done",
     inputSummary: null,
@@ -326,7 +319,7 @@ describe("agent steps", () => {
     expect(merged.steps[0]?.status).toBe("done");
   });
 
-  it("applies agent.steps to held messages and work threads", () => {
+  it("applies agent.steps to held messages", () => {
     const messages = applyPage(
       initialState,
       ROOM,
@@ -334,19 +327,8 @@ describe("agent steps", () => {
       "replace",
     );
 
-    const state = landWorkDetail(
-      messages,
-      threadDetailFixture(
-        7,
-        factsFixture(),
-        workDetailFixture({
-          steps: [step(2, 0, { messageId: null, threadId: 7, status: "running" })],
-        }),
-      ),
-    );
-
     const stepped = applyEvents(
-      state,
+      messages,
       [
         {
           seq: 1,
@@ -364,137 +346,6 @@ describe("agent steps", () => {
     );
 
     expect(stepped.messages[100]?.steps.map((each) => each.status)).toEqual(["running"]);
-
-    const thread = applyEvents(
-      stepped,
-      [
-        {
-          seq: 2,
-          topic: `room:${ROOM}`,
-          type: "agent.steps",
-          data: {
-            roomId: ROOM,
-            messageId: null,
-            threadId: 7,
-            steps: [step(2, 1, { messageId: null, threadId: 7 })],
-          },
-        },
-      ],
-      NOW,
-    );
-
-    expect(thread.work.details[7]?.steps.map((each) => each.status)).toEqual(["done"]);
-    expect(thread.messages).toBe(stepped.messages);
-  });
-
-  it("keeps newer thread steps when an older event follows", () => {
-    const newer = step(2, 9, { messageId: null, threadId: 7, status: "done" });
-
-    const state = landWorkDetail(
-      initialState,
-      threadDetailFixture(7, factsFixture(), workDetailFixture({ steps: [newer] })),
-    );
-
-    const next = applyEvents(
-      state,
-      [
-        {
-          seq: 1,
-          topic: "thread:7",
-          type: "agent.steps",
-          data: {
-            roomId: ROOM,
-            messageId: null,
-            threadId: 7,
-            steps: [step(2, 2, { messageId: null, threadId: 7, status: "running" })],
-          },
-        },
-      ],
-      NOW,
-    );
-
-    expect(next).toBe(state);
-    expect(next.work.details[7]?.steps).toEqual([newer]);
-  });
-
-  it("ignores thread steps when no work detail is held", () => {
-    const next = applyEvents(
-      initialState,
-      [
-        {
-          seq: 1,
-          topic: "thread:7",
-          type: "agent.steps",
-          data: { roomId: ROOM, messageId: null, threadId: 7, steps: [step(2, 1)] },
-        },
-      ],
-      NOW,
-    );
-
-    expect(next).toBe(initialState);
-  });
-
-  it("lets a late detail fill a step on an equal updatedAt", () => {
-    const before = landWorkDetail(
-      initialState,
-      threadDetailFixture(
-        7,
-        factsFixture(),
-        workDetailFixture({ steps: [step(1, 10, { status: "pending" })] }),
-      ),
-    );
-
-    const live = applyEvents(
-      before,
-      [
-        {
-          seq: 1,
-          topic: "thread:7",
-          type: "agent.steps",
-          data: {
-            roomId: 3,
-            messageId: null,
-            threadId: 7,
-            steps: [step(1, 10, { status: "done" })],
-          },
-        },
-      ],
-      NOW,
-    );
-
-    const landed = landWorkDetail(
-      live,
-      threadDetailFixture(
-        7,
-        factsFixture(),
-        workDetailFixture({ steps: [step(1, 10, { status: "done", outputSummary: "Complete" })] }),
-      ),
-    );
-
-    expect(landed.work.details[7]?.steps[0]?.status).toBe("done");
-    expect(landed.work.details[7]?.steps[0]?.outputSummary).toBe("Complete");
-  });
-
-  it("keeps live thread steps when a detail with older steps lands", () => {
-    const newer = step(2, 9, { messageId: null, threadId: 7, status: "done" });
-
-    const state = landWorkDetail(
-      initialState,
-      threadDetailFixture(7, factsFixture(), workDetailFixture({ steps: [newer] })),
-    );
-
-    const landed = landWorkDetail(
-      state,
-      threadDetailFixture(
-        7,
-        factsFixture(),
-        workDetailFixture({
-          steps: [step(2, 2, { messageId: null, threadId: 7, status: "running" })],
-        }),
-      ),
-    );
-
-    expect(landed.work.details[7]?.steps).toEqual([newer]);
   });
 
   it("keeps steps an update or a re-received copy doesn't know yet", () => {

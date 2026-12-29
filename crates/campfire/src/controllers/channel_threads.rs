@@ -11,7 +11,4 @@ mod tests;
 mod page_tests;
 
 #[cfg(test)]
-mod agent_work_tests;
-
-#[cfg(test)]
 mod declaration_tests;

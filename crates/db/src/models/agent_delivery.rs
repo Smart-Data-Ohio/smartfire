@@ -8,22 +8,18 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 pub const MESSAGE_TYPES: [&str; 3] = ["mention", "direct_message", "reply"];
-pub const WORK_TYPES: [&str; 3] = ["work_assigned", "work_unassigned", "work_handed_off"];
 pub const ALWAYS_READABLE: [&str; 3] = [
     "approval_decided",
     "github_action_completed",
     "fizzy_action_completed",
 ];
-pub const DELIVERABLE_TYPES: [&str; 10] = [
+pub const DELIVERABLE_TYPES: [&str; 7] = [
     "mention",
     "direct_message",
     "reply",
     "approval_decided",
     "github_action_completed",
     "fizzy_action_completed",
-    "work_assigned",
-    "work_unassigned",
-    "work_handed_off",
     "slash_command",
 ];
 pub const MAX_ATTEMPTS: i64 = 5;
@@ -147,17 +143,7 @@ impl AgentEvent {
             Self::from_row,
         )
     }
-    pub fn create(tx: &Tx<'_>, a: NewEvent) -> Result<Self> {
-        Self::create_record(tx, a, false)
-    }
-    /// Thread's after_destroy_commit keeps its already-loaded belongs_to Agent,
-    /// even if the outer transaction deleted that row. Rails has no ledger FK.
-    /// This is only for an identity captured by the deletion callback; ordinary
-    /// event creation still validates an agent_id against the database.
-    pub(crate) fn create_captured(tx: &Tx<'_>, a: NewEvent) -> Result<Self> {
-        Self::create_record(tx, a, true)
-    }
-    fn create_record(tx: &Tx<'_>, mut a: NewEvent, captured_agent: bool) -> Result<Self> {
+    pub fn create(tx: &Tx<'_>, mut a: NewEvent) -> Result<Self> {
         suppress_new_event_if_paused(tx, &mut a)?;
         let thread_id = a.metadata.get("thread_id").and_then(Value::as_i64).or(a
             .message_id
@@ -197,18 +183,8 @@ impl AgentEvent {
         {
             errors.add("outcome", "is not included in the list");
         }
-        #[allow(clippy::single_element_loop)] // one association today, as in the Rails model
-        for (table, field, id) in [("agents", "agent", Some(a.agent_id))] {
-            if let Some(id) = id
-                && !captured_agent
-                && !exists(
-                    tx.conn(),
-                    &format!("SELECT 1 FROM {table} WHERE id=?"),
-                    [id],
-                )?
-            {
-                errors.add(field, "must exist");
-            }
+        if !exists(tx.conn(), "SELECT 1 FROM agents WHERE id=?", [a.agent_id])? {
+            errors.add("agent", "must exist");
         }
         errors.into_result()?;
         if a.hop == 0

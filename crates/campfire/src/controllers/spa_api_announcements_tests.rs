@@ -4,57 +4,6 @@ use serde_json::{Value, json};
 use super::api_tests::{app, get, json_body, parse};
 use crate::controllers::presenters::test_support::{ALL_TALK, DAVID, HQ, JASON, KEVIN, TestApp};
 
-#[tokio::test]
-async fn announcement_follow_returns_422_for_board_targets() {
-    let a = app(true)
-        .await
-        .expect("restored seed required")
-        .without_job_runner()
-        .await;
-    a.db()
-        .write(|tx| {
-            campfire_db::models::announcement::set_flag(tx, ALL_TALK, true)?;
-            tx.conn()
-                .execute("UPDATE rooms SET type='Rooms::Board' WHERE id=?", [HQ])?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let mut admin = a.sign_in(JASON).await;
-    let reply = admin
-        .write(json_body(
-            Method::POST,
-            &format!("/api/v1/rooms/{ALL_TALK}/announcement_follows"),
-            &json!({"targetRoomId":HQ}),
-        ))
-        .await;
-    assert_eq!(
-        reply.status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "{}",
-        reply.text()
-    );
-    let error = parse::<Value>(&reply);
-    assert_eq!(error["error"]["_tag"], "Validation");
-    assert_eq!(
-        error["error"]["fields"]["targetRoomId"],
-        json!(["must show plain timeline messages; boards are not supported"])
-    );
-    assert!(
-        error["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("boards are not supported")
-    );
-    assert!(
-        a.db()
-            .read(|conn| campfire_db::models::announcement::followers(conn, ALL_TALK))
-            .await
-            .unwrap()
-            .is_empty()
-    );
-}
-
 async fn replay_query_count(copies: bool) {
     use super::api_tests::{Sync, serve};
     use campfire_api_types as api;

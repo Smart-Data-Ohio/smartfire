@@ -1,6 +1,6 @@
 # Email to room
 
-Any chat room (direct and board rooms excluded) can have a secret forward-to address.
+Any non-direct chat room can have a secret forward-to address.
 Mail sent or forwarded there posts in the room. Mail posts as the matched
 active room member when the relay verifies a DKIM signature from the
 `From` domain (see [Sender verification](#sender-verification)). Other mail
@@ -12,7 +12,7 @@ Each room's address looks like
 `room-<random-token>@<configured domain>`. Anyone who can administer the
 room (an administrator, or its creator) creates or rotates it from the
 room's settings page; rotating retires the old address immediately.
-Direct and board rooms never have an address, and deleted rooms receive
+Direct rooms never have an address, and deleted rooms receive
 nothing.
 
 Keep the address private. Anyone who knows it can post mail to the room.

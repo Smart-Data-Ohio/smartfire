@@ -108,7 +108,6 @@ pub enum AgentCapability {
     ReadMessages,
     PostMessages,
     React,
-    ManageThreads,
     ExternalAction,
     Fizzy,
     DmAnyone,
@@ -177,7 +176,7 @@ pub struct AgentBudgetUsage {
 #[ts(export)]
 pub struct AgentManagement {
     pub activity_summary: AgentActivitySummary,
-    /// Messages, board posts and external actions, in that order.
+    /// Messages and external actions, in that order.
     pub budget_usage: Vec<AgentBudgetUsage>,
 }
 
@@ -262,11 +261,7 @@ pub enum AgentStepStatus {
     Failed,
 }
 
-/// One step an agent reports while it works (`AgentStep#payload`): shown under the agent's
-/// message as "Steps (n)" (`agent_steps/_steps.html`), or on a work thread it owns.
-///
-/// Steps belong to exactly one parent, a message or a work thread, and are never deleted
-/// except with it. So the client merges steps by `id`, keeping the copy with the later
+/// Steps are attached to agent messages. Merge by id and keep the latest
 /// `updatedAt` (on a tie, the later arrival). Changing a step doesn't touch its message's
 /// `updatedAt`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -274,10 +269,7 @@ pub enum AgentStepStatus {
 #[ts(export)]
 pub struct AgentStep {
     pub id: i64,
-    /// Set for a step on a message; `threadId` is `null` then.
-    pub message_id: Option<i64>,
-    /// Set for a step on a work thread; `messageId` is `null` then.
-    pub thread_id: Option<i64>,
+    pub message_id: i64,
     /// Up to 120 characters.
     pub name: String,
     pub status: AgentStepStatus,
@@ -294,22 +286,14 @@ pub struct AgentStep {
     pub updated_at: Timestamp,
 }
 
-/// The `agent.steps` event: a parent's steps changed (a step was added or updated). The JSON
-/// twin of `Agents::Steps#broadcast_parent`, which re-renders the message, or the thread's
-/// `agent_steps_channel_thread_<id>` list.
-///
-/// For a message, on its conversation topic (`room:<id>`, or `thread:<id>` for a reply); for a
-/// work thread, on `thread:<id>`. Carries every step of the parent in `(position, id)` order;
-/// the client merges them by `updatedAt` (see [`AgentStep`]).
+/// All steps for a message, on its room or reply thread topic, in position and id order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct AgentStepsChanged {
     pub room_id: i64,
-    /// The message parent; `null` for a thread's steps.
-    pub message_id: Option<i64>,
-    /// The thread parent, or the thread a message parent is a reply in; `null` for a message on
-    /// the room's root timeline.
+    pub message_id: i64,
+    /// The thread containing the message, if it is a reply.
     pub thread_id: Option<i64>,
     pub steps: Vec<AgentStep>,
 }
@@ -490,9 +474,6 @@ pub enum AgentLedgerEventType {
     ApprovalDecided,
     GithubActionCompleted,
     FizzyActionCompleted,
-    WorkAssigned,
-    WorkUnassigned,
-    WorkHandedOff,
     SlashCommand,
     /// The agent posted a message.
     Posted,
@@ -550,8 +531,8 @@ pub struct AgentLedgerEvent {
     pub room_id: Option<i64>,
     /// The viewer-relative room name; `null` when `roomId` is, when the room is gone, and when
     /// the viewer is neither an administrator nor a member of the room ("a room you're not in").
-    /// This membership gate also covers `detail`, `external.message`, `handoffSummary` and
-    /// `content`, and is **new**: the classic page shows the first three to the owner whatever
+    /// This membership gate also covers `detail`, `external.message` and
+    /// `content`, and is **new**: the classic page shows the first two to the owner whatever
     /// the room. Deleting a room clears `roomId` but keeps this gate: only administrators see
     /// that text. A missing room also gates types created both with and without rooms
     /// (`approval_decided`, `github_action_completed`), since deletion is indistinguishable.
@@ -573,11 +554,7 @@ pub struct AgentLedgerEvent {
     /// `githubActionCompleted` and `fizzyActionCompleted` entries that recorded a result;
     /// `null` otherwise.
     pub external: Option<AgentExternalResult>,
-    /// `workHandedOff` entries: the handoff's summary alone, without the classic row's
-    /// "Handoff: " prefix (the client labels it), cut to 140 characters (ending "..." when cut).
-    /// `null` otherwise, and when gated (see `roomName`).
-    pub handoff_summary: Option<String>,
-    /// The message's plain text, cut as `handoffSummary` is, only when the agent is a member of
+    /// The message's plain text, cut to 140 characters, only when the agent is a member of
     /// its room with `read_messages` there, the viewer is an administrator or a member of
     /// that room, and the entry's room gate permits it. `null` otherwise: "Content unavailable"
     /// (or no message at all).

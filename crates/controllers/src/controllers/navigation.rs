@@ -49,16 +49,14 @@ pub async fn page(c: &mut Ctx) -> Result {
             let bot = campfire_people::controllers::accounts::bots::find_active_bot(c, key).await?;
             campfire_people::controllers::accounts::bots::ensure_can_manage_bot(c, &bot).await?;
         }
-        "rooms/opens#new" | "rooms/closeds#new" | "rooms/boards#new" | "rooms/voices#new"
-        | "rooms/stages#new" => {
+        "rooms/opens#new" | "rooms/closeds#new" | "rooms/voices#new" | "rooms/stages#new" => {
             campfire_rooms::controllers::rooms::ensure_permission_to_create_rooms(c).await?;
         }
-        "rooms/opens#edit" | "rooms/closeds#edit" | "rooms/boards#edit" | "rooms/voices#edit"
-        | "rooms/stages#edit" | "rooms/directs#edit" => {
+        "rooms/opens#edit" | "rooms/closeds#edit" | "rooms/voices#edit" | "rooms/stages#edit"
+        | "rooms/directs#edit" => {
             use campfire_rooms::controllers::rooms::{self, Scope};
             let scope = match endpoint {
                 "rooms/opens#edit" | "rooms/closeds#edit" => Scope::WithoutDirects,
-                "rooms/boards#edit" => Scope::Boards,
                 "rooms/voices#edit" => Scope::Voices,
                 "rooms/stages#edit" => Scope::Stages,
                 _ => Scope::Directs,
@@ -91,22 +89,8 @@ pub async fn page(c: &mut Ctx) -> Result {
         "rooms/files#index" | "rooms/pins#index" => {
             concerns::set_room(c).await?;
         }
-        "rooms/board_automations#show" => {
-            campfire_rooms::controllers::rooms::board_automations::board(c).await?;
-        }
         "channel_threads#content" => {
             super::channel_threads::scope(c).await?;
-        }
-        "channel_threads#new" => {
-            let (_, room) = concerns::set_room(c).await?;
-            if room.deleted_at.is_some() || !room.board() {
-                return Ok(concerns::head(campfire_kit::StatusCode::NOT_FOUND));
-            }
-        }
-        "work_threads#new_handoff" => {
-            super::work_threads::scope(c, true).await?;
-            c.no_store();
-            c.set_header("pragma", "no-cache");
         }
         "accounts/slack_imports#show" | "accounts/slack_import_runs#index" => {
             concerns::ensure_can_administer(c)?;
@@ -326,7 +310,6 @@ pub async fn typed_room(c: &mut Ctx) -> Result {
     let scope = match endpoint {
         "rooms/opens#show" | "rooms/closeds#show" => Scope::WithoutDirects,
         "rooms/directs#show" => Scope::Directs,
-        "rooms/boards#show" => Scope::Boards,
         "rooms/voices#show" => Scope::Voices,
         "rooms/stages#show" => Scope::Stages,
         _ => return Err(Error::NotFound),

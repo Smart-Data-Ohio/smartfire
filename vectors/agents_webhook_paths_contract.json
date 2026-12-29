@@ -37,11 +37,6 @@
       "timestamp": "1772467200",
       "signature": "sha256=cd7732390035eece55d121e3f31e00473195632aeddabe371ad3568ce9f06929"
     },
-    "work": {
-      "body": "{\"agent\":{\"id\":773018776,\"name\":\"Bender Bot\",\"owner\":\"David\",\"delivery_id\":900191201},\"event_type\":\"work_assigned\",\"work\":{\"title\":\"Signed work\"}}",
-      "timestamp": "1772467200",
-      "signature": "sha256=38ad0e16bcdeb4c01acdfece11393fa77405550b04824578b940376cb4e34a32"
-    },
     "completion": {
       "body": "{\"agent\":{\"id\":773018776,\"name\":\"Bender Bot\",\"owner\":\"David\",\"delivery_id\":900191202},\"github_action\":{\"approval_id\":900191101,\"action\":\"github.comment\",\"status\":\"completed\"}}",
       "timestamp": "1772467200",

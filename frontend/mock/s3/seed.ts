@@ -4,7 +4,7 @@
  * handled, more than a page of read items), more than a page of saved items (in progress and
  * done, with reminders, some in threads and direct messages) and scheduled messages in every
  * state (upcoming, stranded, sent and dropped). It edits a few old messages into replies and
- * GitHub notifications, adds two work threads in #launch-planning and a channel the viewer left.
+ * GitHub notifications, adds two threads in #launch-planning and a channel the viewer left.
  * Deterministic and placed relative to `now`, on its own PRNG; the S1 and S2 data the earlier
  * tests pin stay as they were (#general's newest hundred messages and the scheduled message
  * there are untouched).
@@ -36,7 +36,6 @@ import {
   seededReplyId,
   THREAD_IDS,
 } from "../s2/seed.ts";
-import { seedBoards } from "../s6/seed.ts";
 import {
   BOT_ID,
   ROOM_IDS,
@@ -63,7 +62,7 @@ export const S3_ROOM_IDS = {
   offsite: 40,
 } as const;
 
-/** The work threads S3 adds in #launch-planning. */
+/** The threads S3 adds in #launch-planning. */
 export const S3_THREAD_IDS = {
   /** "Pricing page copy": assigned to the viewer, in progress. */
   pricingCopy: 5,
@@ -250,7 +249,7 @@ const SIGN_INS: readonly (readonly [string, number])[] = [
   ["Chrome on macOS", 6 * DAY],
 ];
 
-const WORK_THREADS: readonly {
+const LAUNCH_THREADS: readonly {
   readonly id: number;
   readonly parentIndex: number;
   readonly name: string;
@@ -292,7 +291,6 @@ export function buildWorld(now: number, seed: number): World {
   const world = buildS2World(now, seed);
 
   seedS3(world, now, createRandom(seed * 92_821 + 13));
-  seedBoards(world, now, seed);
 
   return world;
 }
@@ -331,9 +329,6 @@ function eventTime(ms: number): string {
 
   return `${part("month")} ${part("day")}, ${part("year")} at ${part("hour")}:${part("minute")} ${part("dayPeriod")} ${part("timeZoneName")}`;
 }
-
-/** One seeded work item: its type, source and forced state (`null` for one by age). */
-type WorkSeed = readonly [ActivityEventType, ActivitySource, ActivityState | null];
 
 /** Approvals still waiting stay unread; approved ones were handled; the rest go by age. */
 const APPROVAL_STATES: Readonly<Record<AgentApprovalStatus, ActivityState | null>> = {
@@ -498,11 +493,9 @@ export function seedS3(world: World, now: number, random: Random): void {
     mentionCount: 0,
   });
 
-  // --- the work threads in #launch-planning ---
+  // --- the threads in #launch-planning ---
 
-  const workThreads = new Map<number, ThreadRecord>();
-
-  for (const spec of WORK_THREADS) {
+  for (const spec of LAUNCH_THREADS) {
     const parent = rootAt(ROOM_IDS.launchPlanning, spec.parentIndex);
     const start = Date.parse(parent.createdAt);
 
@@ -550,7 +543,6 @@ export function seedS3(world: World, now: number, random: Random): void {
 
     world.threads.set(spec.id, thread);
     replace({ ...parent, thread: indicatorOf(thread) });
-    workThreads.set(spec.id, thread);
   }
 
   world.nextThreadId = Math.max(world.nextThreadId, S3_THREAD_IDS.ssoDocs + 1);
@@ -706,89 +698,6 @@ export function seedS3(world: World, now: number, random: Random): void {
   threadItem(THREAD_IDS.generalActive, "unread");
   threadItem(THREAD_IDS.generalClosed, "handled");
   threadItem(THREAD_IDS.generalLocked, "read");
-
-  // --- work: an assignment, status changes and an SLA nudge ---
-
-  const workSource = (
-    sourceType: "work_thread_event" | "board_sla_nudge",
-    sourceId: number,
-    thread: ThreadRecord,
-    actorId: number | null,
-    body: string,
-    at: number,
-  ): ActivitySource =>
-    sourceOf(
-      sourceType,
-      sourceId,
-      conversationTitle(names, thread.roomId, thread.id),
-      body,
-      at,
-      `/rooms/${thread.roomId}?thread=${thread.id}`,
-      { roomId: thread.roomId, threadId: thread.id, creatorId: actorId },
-    );
-
-  const pricing = workThreads.get(S3_THREAD_IDS.pricingCopy);
-  const sso = workThreads.get(S3_THREAD_IDS.ssoDocs);
-
-  if (pricing !== undefined && sso !== undefined) {
-    const pricingAt = Date.parse(pricing.createdAt);
-    const ssoAt = Date.parse(sso.createdAt);
-    const assignment = "Owner: unassigned → Riel St. Amand";
-    const handoff = "Status: In progress → In review and Owner: Riel St. Amand → Lucía Fernández";
-
-    const work: readonly WorkSeed[] = [
-      [
-        "work_assignment",
-        workSource("work_thread_event", 1, pricing, USER_IDS.maya, assignment, pricingAt),
-        "handled",
-      ],
-      [
-        "work_update",
-        workSource(
-          "work_thread_event",
-          2,
-          pricing,
-          USER_IDS.maya,
-          "Status: Planned → In progress",
-          pricingAt + 30 * MINUTE,
-        ),
-        null,
-      ],
-      [
-        "work_update",
-        workSource(
-          "work_thread_event",
-          3,
-          sso,
-          USER_IDS.jonah,
-          "Status: In progress → In review",
-          ssoAt,
-        ),
-        null,
-      ],
-      [
-        "work_sla",
-        workSource(
-          "board_sla_nudge",
-          1,
-          sso,
-          null,
-          "Sitting in In review for 3.5 hours",
-          now - 50 * MINUTE,
-        ),
-        "unread",
-      ],
-      [
-        "work_update",
-        workSource("work_thread_event", 4, pricing, USER_IDS.lucia, handoff, now - 9 * HOUR),
-        null,
-      ],
-    ];
-
-    for (const [eventType, source, state] of work) {
-      add(eventType, source, Date.parse(source.occurredAt), state);
-    }
-  }
 
   // --- calendar events ---
 

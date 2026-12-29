@@ -66,11 +66,11 @@ describe("/huddle's start_huddle", () => {
     expect(joins).toEqual([[20, "Town Hall", true]]);
   });
 
-  it("joins a board post's call, as classic's join endpoints allow", () => {
+  it("joins a thread's call, as classic's join endpoints allow", () => {
     const { joins, join } = recorder();
 
     mutations.loadSidebar(
-      sidebarFixture([sidebarRowFixture(30, "Roadmap", "board")]),
+      sidebarFixture([sidebarRowFixture(30, "Roadmap", "closed")]),
       sidebarRowClock(),
     );
 

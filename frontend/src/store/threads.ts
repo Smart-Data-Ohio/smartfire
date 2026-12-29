@@ -3,7 +3,6 @@ import type { ThreadDetail } from "../gen/ThreadDetail.ts";
 import type { ThreadIndicatorChanged } from "../gen/ThreadIndicatorChanged.ts";
 import type { ThreadList } from "../gen/ThreadList.ts";
 import { forgetActivityThread, markActivityStale } from "./activity.ts";
-import { boardThreadChanged, mergeSteps, removeBoardPost } from "./boards.ts";
 import { reconcileMessage } from "./cards.ts";
 import { conversationKey } from "./conversations.ts";
 import {
@@ -48,7 +47,6 @@ export function upsertThread(state: State, thread: Thread): State {
     return state;
   }
 
-  state = boardThreadChanged(state, thread);
   const threads = { ...state.threads, [thread.id]: thread };
   const list = state.roomThreads[thread.roomId];
 
@@ -193,32 +191,16 @@ function forgetThreadContent(state: State, threadId: number, roomId: number): St
   );
 }
 
-/** Out of the lists, the board and work; an open pane says `gone`; a tombstone keeps it out. */
 function dropThread(state: State, threadId: number, roomId: number, gone: string): State {
   const thread = state.threads[threadId];
   const { [threadId]: _gone, ...threads } = state.threads;
   const list = state.roomThreads[roomId];
   const parentId = thread?.parentMessageId ?? null;
   const parent = parentId === null ? undefined : state.messages[parentId];
-  const { [threadId]: _detail, ...details } = state.work.details;
-  const { [threadId]: _facts, ...heldFacts } = state.work.heldFacts;
-  const { [threadId]: _overlay, ...overlays } = state.work.overlays;
 
   return {
-    ...removeBoardPost(state, roomId, threadId),
+    ...state,
     ...tombstone(state, threadId),
-    work: {
-      ...state.work,
-      details,
-      heldFacts,
-      overlays,
-      lists: Object.fromEntries(
-        Object.entries(state.work.lists).map(([filter, list]) => [
-          filter,
-          { ...list, rows: list.rows.filter(({ thread }) => thread.id !== threadId) },
-        ]),
-      ),
-    },
     threads,
     // Only a pane someone opened says so; others aren't kept for every removal.
     threadPanes:
@@ -230,8 +212,6 @@ function dropThread(state: State, threadId: number, roomId: number, gone: string
               status: "error",
               error: gone,
               permissions: null,
-              work: null,
-              workFacts: null,
             },
           },
     roomThreads:
@@ -401,8 +381,6 @@ export function setThreadPaneLoading(state: State, threadId: number): State {
         status: "loading",
         error: null,
         permissions: pane?.permissions ?? null,
-        work: pane?.work ?? null,
-        workFacts: pane?.workFacts ?? null,
       },
     },
   };
@@ -425,8 +403,6 @@ export function setThreadPaneError(state: State, threadId: number, error: string
               ? THREAD_ACCESS_LOST
               : THREAD_DELETED,
         permissions: pane?.permissions ?? null,
-        work: pane?.work ?? null,
-        workFacts: pane?.workFacts ?? null,
       },
     },
   };
@@ -437,7 +413,6 @@ export function setThreadPaneError(state: State, threadId: number, error: string
  * membership, the parent and permissions. `since` is the `removalCount` when the request was
  * sent: a reply to a request sent after the thread's removal lifts it; an older one is dropped.
  * The membership goes in as `installMemberships` says for `read`, when the request was sent.
- * Agent steps merge with the ones held, by `updatedAt`, since `agent.steps` may be newer.
  */
 export function loadThreadDetail(
   state: State,
@@ -455,12 +430,6 @@ export function loadThreadDetail(
   const parent = detail.parentMessage;
   const held = parent === null ? undefined : state.messages[parent.id];
   const next = upsertThread(revived, detail.thread);
-  const heldWork = state.threadPanes[threadId]?.work;
-
-  const work =
-    detail.work === null || heldWork == null
-      ? detail.work
-      : { ...detail.work, steps: mergeSteps(heldWork.steps, detail.work.steps) };
 
   const kept = parent === null ? undefined : reconcileMessage(held, parent, true);
 
@@ -475,8 +444,6 @@ export function loadThreadDetail(
         status: "ready",
         error: null,
         permissions: detail.permissions,
-        work,
-        workFacts: detail.thread.work,
       },
     },
   };

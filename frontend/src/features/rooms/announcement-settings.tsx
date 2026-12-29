@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { AnnouncementFollow } from "../../gen/AnnouncementFollow.ts";
-import type { RoomKind } from "../../gen/RoomKind.ts";
 import { useAnnouncementRoom } from "../../store/announcements.ts";
 import { useStore } from "../../store/store.ts";
 import type { ActionError } from "../../sync/run.ts";
@@ -93,7 +92,6 @@ function FollowsState({
 
 interface AnnouncementSettingsProps {
   readonly roomId: number;
-  readonly kind: RoomKind;
   /** The creator or an administrator: they may change the flag and this room's follows. */
   readonly manage: boolean;
 }
@@ -102,11 +100,9 @@ interface AnnouncementSettingsProps {
  * Announcement rooms, in a room's settings. Its creator and administrators can make it one: then
  * its authors (and administrators) can publish a message, which copies it into every room that
  * follows it. Below, the announcement rooms this room follows: anyone in it can read the list; its
- * managers can follow one more (any announcement room they are in) or unfollow. A board can be an
- * announcement room but can't follow one: it shows posts, not timeline messages. Each change
- * saves as it's made.
+ * managers can follow or unfollow announcement rooms.
  */
-export function AnnouncementSettings({ roomId, kind, manage }: AnnouncementSettingsProps) {
+export function AnnouncementSettings({ roomId, manage }: AnnouncementSettingsProps) {
   const pickerId = useId();
   const mounted = useRef(true);
   // The switch shows the store's word only: sync, or this write's reply when nothing newer came.
@@ -118,7 +114,6 @@ export function AnnouncementSettings({ roomId, kind, manage }: AnnouncementSetti
   const [following, setFollowing] = useState(false);
   const [unfollowing, setUnfollowing] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const followable = kind !== "board";
 
   useEffect(() => {
     mounted.current = true;
@@ -259,15 +254,12 @@ export function AnnouncementSettings({ roomId, kind, manage }: AnnouncementSetti
 
   const busy = following || unfollowing !== null;
 
-  // Until the follows load, every list shows their state: a board, with no Following list, shows
-  // it under Followed by, so a failed read can be retried there too.
   const status =
     load.status === "ready" ? null : (
       <FollowsState load={load} onRetry={() => setAttempt((count) => count + 1)} />
     );
 
-  const followedBy =
-    manage && announcement && (load.status === "ready" ? load.followers.length > 0 : !followable);
+  const followedBy = manage && announcement && load.status === "ready" && load.followers.length > 0;
 
   return (
     <div className="room-integrations" data-room-integration="">
@@ -292,72 +284,70 @@ export function AnnouncementSettings({ roomId, kind, manage }: AnnouncementSetti
             : "Only the person who made this room and administrators can make it an announcement channel."}
         </p>
       )}
-      {followable ? (
-        <section className="room-subscribe" aria-label="Following">
-          <h3 className="room-subscribe-title">Following</h3>
-          <p className="room-integration-note">
-            Messages published in these announcement channels are copied here.
-          </p>
-          {status !== null ? (
-            status
-          ) : followed.length === 0 ? (
-            <p className="room-integration-note">Not following any announcement channels.</p>
+      <section className="room-subscribe" aria-label="Following">
+        <h3 className="room-subscribe-title">Following</h3>
+        <p className="room-integration-note">
+          Messages published in these announcement channels are copied here.
+        </p>
+        {status !== null ? (
+          status
+        ) : followed.length === 0 ? (
+          <p className="room-integration-note">Not following any announcement channels.</p>
+        ) : (
+          <ul className="room-follow-list">
+            {followed.map((each) => (
+              <FollowRow
+                key={each.sourceRoomId}
+                roomId={each.sourceRoomId}
+                removing={unfollowing === each.sourceRoomId}
+                disabled={busy}
+                onRemove={manage ? () => unfollow(each.sourceRoomId) : null}
+              />
+            ))}
+          </ul>
+        )}
+        {manage && load.status === "ready" ? (
+          options.length === 0 ? (
+            <p className="room-integration-note">
+              {followed.length === 0
+                ? "There are no announcement channels you're in to follow."
+                : "This channel follows every announcement channel you're in."}
+            </p>
           ) : (
-            <ul className="room-follow-list">
-              {followed.map((each) => (
-                <FollowRow
-                  key={each.sourceRoomId}
-                  roomId={each.sourceRoomId}
-                  removing={unfollowing === each.sourceRoomId}
-                  disabled={busy}
-                  onRemove={manage ? () => unfollow(each.sourceRoomId) : null}
-                />
-              ))}
-            </ul>
-          )}
-          {manage && load.status === "ready" ? (
-            options.length === 0 ? (
-              <p className="room-integration-note">
-                {followed.length === 0
-                  ? "There are no announcement channels you're in to follow."
-                  : "This channel follows every announcement channel you're in."}
-              </p>
-            ) : (
-              <div className="room-follow-picker">
-                <label className="visually-hidden" htmlFor={pickerId}>
-                  Announcement channel to follow
-                </label>
-                <select
-                  id={pickerId}
-                  className="input room-follow-select"
-                  value={choice}
-                  disabled={busy}
-                  onChange={(event) => {
-                    setPicked(event.target.value);
-                    setProblem(null);
-                  }}
-                >
-                  {options.map((option) => (
-                    <option key={option.id} value={`${option.id}`}>
-                      {option.name}
-                    </option>
-                  ))}
-                </select>
-                <Button
-                  variant="primary"
-                  icon="megaphone"
-                  disabled={busy}
-                  loading={following}
-                  loadingLabel="Following…"
-                  onClick={follow}
-                >
-                  Follow
-                </Button>
-              </div>
-            )
-          ) : null}
-        </section>
-      ) : null}
+            <div className="room-follow-picker">
+              <label className="visually-hidden" htmlFor={pickerId}>
+                Announcement channel to follow
+              </label>
+              <select
+                id={pickerId}
+                className="input room-follow-select"
+                value={choice}
+                disabled={busy}
+                onChange={(event) => {
+                  setPicked(event.target.value);
+                  setProblem(null);
+                }}
+              >
+                {options.map((option) => (
+                  <option key={option.id} value={`${option.id}`}>
+                    {option.name}
+                  </option>
+                ))}
+              </select>
+              <Button
+                variant="primary"
+                icon="megaphone"
+                disabled={busy}
+                loading={following}
+                loadingLabel="Following…"
+                onClick={follow}
+              >
+                Follow
+              </Button>
+            </div>
+          )
+        ) : null}
+      </section>
       {followedBy ? (
         <section className="room-subscribe" aria-label="Followed by">
           <h3 className="room-subscribe-title">Followed by</h3>

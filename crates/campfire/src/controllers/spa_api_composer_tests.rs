@@ -11,8 +11,8 @@ use crate::controllers::presenters::test_support::{ALL_TALK, DAVID, JASON, KEVIN
 /// threads 1, 2, 3 and 8.
 const DESIGNERS: i64 = 654632876;
 const THREAD: i64 = 1;
-/// A board thread, in another room.
-const BOARD_THREAD: i64 = 4;
+/// A thread, in another room.
+const OTHER_THREAD: i64 = 4;
 const JZ: i64 = 773523953;
 const MALLORY: i64 = 773523955;
 const DEPLOY_BOT: i64 = 773523956;
@@ -451,7 +451,7 @@ async fn slash_commands_list_the_built_ins() {
     for (kevins, path) in [
         (
             false,
-            format!("/api/v1/rooms/{DESIGNERS}/slash_commands?threadId={BOARD_THREAD}"),
+            format!("/api/v1/rooms/{DESIGNERS}/slash_commands?threadId={OTHER_THREAD}"),
         ),
         (
             false,
@@ -544,7 +544,7 @@ async fn running_slash_commands_answers_each_outcome() {
         .write(json_body(
             Method::POST,
             &path,
-            &json!({"text": "/me waves", "threadId": BOARD_THREAD}),
+            &json!({"text": "/me waves", "threadId": OTHER_THREAD}),
         ))
         .await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
@@ -761,7 +761,7 @@ async fn scheduled_messages_are_listed_changed_and_cancelled() {
         );
     }
     // A thread that isn't this room's, or doesn't exist, is a 404.
-    for thread in [BOARD_THREAD, 999_999] {
+    for thread in [OTHER_THREAD, 999_999] {
         let reply = david
             .write(json_body(
                 Method::POST,
@@ -1808,7 +1808,7 @@ async fn group_mention_check_counts_the_saved_audience_and_requires_posting_acce
         .write(json_body(
             Method::POST,
             &path,
-            &json!({"markdownSource":"@everyone","threadId":BOARD_THREAD}),
+            &json!({"markdownSource":"@everyone","threadId":OTHER_THREAD}),
         ))
         .await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);

@@ -1,19 +1,15 @@
-# Activity inbox and work threads
+# Activity inbox
 
-The sidebar has two workspace views: **Activity inbox** for your notifications and **Work threads** for trackable conversations.
-
-## Activity inbox
-
-New mentions, opted-in replies, followed-thread activity, and relevant work changes appear here. Existing channel and thread notification preferences still apply. Activity starts when this feature is installed; older conversations are not automatically turned into an unread backlog.
+New mentions, opted-in replies, and followed-thread activity appear here. Existing channel and thread notification preferences still apply. Activity starts when this feature is installed; older conversations are not automatically turned into an unread backlog.
 
 - **Unread**, **Read**, and **Handled** separate new items from things you have opened or finished attending to.
 - **Open** marks an item read and takes you to its message or thread.
 - **Mark handled** clears an item from the active inbox. **Clear handled** brings it back to the read view.
 - The sidebar badge shows the unread count. An open inbox updates when new activity arrives.
 
-Handling an inbox item does not complete a work thread or approve an external action. Access follows the source conversation: removing a member's access also removes that conversation's items from their inbox. Deleted sources are not shown.
+Handling an inbox item does not approve an external action. Access follows the source conversation: removing a member's access also removes that conversation's items from their inbox. Deleted sources are not shown.
 
-Event invitations, updates, cancellations, and reminders are additional sources; see [Native events](events.md). Agent approval requests land in each decider's inbox with Approve and Deny actions; see [AI agents](agents.md#approvals). GitHub review requests will follow as that integration is implemented.
+Event invitations, updates, cancellations, and reminders are additional sources; see [Native events](events.md). Agent approval requests land in each decider's inbox with Approve and Deny actions; see [AI agents](agents.md#approvals).
 
 ## Notification controls
 
@@ -28,7 +24,6 @@ The inbox honours each channel's notification setting. Suppression happens when 
 | Direct mentions, and PR review requests addressed to you | Yes | Yes | Yes | No |
 | Replies to you | Yes | Yes | No | No |
 | Followed-thread activity | Yes | Yes | No | No |
-| Work updates and assignments | Yes | Yes | No | No |
 | Event invitations, updates, cancellations, reminders | Yes | Yes | No | No |
 | Huddle invitations and missed calls | Yes | Yes | No | No |
 | Agent approval requests | Yes | Yes | Yes | Yes |
@@ -39,11 +34,10 @@ Push notifications already follow the same setting for messages, thread activity
 
 ### Per-integration switches
 
-Your profile's **Notifications** section holds five switches, all on by default. Turning one off stops only its inbox items; the underlying work stays where it is.
+Your profile's **Notifications** section holds four switches, all on by default. Turning one off stops only its inbox items; the underlying work stays where it is.
 
 - **GitHub review requests**: pull request review request items. The PR card in the channel is unaffected.
 - **Agent approval requests**: approval items. Every request stays on the approvals page, where you can still decide it.
-- **Agent work assignments**: work assigned by an agent. Human-driven assignments and status updates always record.
 - **Event reminders**: inbox reminders before events you are attending. Push reminders still go out.
 - **Huddle invitations**: incoming and missed huddle items. The incoming-call banner still rings.
 
@@ -51,45 +45,12 @@ Your profile's **Notifications** section holds five switches, all on by default.
 
 Bursts of related updates collapse into one item instead of many:
 
-- A new thread-activity or work-update item refreshes your existing unhandled item of the same kind for that thread — unread again, back at the top, and now describing the latest change — instead of adding a second row. Items of other kinds for the thread (a mention, a work assignment) are left alone. Handling the item starts fresh: the next update creates a new one.
+- A new thread activity item refreshes your existing unhandled item of the same kind for that thread — unread again, back at the top, and now describing the latest change — instead of adding a second row. Mentions stay separate. Handling the item starts fresh: the next update creates a new one.
 - One message produces at most one item per person, with the most specific type: a mention beats a reply, and a reply beats thread activity.
 
 ### Filters
 
-The state filter (**Unread**, **Read**, **Handled**) sits next to a type filter: **All**, **Mentions and replies**, **Threads and work**, **Events**, **Agents**, **GitHub**, **Huddles**. Both filters survive pagination and state changes, and the JSON index accepts the type as `?type=events`.
-
-## Work threads
-
-A work thread is a channel thread with a status and an optional owner. Turn on work tracking when a conversation has become something someone needs to finish, so it stays findable after the discussion quiets down. Ordinary threads continue to work as discussions.
-
-### Starting a work thread
-
-1. Open a channel and choose **Threads** in the channel header.
-2. Open an existing thread, or choose **New thread** to start one from scratch or from a message.
-3. In the thread, open **Manage** and choose **Track as work**. The thread starts as **Planned** and unassigned.
-4. Choose **Update work** to assign an owner from the channel's members and to change the status.
-
-The person who started the thread, the channel's creator, or an administrator can turn tracking on, turn it off, and assign an owner. **Manage** only appears for those people. The assigned owner can update the status but cannot reassign the work.
-
-The same steps also appear under **How to start a work thread** in the channel's **New thread** form, so there is no need to switch back to the Work threads page while starting a thread.
-
-### Tracking progress
-
-Work can be **Planned**, **In progress**, **Blocked**, or **Done**. **Complete work** sets the status to Done and **Reopen work** returns it to Planned. Ownership and status changes are recorded in the thread's **Work history**.
-
-Inside a channel, the thread browser's **Show** filter lists that channel's **Open work** and **Completed work**. **Stop tracking work** in **Manage** turns the thread back into an ordinary discussion and keeps its messages and history.
-
-Use **Work threads** in the sidebar to find open, completed, or all work across your accessible channels. Completing or reopening work preserves its messages. Discussion archival and work completion are separate: unfinished work remains discoverable even if the conversation is archived.
-
-Both the thread browser and **Work threads** show the most recent 200 threads first and load more as you scroll.
-
-A work thread can also be owned by an agent. The same people who assign a human — the person who started the thread, the channel's creator, or an administrator — pick an agent from the **Agents** group in **Update work**. An eligible agent is active, belongs to the channel, and may post there; suspending the agent or removing it from the channel leaves its assignment visible as unavailable, exactly like an inactive human owner. The agent learns about the assignment through its event feed, moves the work through statuses with an optional note, and its progress lands in Work history and the activity inbox like any owner's. Agent-owned threads show the agent's name with an `agent` badge, and the **Work threads** view filters to **Owned by agents**. See [AI agents](agents.md#work-threads).
-
-### Linked pull requests, events, and files
-
-A work thread can link GitHub pull requests, room events, and Google Drive files. Links appear as a **Linked** row in the thread header and in the Work list, and any room member can add them through the **Link** control or remove them again. A pull request link shows `owner/repo#number` with its state, an event link shows the title and time, and a Drive link upgrades to a preview chip for viewers whose own Google credentials can open the file, exactly as Drive links in messages do. Access follows the room for the link itself and each object's own rules for its content. Linking and unlinking never create activity inbox items. The event picker offers the room's next 100 events; **Offer later events too** adds the next 100.
-
-Boards are rooms whose top level is work threads instead of chat, with forced tracking, tags, and a pinned result; see [Agent boards](boards.md).
+The state filter (**Unread**, **Read**, **Handled**) sits next to a type filter: **All**, **Mentions and replies**, **Threads**, **Events**, **Agents**, **GitHub**, **Huddles**. Both filters survive pagination and state changes, and the JSON index accepts the type as `?type=events`.
 
 ## Huddles in direct messages
 

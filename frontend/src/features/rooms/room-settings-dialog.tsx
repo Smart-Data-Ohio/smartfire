@@ -11,7 +11,6 @@ import { type TabItem, Tabs, tabId } from "../../ui/tabs.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { Toggle } from "../../ui/toggle.tsx";
-import { BoardTagEditor } from "../boards/board-tag-editor.tsx";
 import { AnnouncementSettings } from "./announcement-settings.tsx";
 import { GithubSubscriptions } from "./github-subscriptions.tsx";
 import { InboundEmailSection } from "./inbound-email.tsx";
@@ -39,8 +38,6 @@ interface RoomSettingsDialogProps {
   readonly roomId: number;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  /** The tab to open on (a board's Tags, from its toolbar); General otherwise. */
-  readonly initialTab?: "tags" | undefined;
 }
 
 type Load =
@@ -51,14 +48,13 @@ type Load =
 /** A refetch of membership after subscribe or unsubscribe. Save waits until it succeeds. */
 type MemberSync = "idle" | "pending" | "error";
 
-type Tab = "general" | "members" | "tags" | "announcements" | "github" | "email" | "webhooks";
+type Tab = "general" | "members" | "announcements" | "github" | "email" | "webhooks";
 
 const NOUN = {
   open: "channel",
   closed: "channel",
   voice: "voice channel",
   stage: "stage",
-  board: "board",
 } as const satisfies Record<ManagedKind, string>;
 
 function withMembership(form: RoomForm, next: RoomForm): RoomForm {
@@ -108,11 +104,7 @@ function Pending({ load }: { readonly load: Load }) {
 /**
  * A room's settings (`/app/r/:id/settings`, the classic `rooms/<kind>/:id/edit` pages): its name
  * and icon, whether a text channel is private, who's in it (with stage roles), the voice bitrate
- * its calls target (for those who may change it), and Delete. A board
- * has the same name, icon and members, a way through to its automations, and (for those who may
- * edit it) its curated tags, which save as they change. Every room, including a board, can be made
- * an announcement room and subscribe GitHub repositories here; inbound email and incoming webhooks
- * are offered except on a board, and a board can't follow an announcement room.
+ * its calls target, and Delete.
  * The creator and administrators can change them; everyone else reads the room and is refused the
  * integrations (Webhooks isn't even offered to them, as the API refuses it). Nothing about the room
  * itself is written until "Save changes"; then the room's
@@ -122,7 +114,6 @@ export default function RoomSettingsDialog({
   roomId,
   open,
   onOpenChange,
-  initialTab,
 }: RoomSettingsDialogProps) {
   const navigate = useNavigate();
   const router = useRouter();
@@ -208,7 +199,7 @@ export default function RoomSettingsDialog({
     let live = true;
 
     setLoad({ status: "loading" });
-    setTab(initialTab ?? "general");
+    setTab("general");
     setProblem(null);
     setIconError(undefined);
     actions.rooms.editForm(roomId).then(
@@ -234,7 +225,6 @@ export default function RoomSettingsDialog({
     return () => {
       live = false;
     };
-    // oxlint-disable-next-line react/exhaustive-deps -- the tab only matters as it opens
   }, [roomId, open]);
 
   const form = load.status === "ready" ? load.form : null;
@@ -260,21 +250,13 @@ export default function RoomSettingsDialog({
     form !== null && savedKind !== "open" && leaveMemberCount !== null && leaveMemberCount <= 1;
 
   const members = hasMemberList(kind);
-  const emailable = kind !== "board";
-  const taggable = kind === "board" && form !== null && form.canSubmit;
   // The webhook API admits exactly who may submit this form: the creator and administrators.
-  // A board never takes webhook posts, so it doesn't offer them.
-  const hookable = kind !== "board" && form !== null && form.canSubmit;
+  const hookable = form !== null && form.canSubmit;
   // Like the integrations, only those who may change the room see its voice bitrate.
   const bitrateEditable = hasVoiceBitrate(kind) && form?.canSubmit === true;
 
   const shownTab: Tab =
-    (tab === "members" && !members) ||
-    (tab === "email" && !emailable) ||
-    (tab === "tags" && !taggable) ||
-    (tab === "webhooks" && !hookable)
-      ? "general"
-      : tab;
+    (tab === "members" && !members) || (tab === "webhooks" && !hookable) ? "general" : tab;
 
   const tabItems: TabItem[] = [{ value: "general", label: "General", icon: "settings" }];
 
@@ -282,17 +264,11 @@ export default function RoomSettingsDialog({
     tabItems.push({ value: "members", label: `Members · ${draft.userIds.length}`, icon: "users" });
   }
 
-  if (taggable) {
-    tabItems.push({ value: "tags", label: "Tags", icon: "hash" });
-  }
-
   tabItems.push({ value: "announcements", label: "Announcements", icon: "megaphone" });
 
   tabItems.push({ value: "github", label: "GitHub", icon: "code" });
 
-  if (emailable) {
-    tabItems.push({ value: "email", label: "Email", icon: "inbox" });
-  }
+  tabItems.push({ value: "email", label: "Email", icon: "inbox" });
 
   if (hookable) {
     tabItems.push({ value: "webhooks", label: "Webhooks", icon: "link" });
@@ -637,19 +613,6 @@ export default function RoomSettingsDialog({
             />
           </div>
         ) : null}
-        {kind === "board" && form.canSubmit ? (
-          <div className="room-privacy">
-            <Button
-              variant="secondary"
-              icon="settings"
-              onClick={() => {
-                void navigate({ to: "/r/$roomId/automations", params: { roomId } });
-              }}
-            >
-              Board automations
-            </Button>
-          </div>
-        ) : null}
         {readOnly ? (
           <p className="room-readonly-note">
             Only the person who made this {noun} and administrators can change it.
@@ -723,7 +686,6 @@ export default function RoomSettingsDialog({
           onValueChange={(value) => {
             if (
               value === "members" ||
-              value === "tags" ||
               value === "announcements" ||
               value === "github" ||
               value === "email" ||
@@ -756,9 +718,8 @@ export default function RoomSettingsDialog({
               readOnly={readOnly}
             />
           ) : null}
-          {shownTab === "tags" ? <BoardTagEditor roomId={roomId} /> : null}
           {shownTab === "announcements" ? (
-            <AnnouncementSettings roomId={roomId} kind={kind} manage={!readOnly} />
+            <AnnouncementSettings roomId={roomId} manage={!readOnly} />
           ) : null}
           {shownTab === "github" ? (
             <GithubSubscriptions roomId={roomId} onMembership={reconcileMembership} />

@@ -72,7 +72,6 @@ async fn preview_is_allowed_for_an_open_room_and_refused_otherwise() {
         RoomType::Direct,
         RoomType::Voice,
         RoomType::Stage,
-        RoomType::Board,
     ] {
         app.db()
             .write(move |tx| {

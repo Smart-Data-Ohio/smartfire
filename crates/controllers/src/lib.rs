@@ -28,7 +28,6 @@ pub mod controllers {
     pub mod slack;
     pub mod spa;
 
-    pub mod work_threads;
     pub mod workspace_icons;
 
     // The layers below, under the paths this code names them by.

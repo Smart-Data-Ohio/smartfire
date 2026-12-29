@@ -112,7 +112,7 @@ describe("accessDiff in the owner's DMs", () => {
     const diff = accessDiff(CONSENT, HELPER, {
       ...form,
       roomIds: [],
-      capabilities: ["read_messages", "post_messages", "manage_threads"],
+      capabilities: ["read_messages", "post_messages"],
     });
 
     expect(diff.directs).toEqual({ change: "abilities", gains: ["post messages"], loses: [] });

@@ -30,8 +30,6 @@ pub async fn index(c: &mut Ctx) -> Result {
             "all" => RoomThreads::All,
             "closed" => RoomThreads::Closed,
             "locked" => RoomThreads::Locked,
-            "work" | "working" => RoomThreads::Working,
-            "done" | "completed" => RoomThreads::Done,
             _ => RoomThreads::Active,
         };
         let (room_id, now) = (room.id, Timestamp::from_jiff(c.now()));
@@ -95,7 +93,7 @@ pub async fn show(c: &mut Ctx) -> Result {
         let base = c.url_for("");
         let payload = messages::present(c, move |p| {
             let parent = thread.parent_message_id.map(|id| Message::find(p.conn, id)).transpose()?;
-            Ok(json!({"thread": messages::payload::thread_details(p, &thread, &viewer, &base)?,
+            Ok(json!({"thread": messages::payload::thread(p, &thread, &viewer, &base)?,
                 "parent_message": parent.as_ref().map(|message| messages::payload::message(p, message, &viewer, &base)).transpose()?,
                 "messages": records.iter().map(|message| messages::payload::thread_message(p, message, &viewer, &base)).collect::<campfire_db::Result<Vec<_>>>()?}))
         }).await?;

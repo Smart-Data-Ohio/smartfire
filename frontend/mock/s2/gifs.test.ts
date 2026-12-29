@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { GifList as GifListWire } from "../../src/gen/GifList.ts";
 import type { MessageDTO } from "../../src/gen/MessageDTO.ts";
 import type { ThreadCreated } from "../../src/gen/ThreadCreated.ts";
-import type { ThreadDetail } from "../../src/gen/ThreadDetail.ts";
 import { GIF_BYTES, GIF_FIXTURES, GIF_STILL_BYTES } from "../fixtures/gifs.ts";
 import { createMockServer, SEED_IDS } from "../server.ts";
 import { expectStatus, get, harness, messageBody, send } from "./testing.ts";
@@ -152,30 +151,6 @@ describe("GIF picker API fixtures", () => {
     expect(
       (await send(server, "POST", path, body(parents[1]?.id ?? 0, "thread-gif-omitted"))).status,
     ).toBe(201);
-  });
-
-  it("keeps a GIF-only board brief and its retry", async () => {
-    const { server } = harness();
-    const path = `/api/v1/rooms/${SEED_IDS.boards.roomId}/posts`;
-
-    const body = {
-      name: "GIF brief",
-      status: "planned",
-      tags: [],
-      message: messageBody("board-gif", "", { gifSlug: "hello-wave" }),
-    };
-
-    const created = await expectStatus<ThreadDetail>(server, "POST", path, body, 201);
-
-    const page = await get<{ messages: MessageDTO[] }>(
-      server,
-      `/api/v1/threads/${created.thread.id}/messages`,
-    );
-
-    expect(page.messages[0]?.attachments?.[0]?.filename).toBe("Hello-Wave.gif");
-    const replay = await expectStatus<ThreadDetail>(server, "POST", path, body, 200);
-
-    expect(replay.thread.id).toBe(created.thread.id);
   });
 
   it("offers a feature-off world and validates search inputs", async () => {

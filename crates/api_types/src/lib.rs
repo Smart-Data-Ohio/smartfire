@@ -25,8 +25,6 @@ mod admin;
 mod agents;
 mod attachment;
 mod auth;
-mod board;
-mod board_automations;
 mod bots;
 mod oauth;
 pub use oauth::*;
@@ -78,7 +76,6 @@ mod sync;
 mod thread;
 mod user;
 mod webhooks;
-mod work;
 
 pub use auth::SudoGoogleStart;
 pub use auth::{
@@ -126,15 +123,6 @@ pub use agents::{
     DecideApproval, OutgoingText,
 };
 pub use attachment::{Attachment, AttachmentPreview, CreateUpload, DirectUpload};
-pub use board::{
-    BoardDigest, BoardListing, BoardOwnerOption, BoardPostForm, BoardStatusFilter, BoardTag,
-    BoardTagCatalog, BoardTagCount, CreateBoardPost, ReorderBoardTags, SaveBoardTag,
-    UpdateBoardTagPolicy,
-};
-pub use board_automations::{
-    BoardAutomations, BoardAutomationsChanged, BoardSlaTimer, BoardSlaTimerInput, BoardTagRule,
-    CreateBoardTagRule, UpdateBoardSlaTimers,
-};
 pub use bots::{
     Bot, BotAgent, BotChange, BotGithub, BotIcon, BotKey, BotList, BotRemoved, BotRoom, BotSummary,
     ConnectGithub, CreateBot, CreateCredential, CreateGrant, CreateWorkspaceAgent, Credential,
@@ -219,7 +207,6 @@ pub use saved::{SavedFilter, SavedItemList, UpdateSavedItem};
 pub use search::{
     RecentSearch, RecentSearchList, RecordSearch, SearchChip, SearchFilters, SearchMedia,
     SearchOperator, SearchResults, SearchSection, SearchSectionKind, SearchSectionRow, SearchSort,
-    WorkStatus,
 };
 pub use settings::{
     AccountSettings, AppearancePreferences, AppearanceSettings, BackupCodes, CallSettings,
@@ -270,12 +257,6 @@ pub use webhooks::{
     ExecuteWebhook, MessageWebhook, UpdateChannelWebhook, WebhookEmbed, WebhookEmbedField,
     WebhookEmbedFooter,
 };
-pub use work::{
-    CreateWorkHandoff, CreateWorkLink, UpdateWork, WorkDetail, WorkFacts, WorkFilter,
-    WorkHandoffReceiver, WorkHistoryEntry, WorkHistoryHandoff, WorkHistoryKind, WorkLink,
-    WorkLinkEventCandidate, WorkLinkForm, WorkLinkKind, WorkList, WorkListRow, WorkOwnerCandidate,
-    WorkOwnerSnapshot, WorkPullRequestState,
-};
 
 /// A UTC instant as Rails' JSON encodes it: RFC 3339 with millisecond precision and a `Z`
 /// suffix, e.g. `"2026-09-26T12:26:46.848Z"` (what `json_time` produces across the app).
@@ -306,7 +287,5 @@ mod tests_s7_slack;
 #[cfg(test)]
 mod tests_sticker;
 
-#[cfg(test)]
-mod tests_s6;
 #[cfg(test)]
 mod tests_s7_people;

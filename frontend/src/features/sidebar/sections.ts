@@ -12,7 +12,6 @@ export type SidebarSectionKind =
   | "category"
   | "shared"
   | "channels"
-  | "boards"
   | "voice"
   | "direct";
 
@@ -20,7 +19,6 @@ export type SidebarSectionKind =
 const HOME_SECTIONS = {
   open: "channels",
   closed: "channels",
-  board: "boards",
   voice: "voice",
   stage: "voice",
   direct: "direct",
@@ -36,7 +34,7 @@ export function homeSection(row: Pick<SidebarRow, "room">): HomeSectionKind {
 export interface SidebarSection {
   /**
    * Stable across renders: "favorites", "category-3" (yours), "shared-4" (the workspace's),
-   * "channels", "boards", "voice", "direct".
+   * "channels", "voice", "direct".
    */
   readonly key: string;
   readonly kind: SidebarSectionKind;
@@ -81,15 +79,14 @@ function builtIn(
 /** Each home section's title. */
 export const HOME_TITLES = {
   channels: "Channels",
-  boards: "Boards",
   voice: "Voice",
   direct: "Direct messages",
 } as const satisfies Record<HomeSectionKind, string>;
 
 /** The home sections in the order the sidebar shows them. */
-export const HOME_ORDER: readonly HomeSectionKind[] = ["channels", "boards", "voice", "direct"];
+export const HOME_ORDER: readonly HomeSectionKind[] = ["channels", "voice", "direct"];
 
-/** A home section with nothing in it, as a drag shows Boards or Voice when hidden for that. */
+/** A home section with nothing in it, as a drag shows Voice when hidden for that. */
 export function emptyHomeSection(kind: HomeSectionKind): SidebarSection {
   return builtIn(kind, HOME_TITLES[kind], []);
 }
@@ -122,11 +119,11 @@ function sharedSection(category: WorkspaceCategory, rows: readonly SidebarRow[])
  * Groups the sidebar. Personal organisation comes first and wins: Favourites by position, then
  * every user category (empty ones too, so there is somewhere to drop). Every other room follows
  * the workspace's shared layout: the shared categories in the administrators' order, each room in
- * its shared position, then Channels, Boards and Voice for the rooms in no shared category (in
+ * its shared position, then Channels, and Voice for the rooms in no shared category (in
  * their shared order too, rooms never organized after the rest by name), and Direct messages
  * newest first after your note-to-self. A shared category with nothing left to show is dropped, except for administrators
  * (a drag shows the dragged room's own again: `dragSections` in organize-model.ts).
- * Pending organising changes are drawn in, and invisible rooms stay out. Empty Favourites, Boards
+ * Pending organising changes are drawn in, and invisible rooms stay out. Empty Favourites
  * and Voice are dropped (a drag shows them again where the dragged room can land); Channels and
  * Direct messages always show (they hold the "add" affordances).
  */
@@ -146,7 +143,6 @@ export function sidebarSections(
 
   const homes: Record<HomeSectionKind, SidebarRow[]> = {
     channels: [],
-    boards: [],
     voice: [],
     direct: [],
   };
@@ -191,7 +187,6 @@ export function sidebarSections(
 
   favorites.sort(byFavoritePosition);
   homes.channels.sort(bySharedPosition);
-  homes.boards.sort(bySharedPosition);
   homes.voice.sort(bySharedPosition);
   const self = (row: SidebarRow) => Number(isNoteToSelf(row));
 
@@ -218,10 +213,6 @@ export function sidebarSections(
   }
 
   sections.push(builtIn("channels", HOME_TITLES.channels, homes.channels));
-
-  if (homes.boards.length > 0) {
-    sections.push(builtIn("boards", HOME_TITLES.boards, homes.boards));
-  }
 
   if (homes.voice.length > 0) {
     sections.push(builtIn("voice", HOME_TITLES.voice, homes.voice));

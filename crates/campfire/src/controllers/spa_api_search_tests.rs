@@ -11,7 +11,6 @@ use crate::controllers::presenters::test_support::{
 };
 
 const DESIGNERS: i64 = 654632876;
-const THREAD: i64 = 1;
 
 async fn post(b: &mut Browser<'_>, room_id: i64, n: usize, source: &str) -> api::MessageDTO {
     let body = json!({"clientMessageId": format!("0199b3c4-search-{n}"), "markdownSource": source, "replyToMessageId": null, "replyNotifyAuthor": null});
@@ -177,54 +176,6 @@ async fn search_finds_pages_and_chips() {
 }
 
 #[tokio::test]
-async fn the_first_page_lists_matching_work_threads() {
-    let Some(a) = app(true).await else { return };
-    let mut david = a.sign_in(DAVID).await;
-    a.db()
-        .write(|tx| {
-            tx.conn().execute(
-                "UPDATE channel_threads SET work_status = 'in_progress' WHERE id = ?",
-                [THREAD],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let results: api::SearchResults = parse(&david.send(get("/api/v1/search?q=launch")).await);
-    let work = results
-        .sections
-        .iter()
-        .find(|section| section.kind == api::SearchSectionKind::WorkThreads)
-        .expect("the work threads section");
-    let row = work.rows.iter().find(|row| row.id == THREAD).unwrap();
-    assert_eq!(
-        (
-            row.room_id,
-            row.room_kind,
-            row.title.as_str(),
-            row.work_status,
-            row.cancelled
-        ),
-        (
-            DESIGNERS,
-            api::RoomKind::Closed,
-            "Launch review",
-            Some(api::WorkStatus::InProgress),
-            false
-        )
-    );
-    assert!(
-        results
-            .conversations
-            .iter()
-            .any(|name| (name.room_id, name.thread_id) == (DESIGNERS, Some(THREAD)))
-    );
-    // Operators alone have no sections.
-    let results: api::SearchResults = parse(&david.send(get("/api/v1/search?q=is:thread")).await);
-    assert!(results.sections.is_empty());
-}
-
-#[tokio::test]
 async fn recent_searches_record_move_up_and_clear() {
     let Some(a) = app(true).await else { return };
     let mut david = a.sign_in(DAVID).await;
@@ -319,29 +270,9 @@ async fn search_keeps_to_the_viewers_rooms() {
         assert!(search(&mut david, q).await.messages.is_empty(), "{q}");
     }
 
-    // A room Kevin left: his own message there is gone from his results, and so is its work
-    // thread from the sections, while David still finds both.
+    // Kevin loses access to his own message when he leaves the room.
     let left = post(&mut kevin, DESIGNERS, 3, "needleleft launch").await;
-    a.db()
-        .write(|tx| {
-            tx.conn().execute(
-                "UPDATE channel_threads SET work_status = 'in_progress' WHERE id = ?",
-                [THREAD],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let work_rows = |results: &api::SearchResults| {
-        results
-            .sections
-            .iter()
-            .filter(|section| section.kind == api::SearchSectionKind::WorkThreads)
-            .flat_map(|section| section.rows.iter().map(|row| row.id))
-            .collect::<Vec<_>>()
-    };
     assert_eq!(ids(&search(&mut kevin, "needleleft").await), [left.id]);
-    assert!(work_rows(&search(&mut kevin, "launch").await).contains(&THREAD));
     a.db()
         .write(|tx| {
             campfire_db::Membership::find_by_room_and_user(tx.conn(), DESIGNERS, KEVIN)?
@@ -351,9 +282,7 @@ async fn search_keeps_to_the_viewers_rooms() {
         .await
         .unwrap();
     assert!(search(&mut kevin, "needleleft").await.messages.is_empty());
-    assert!(!work_rows(&search(&mut kevin, "launch").await).contains(&THREAD));
     assert_eq!(ids(&search(&mut david, "needleleft").await), [left.id]);
-    assert!(work_rows(&search(&mut david, "launch").await).contains(&THREAD));
 
     // An event in a room Kevin isn't in.
     let event: i64 = a

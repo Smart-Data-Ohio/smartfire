@@ -290,7 +290,7 @@ export const update = Effect.fn("threads.update")(function* (threadId: number, b
   );
 });
 
-/** Deletes it on the server; its `thread.removed` takes it out of the store and the board. */
+/** Deletes it on the server; its `thread.removed` takes it out of the store. */
 export const remove = Effect.fn("threads.remove")(function* (threadId: number) {
   yield* api.deleteThread(threadId);
 });

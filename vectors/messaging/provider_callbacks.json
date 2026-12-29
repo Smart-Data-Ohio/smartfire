@@ -5,7 +5,6 @@
       {
         "id": 935962058,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-loading",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -30,7 +29,6 @@
       {
         "id": 935962059,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-open",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -55,7 +53,6 @@
       {
         "id": 935962060,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-merged",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -80,7 +77,6 @@
       {
         "id": 935962061,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-closed",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -105,7 +101,6 @@
       {
         "id": 935962062,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-draft",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -130,7 +125,6 @@
       {
         "id": 935962063,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-error",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -155,7 +149,6 @@
       {
         "id": 935962064,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-thread",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -180,7 +173,6 @@
       {
         "id": 935962065,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-reply",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -205,7 +197,6 @@
       {
         "id": 935962066,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-invalid_display",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -230,7 +221,6 @@
       {
         "id": 935962067,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-private",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -255,7 +245,6 @@
       {
         "id": 935962068,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-unknown",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -280,7 +269,6 @@
       {
         "id": 935962069,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-generic_title",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -305,7 +293,6 @@
       {
         "id": 935962070,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-generic_description",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -330,7 +317,6 @@
       {
         "id": 935962071,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-generic_image_only",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -355,7 +341,6 @@
       {
         "id": 935962072,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-linkedin_player",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -380,7 +365,6 @@
       {
         "id": 935962073,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-linkedin_posts",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -405,7 +389,6 @@
       {
         "id": 935962074,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-linkedin_chip",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -430,7 +413,6 @@
       {
         "id": 935962075,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "provider-suppressed",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -996,15 +978,8 @@
         "messages_count": 0,
         "name": "PR discussion",
         "parent_message_id": null,
-        "result_markdown": null,
-        "result_updated_at": null,
-        "result_updated_by_id": null,
         "room_id": 699448326,
-        "run_url": null,
-        "updated_at": "2026-03-02 16:00:00",
-        "work_owner_id": null,
-        "work_status": null,
-        "work_status_changed_at": null
+        "updated_at": "2026-03-02 16:00:00"
       },
       {
         "id": 10,
@@ -1017,15 +992,8 @@
         "messages_count": 0,
         "name": "PR discussion",
         "parent_message_id": null,
-        "result_markdown": null,
-        "result_updated_at": null,
-        "result_updated_by_id": null,
         "room_id": 699448326,
-        "run_url": null,
-        "updated_at": "2026-03-02 16:00:00",
-        "work_owner_id": null,
-        "work_status": null,
-        "work_status_changed_at": null
+        "updated_at": "2026-03-02 16:00:00"
       }
     ],
     "github_pull_request_threads": [

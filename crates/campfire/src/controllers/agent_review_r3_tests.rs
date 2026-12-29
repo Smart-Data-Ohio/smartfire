@@ -11,7 +11,7 @@ const THREAD: i64 = 1900700030;
 pub(super) async fn closed_thread() -> TestApp {
     let app = setup().await.without_job_runner().await;
     app.db().write(|tx| {
-        tx.conn().execute_batch("UPDATE agents SET owner_id=127326141,daily_message_cap=NULL WHERE id=773018776; INSERT INTO channel_threads(id,name,room_id,creator_id,work_owner_id,work_status,closed_at,last_activity_at,created_at,updated_at) VALUES(1900700030,'Review',486777696,394959859,394959859,'in_progress','2026-03-01 16:00:00','2026-03-01 16:00:00','2026-03-01 16:00:00','2026-03-01 16:00:00'); DELETE FROM background_jobs;")?;
+        tx.conn().execute_batch("UPDATE agents SET owner_id=127326141,daily_message_cap=NULL WHERE id=773018776; INSERT INTO channel_threads(id,name,room_id,creator_id,closed_at,last_activity_at,created_at,updated_at) VALUES(1900700030,'Review',486777696,394959859,'2026-03-01 16:00:00','2026-03-01 16:00:00','2026-03-01 16:00:00','2026-03-01 16:00:00'); DELETE FROM background_jobs;")?;
         Ok(())
     }).await.unwrap();
     app

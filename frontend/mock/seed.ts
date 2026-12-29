@@ -1,6 +1,3 @@
-import type { BoardDigest } from "../src/gen/BoardDigest.ts";
-import type { BoardSlaTimer } from "../src/gen/BoardSlaTimer.ts";
-import type { BoardTagRule } from "../src/gen/BoardTagRule.ts";
 /**
  * The mock workspace: people, rooms, the viewer's memberships and a realistic message history,
  * all generated from a seed and placed relative to `now`, so day dividers and "5 minutes ago"
@@ -30,8 +27,6 @@ import { type Mentionable, mentionsUser, renderMarkdown } from "./markdown.ts";
 import type { Random } from "./random.ts";
 import { emptyS2World, type S2World } from "./s2/model.ts";
 import { emptyS3World, type S3World } from "./s3/model.ts";
-import type { BoardTagState } from "./s6/board-tags.ts";
-import type { WorkLinkEvent } from "./s6/work-links.ts";
 
 const MINUTE = 60_000;
 
@@ -125,14 +120,6 @@ export function seededMessageId(roomId: number, index: number): number {
 
 /** A room as the mock keeps it: the DTO plus what the viewer's sidebar row and detail need. */
 export interface RoomRecord {
-  boardDigest?: BoardDigest | null;
-  boardAutomations?: {
-    tagRules: BoardTagRule[];
-    slaTimers: BoardSlaTimer[];
-    nextTagRuleId: number;
-  };
-  /** The board's curated tags and tag policy (`board_tags`, `rooms.tags_required`). */
-  boardTags?: BoardTagState;
   room: Room;
   /** Everyone in the room, in membership order (oldest first), viewer included. */
   memberIds: number[];
@@ -156,8 +143,6 @@ export function inSidebar(record: RoomRecord): boolean {
 
 /** Everything the mock knows. Mutated in place by the server. */
 export interface World extends S2World, S3World {
-  readonly workLinkEvents: Map<number, WorkLinkEvent>;
-  nextWorkLinkId: number;
   readonly users: Map<number, User>;
   readonly presence: Map<number, UserPresence>;
   readonly rooms: Map<number, RoomRecord>;
@@ -878,8 +863,6 @@ export function seedWorld(now: number, random: Random): World {
   return {
     ...emptyS2World(),
     ...emptyS3World(),
-    workLinkEvents: new Map(),
-    nextWorkLinkId: 90004,
     users,
     presence: seedPresence(),
     rooms,

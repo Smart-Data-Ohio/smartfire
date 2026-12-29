@@ -19,9 +19,8 @@ use campfire_app::integrations::twitter::post::Post;
 use campfire_db::models::calendar_event::attendance::RESPONSES;
 use campfire_db::models::poll::{LABEL_LIMIT, MAX_OPTIONS, MIN_OPTIONS};
 use campfire_db::{
-    CachedStatements,
-    CalendarEvent, ChannelThread, Connection, Message, NewMessage, NewPoll, Poll, Room, Timestamp,
-    User, message_quote,
+    CachedStatements, CalendarEvent, ChannelThread, Connection, Message, NewMessage, NewPoll, Poll,
+    Room, Timestamp, User, message_quote,
 };
 use campfire_kit::{Ctx, Error, Result, StatusCode};
 use campfire_messages::controllers::message_features as features;
@@ -1028,8 +1027,7 @@ async fn post_poll(c: &mut Ctx) -> Result {
                     if thread.room_id != room_id {
                         return Ok(Err(not_found()));
                     }
-                    if thread.status_in_room(&posted_room, tx.now())
-                        != campfire_db::channel_thread::ThreadStatus::Active
+                    if thread.status(tx.now()) != campfire_db::channel_thread::ThreadStatus::Active
                     {
                         return Ok(Err(api::ApiError::Forbidden {
                             message: "This thread is closed or locked".into(),

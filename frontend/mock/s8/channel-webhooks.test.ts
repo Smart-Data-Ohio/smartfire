@@ -6,7 +6,7 @@ import type { MessageDTO } from "../../src/gen/MessageDTO.ts";
 import { errorOf, expectStatus, get, harness, send } from "../s2/testing.ts";
 import { SEED_IDS } from "../server.ts";
 
-const { rooms, boards } = SEED_IDS;
+const { rooms } = SEED_IDS;
 
 describe("channel webhook mock", () => {
   it("creates, renames, tests, regenerates and deletes, showing the token only when issued", async () => {
@@ -65,21 +65,8 @@ describe("channel webhook mock", () => {
     expect((await send(server, "DELETE", hook)).status).toBe(404);
   });
 
-  it("refuses a board's test post, a direct room, and anyone who can't manage the room", async () => {
+  it("refuses a direct room and anyone who can't manage the room", async () => {
     const { server } = harness();
-    const board = `/api/v1/rooms/${boards.roomId}/webhooks`;
-
-    const created = await expectStatus<ChannelWebhookCredential>(
-      server,
-      "POST",
-      board,
-      { name: "Board hook", avatarSignedId: null },
-      201,
-    );
-
-    const refusedPost = await send(server, "POST", `${board}/${created.webhook.id}/test`);
-
-    expect(refusedPost.status).toBe(422);
     expect((await send(server, "GET", `/api/v1/rooms/${rooms.dmMaya}/webhooks`)).status).toBe(404);
 
     await send(server, "POST", "/__mock/viewer-role", { role: "member" });

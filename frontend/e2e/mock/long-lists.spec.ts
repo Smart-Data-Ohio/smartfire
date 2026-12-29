@@ -1,9 +1,7 @@
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { MESSAGE_IDS } from "../../mock/s2/seed.ts";
-import { S4_WORK_IDS } from "../../mock/s4/seed.ts";
 import { DESKTOP, expect, openHeaderTool, PHONE, ROOM_IDS, SHOTS, shot, test } from "./support.ts";
 
-/** More than a page of every list: threads and work (200), events (100), the picker's (50). */
 const COUNT = 230;
 
 const GENERAL = ROOM_IDS.general;
@@ -43,18 +41,6 @@ for (const [layout, viewport] of [
     test.beforeEach(async ({ page, request }) => {
       await page.setViewportSize(viewport);
       await addRows(request);
-    });
-
-    test("the work list loads more as it's scrolled", async ({ page }) => {
-      await open(page, "work");
-      await expect(page.getByText("Numbered thread 1", { exact: true })).toBeVisible();
-
-      const last = page.getByText(`Numbered thread ${COUNT}`, { exact: true });
-
-      await expect(last).toHaveCount(0);
-      await scrollTo(page.locator(".page-list-scroll"), last);
-
-      if (SHOTS) await shot(page, "long-work", "light");
     });
 
     test("the Threads pane loads more on Active and Following", async ({ page }) => {
@@ -120,27 +106,6 @@ for (const [layout, viewport] of [
       await dialog.getByRole("checkbox", { name: `Numbered thread ${COUNT}` }).check();
       await dialog.getByRole("button", { name: "Forward", exact: true }).click();
       await expect(dialog.getByText("Forwarded")).toBeVisible();
-    });
-
-    test("the work-link picker offers later events on request", async ({ page }) => {
-      await open(page, `t/${S4_WORK_IDS.agentOwned}/links`);
-      await page.getByRole("tab", { name: "Event" }).click();
-
-      const later = page.getByRole("option", { name: /Numbered event 101 / });
-      const more = page.getByRole("button", { name: "Offer later events too" });
-
-      await expect(page.getByRole("option", { name: /Numbered event 1 / })).toBeAttached();
-      await expect(later).toHaveCount(0);
-
-      if (SHOTS) await shot(page, "long-link-events", "light");
-
-      await more.click();
-      await expect(later).toBeAttached();
-      await more.click();
-      await expect(
-        page.getByRole("option", { name: new RegExp(`Numbered event ${COUNT} `) }),
-      ).toBeAttached();
-      await expect(more).toHaveCount(0);
     });
   });
 }

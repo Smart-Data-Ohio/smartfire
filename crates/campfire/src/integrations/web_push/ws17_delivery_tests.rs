@@ -295,7 +295,7 @@ async fn mention_edits_add_remove_readd_push_recipient_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ws17_durable_event_board_and_huddle_jobs_decrypt_complete_rails_json() {
+async fn ws17_durable_event_and_huddle_jobs_decrypt_complete_rails_json() {
     let test = TestApp::boot_frozen()
         .await
         .expect("WS17 requires seeded app tests");
@@ -317,7 +317,6 @@ async fn ws17_durable_event_board_and_huddle_jobs_decrypt_complete_rails_json() 
         "event_starting_now",
         "event_recently_started",
         "event_stale",
-        "board_nudge",
         "invitation_baseline",
         "join_baseline",
     ] {
@@ -340,9 +339,6 @@ async fn ws17_durable_event_board_and_huddle_jobs_decrypt_complete_rails_json() 
             match row_for_job["kind"].as_str().unwrap() {
                 "event" => tx.emit_after_commit(Event::job(&EventReminderJob {
                     event_id: row_for_job["event_id"].as_i64().unwrap(),
-                })),
-                "board" => tx.emit_after_commit(Event::job(&BoardNudgeJob {
-                    nudge_id: row_for_job["nudge_id"].as_i64().unwrap(),
                 })),
                 kind => {
                     let payload: PushPayload =
@@ -382,7 +378,6 @@ async fn ws17_durable_event_board_and_huddle_jobs_decrypt_complete_rails_json() 
             &pool,
             &[
                 "Event::ReminderPushJob",
-                "BoardAutomations::NudgePushJob",
                 "Huddle::InvitationDeliveryJob",
                 "Huddle::JoinDeliveryJob",
             ],

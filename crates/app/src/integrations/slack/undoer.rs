@@ -477,10 +477,6 @@ impl Undo<'_> {
             "events",
             "scheduled_messages",
             "github_repository_subscriptions",
-            "board_tag_assignments",
-            "board_sla_rules",
-            "board_sla_nudges",
-            "board_stale_digests",
             "agent_slash_commands",
         ] {
             if tx.conn().query_row(

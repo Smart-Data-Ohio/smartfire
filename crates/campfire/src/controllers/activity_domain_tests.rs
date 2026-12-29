@@ -198,7 +198,7 @@ fn insert_row(
 }
 
 #[tokio::test]
-async fn ws12_activity_all_eleven_sources_and_live_agent_access_match_rails() {
+async fn ws12_activity_sources_and_live_agent_access_match_rails() {
     let t = ModelDb::boot().await;
     let matrix = vectors()["matrix"].clone();
     let setup = matrix.clone();

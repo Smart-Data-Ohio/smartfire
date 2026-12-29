@@ -37,7 +37,6 @@ import { lookupIcon } from "../s2/emoji.ts";
 import { iso, touched } from "../s2/model.ts";
 import { BOT_ID, ROOM_IDS, rowTimestamp, touchedRow, USER_IDS, VIEWER_ID } from "../seed.ts";
 import { validation } from "./http.ts";
-import { workStateOf } from "./work-state.ts";
 
 const MINUTE = 60_000;
 
@@ -143,7 +142,6 @@ const SEEDS: readonly AgentSeed[] = [
     grants: [],
     budget: [
       { cap: "messages", used: 38, limit: 200 },
-      { cap: "board_posts", used: 4, limit: 5 },
       { cap: "external_actions", used: 3, limit: null },
     ],
     activity: [64, 51, 38, 3],
@@ -182,7 +180,6 @@ const SEEDS: readonly AgentSeed[] = [
     ],
     budget: [
       { cap: "messages", used: 12, limit: 50 },
-      { cap: "board_posts", used: 0, limit: null },
       { cap: "external_actions", used: 9, limit: 10 },
     ],
     activity: [22, 22, 6, 0],
@@ -209,7 +206,6 @@ const SEEDS: readonly AgentSeed[] = [
     grants: [],
     budget: [
       { cap: "messages", used: 0, limit: 20 },
-      { cap: "board_posts", used: 0, limit: null },
       { cap: "external_actions", used: 0, limit: null },
     ],
     activity: [3, 0, 0, 3],
@@ -236,7 +232,6 @@ const SEEDS: readonly AgentSeed[] = [
     grants: [],
     budget: [
       { cap: "messages", used: 0, limit: 40 },
-      { cap: "board_posts", used: 0, limit: 5 },
       { cap: "external_actions", used: 0, limit: 0 },
     ],
     activity: [0, 0, 0, 7],
@@ -262,13 +257,11 @@ const SEEDS: readonly AgentSeed[] = [
     hiddenRoomCount: 0,
     grants: [
       ["external_action", null],
-      ["manage_threads", ROOM_IDS.engineering],
       ["post_messages", ROOM_IDS.engineering],
       ["post_messages", ROOM_IDS.launchPlanning],
     ],
     budget: [
       { cap: "messages", used: 9, limit: 100 },
-      { cap: "board_posts", used: 1, limit: 10 },
       { cap: "external_actions", used: 2, limit: 5 },
     ],
     activity: [17, 15, 9, 1],
@@ -289,7 +282,7 @@ function seededBot(seed: AgentSeed, user: User, grantedBy: string): BotRecord {
   const limit = (cap: AgentBudgetUsage["cap"]) =>
     seed.budget.find((entry) => entry.cap === cap)?.limit ?? null;
 
-  agent.caps = [limit("messages"), limit("board_posts"), limit("external_actions")];
+  agent.caps = [limit("messages"), limit("external_actions")];
   agent.grants = seed.grants.map(([capability, roomId], i) => ({
     id: i + 1,
     capability,
@@ -487,7 +480,6 @@ export function createAgents(
   ): AgentStep => ({
     id: nextStepId++,
     messageId,
-    threadId: null,
     name,
     status,
     inputSummary: summaries[0],
@@ -568,12 +560,6 @@ export function createAgents(
   };
 
   const seed = () => {
-    // Ember cannot manage threads in announcements. Existing work rooms keep their capabilities.
-    workStateOf(ctx.world()).agentCapabilities.set(
-      `${ROOM_IDS.announcements}:${AGENT_IDS.ember}`,
-      new Set(["post_messages", "read_messages"]),
-    );
-
     const now = ctx.now();
     const world = ctx.world();
 
@@ -851,7 +837,6 @@ export function createAgents(
       return {
         id: previous?.id ?? nextStepId++,
         messageId,
-        threadId: null,
         name: part.name,
         status,
         inputSummary: status === "pending" ? null : part.input,
@@ -962,7 +947,7 @@ export function createAgents(
           hiddenRoomCount: 0,
           activity: [0, 0, 0, 0],
           ...previous?.seed,
-          budget: (["messages", "board_posts", "external_actions"] as const).map((cap, i) => ({
+          budget: (["messages", "external_actions"] as const).map((cap, i) => ({
             cap,
             limit: agent.caps[i] ?? null,
             used: previous?.seed.budget.find((entry) => entry.cap === cap)?.used ?? 0,

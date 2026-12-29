@@ -131,11 +131,8 @@ pub const RUST_ONLY_COLUMNS: &[(&str, &str)] = &[
     ("messages", "group_mentions_enabled"),
     ("messages", "sticker_id"),
     ("messages", "sticker_name"),
-    ("channel_threads", "client_post_id"),
     ("channel_threads", "visibility"),
     ("rooms", "client_room_id"),
-    ("rooms", "tags_required"),
-    ("rooms", "default_board_tag_id"),
     ("rooms", "topic"),
     ("rooms", "announcement"),
     ("rooms", "voice_bitrate"),
@@ -162,10 +159,7 @@ pub fn rust_only_column(table: &str, column: &str) -> bool {
 /// Whether `table.column` is one of the API's per-attempt creation keys among
 /// [`RUST_ONLY_COLUMNS`], which classic paths and Slack imports never set.
 pub fn api_creation_key_column(table: &str, column: &str) -> bool {
-    matches!(
-        (table, column),
-        ("channel_threads", "client_post_id") | ("rooms", "client_room_id")
-    )
+    matches!((table, column), ("rooms", "client_room_id"))
 }
 
 pub const DAVID: i64 = 127326141;

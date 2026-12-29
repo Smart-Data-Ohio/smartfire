@@ -11,8 +11,6 @@
  * |---|---|---|
  * | `message` | `Message` | `messages` |
  * | `saved_item` | `SavedItem` | `saved_items` |
- * | `work_thread_event` | `WorkThreadEvent` | `work_thread_events` |
- * | `board_sla_nudge` | `BoardSlaNudge` | `board_sla_nudges` |
  * | `huddle_grant` | `HuddleGrant` | `huddle_grants` |
  * | `event` | `Event` | `events` |
  * | `agent_approval` | `AgentApproval` | `agent_approvals` |
@@ -21,4 +19,4 @@
  * | `two_factor_credential` | `TwoFactorCredential` | `two_factor_credentials` |
  * | `session` | `Session` | `sessions` |
  */
-export type ActivitySourceType = "message" | "saved_item" | "work_thread_event" | "board_sla_nudge" | "huddle_grant" | "event" | "agent_approval" | "agent_budget_notice" | "scheduled_message" | "two_factor_credential" | "session";
+export type ActivitySourceType = "message" | "saved_item" | "huddle_grant" | "event" | "agent_approval" | "agent_budget_notice" | "scheduled_message" | "two_factor_credential" | "session";

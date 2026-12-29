@@ -87,8 +87,6 @@ fn ws11_event_readability_and_ack_match_rails_access_matrix() {
             ("approval", "approval_decided", Some(designers), None, Some("pending")),
             ("github", "github_action_completed", None, None, Some("pending")),
             ("fizzy", "fizzy_action_completed", None, None, Some("pending")),
-            ("granted_work", "work_assigned", Some(water), None, Some("pending")),
-            ("blocked_work", "work_unassigned", Some(designers), None, Some("pending")),
             ("slash", "slash_command", Some(water), None, Some("pending")),
             ("posted", "posted", Some(water), None, Some("delivered")),
             ("suppressed", "mention", Some(water), Some(id("fourth")), Some("suppressed")),
@@ -106,13 +104,12 @@ fn ws11_event_readability_and_ack_match_rails_access_matrix() {
         assert_eq!(page(tx, 0, Some(1))?, gold["pages"]["first_page"]);
         assert_eq!(page(tx, rows["granted_message"], Some(1))?, gold["pages"]["second_page"]);
         tx.conn().execute("UPDATE agent_events SET webhook_status='pending',webhook_attempts=2 WHERE id=?", [rows["granted_message"]])?;
-        for (i, label) in ["granted_message", "granted_message", "blocked_message", "missing_message", "missing_event_room", "blocked_work", "suppressed", "posted", "null_outcome", "other_agent"].into_iter().enumerate() {
+        for (i, label) in ["granted_message", "granted_message", "blocked_message", "missing_message", "missing_event_room", "suppressed", "posted", "null_outcome", "other_agent"].into_iter().enumerate() {
             assert_eq!(ack(tx, rows[label])?, gold["acks"][format!("{label}_{i}")], "{label}");
         }
         room_grant.revoke(tx)?;
         assert_eq!(page(tx, 0, Some(100))?, gold["pages"]["revoked"]);
         assert_eq!(ack(tx, rows["approval"])?, gold["acks"]["revoked_approval"]);
-        assert_eq!(ack(tx, rows["granted_work"])?, gold["acks"]["revoked_work"]);
         grant(tx, None)?;
         assert_eq!(page(tx, 0, Some(100))?, gold["pages"]["workspace"]);
         grant(tx, Some(water))?;
@@ -120,7 +117,6 @@ fn ws11_event_readability_and_ack_match_rails_access_matrix() {
         Membership::find_by_room_and_user(tx.conn(), water, id("bender"))?.unwrap().destroy(tx)?;
         assert_eq!(page(tx, 0, Some(100))?, gold["pages"]["removed_membership"]);
         assert_eq!(ack(tx, rows["granted_message"])?, gold["acks"]["removed_message"]);
-        assert_eq!(ack(tx, rows["granted_work"])?, gold["acks"]["removed_work"]);
         // Agent's complete update lifecycle is a later slice; reproduce its input
         // effects here to test the independent reader/ack policies.
         AgentGrant::revoke_for_agent(tx, id("bender_agent"))?;

@@ -398,34 +398,6 @@ async fn ws11_slash_queue_failure_rolls_back_the_invocation() {
     .unwrap();
 }
 #[tokio::test]
-async fn ws11_work_delete_queue_failure_rolls_back_thread_and_ledger() {
-    let test = TestApp::boot().await.expect("default seed");
-    let db = test.db();
-    let thread_id=db.write(|tx| {
-        let agent_id:i64=tx.conn().query_row("SELECT id FROM agents WHERE user_id=?",[BENDER],|r|r.get(0))?;
-        tx.conn().execute("DELETE FROM agent_grants WHERE agent_id=?",[agent_id])?;
-        Room::find(tx.conn(),ALL_TALK)?.grant_to(tx,&[BENDER])?;
-        let thread=campfire_db::ChannelThread::create(tx,campfire_db::NewChannelThread {room_id:ALL_TALK,creator_id:DAVID,name:Some("Delete work".into()),work_status:Some("planned".into()),..Default::default()})?;
-        tx.conn().execute("UPDATE channel_threads SET work_owner_id=? WHERE id=?",rusqlite::params![BENDER,thread.id])?;
-        tx.conn().execute_batch("CREATE TRIGGER ws11_reject_work_webhook BEFORE INSERT ON background_jobs WHEN NEW.job_class='Agent::EventWebhookJob' BEGIN SELECT RAISE(ABORT,'WS11 rejected work webhook'); END;")?;
-        Ok(thread.id)
-    }).await.unwrap();
-    assert!(
-        db.write(
-            move |tx| campfire_db::ChannelThread::find(tx.conn(), thread_id)?
-                .destroy_by(tx, Some(DAVID))
-        )
-        .await
-        .is_err()
-    );
-    db.read(move |conn| {
-        assert!(campfire_db::ChannelThread::find_by_id(conn,thread_id)?.is_some());
-        assert_eq!(conn.query_row("SELECT COUNT(*) FROM agent_events WHERE event_type='work_unassigned' AND json_extract(metadata,'$.thread_id')=?",[thread_id],|r|r.get::<_,i64>(0))?,0);
-        Ok(())
-    }).await.unwrap();
-}
-
-#[tokio::test]
 async fn pause_regression_repository_await_rechecks_before_post() {
     struct PauseDuringResolution(campfire_db::Database);
     impl crate::integrations::agent_repositories::RepositoryReader for PauseDuringResolution {

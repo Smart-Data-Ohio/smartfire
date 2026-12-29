@@ -42,7 +42,7 @@ function Room({ event }: { readonly event: AgentLedgerEvent }) {
 
 /**
  * One ledger entry: a glyph and a sentence, its outcome and when; then where, the hop count, the
- * detail, a handoff's summary, the message (or "Content unavailable"), a GitHub or Fizzy result
+ * detail, the message (or "Content unavailable"), a GitHub or Fizzy result
  * and the webhook's delivery, with a link to the message when the viewer can open it. Read-only:
  * the row's sentence takes focus for arrow keys, and its links follow in the Tab order.
  */
@@ -95,11 +95,6 @@ export function LedgerRow({ event, agentName, now }: LedgerRowProps) {
             </p>
           )}
           {event.detail === null ? null : <p className="ledger-detail">{event.detail}</p>}
-          {event.handoffSummary === null ? null : (
-            <p className="ledger-detail">
-              <span className="ledger-label">Handoff:</span> {event.handoffSummary}
-            </p>
-          )}
           {event.messageId === null ? null : event.content === null ? (
             <p className="ledger-content" data-unavailable="">
               Content unavailable

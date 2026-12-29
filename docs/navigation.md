@@ -8,7 +8,7 @@ jump-to-unread, and sidebar organizing (favourites, mute, categories).
 
 **Ctrl+K** (or **⌘+K**) anywhere — except inside the huddle device
 menus — opens a modal combobox over your rooms (channels, DMs, group
-DMs, voice, Stage, boards), people, and recent threads. Type to fuzzy
+DMs, voice, Stage), people, and recent threads. Type to fuzzy
 filter; **↑**/**↓** move, **Enter** opens, **Esc** closes. With an
 empty query your recent rooms lead. Choosing a person opens a DM with
 them, creating it when none exists.
@@ -74,7 +74,7 @@ Right-click (or **Shift+F10**) any sidebar row for the room menu:
   items, though keyword alerts still record. Muting clears stale unread
   state. Unmuting from the menu restores the room's default involvement.
 - **Categories**: user-defined collapsible sections for any conversation
-  (channels, direct messages, boards, voice and stage rooms). Create one
+  (channels, direct messages, voice and stage rooms). Create one
   from **New category** under Channels or from a conversation's **Move to**
   menu, then drag conversations in (or assign them from the room menu),
   collapse, rename, or delete it. Deleting returns each conversation to its

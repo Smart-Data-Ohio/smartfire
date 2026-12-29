@@ -304,7 +304,6 @@ const NO_SHARED: SharedMenu = { admin: false, categories: [], home: null, siblin
 /** The home section a room shows in when uncategorized, with its icon. */
 const UNGROUPED = {
   channels: { label: HOME_TITLES.channels, icon: "hash" },
-  boards: { label: HOME_TITLES.boards, icon: ROOM_KIND_ICON.board },
   voice: { label: HOME_TITLES.voice, icon: "volume" },
   direct: { label: HOME_TITLES.direct, icon: ROOM_KIND_ICON.direct },
 } as const satisfies Record<HomeSectionKind, { label: string; icon: IconName }>;

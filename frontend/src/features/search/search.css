@@ -214,11 +214,6 @@
     color: var(--accent);
   }
 
-  .search-section-icon[data-kind="board_posts"] {
-    background: var(--agent-soft);
-    color: var(--agent-text);
-  }
-
   .search-section-text {
     display: flex;
     flex: 1;

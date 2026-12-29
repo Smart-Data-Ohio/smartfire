@@ -749,7 +749,7 @@ async fn notifications_save_through_the_api() {
                         "quietHoursEnd": "07:30",
                         "oooNotifyEnabled": false,
                         "keywordAlerts": ["deploy freeze", "Launch day", "launch DAY"],
-                        "inbox": {"agent_work": false, "event_reminders": true, "no_such_switch": false},
+                        "inbox": {"agent_approvals": false, "event_reminders": true, "no_such_switch": false},
                     }),
                 ),
             )
@@ -765,7 +765,7 @@ async fn notifications_save_through_the_api() {
                 .map(|switch| switch.key.as_str())
                 .collect();
             assert!(
-                off.contains(&"agent_work") && !off.contains(&"event_reminders"),
+                off.contains(&"agent_approvals") && !off.contains(&"event_reminders"),
                 "{off:?}"
             );
         })
@@ -807,7 +807,7 @@ async fn the_message_sound_starts_on_and_survives_the_other_notification_writes(
         &mut b,
         Method::PATCH,
         "/api/v1/settings/notifications",
-        json!({"defaultNotificationLevel": "mentions", "inbox": {"agent_work": false}}),
+        json!({"defaultNotificationLevel": "mentions", "inbox": {"agent_approvals": false}}),
     )
     .await;
     assert!(

@@ -304,8 +304,6 @@ async fn github_claim_registered_periodic_task_executes_and_obeys_its_interval()
                 "presence leases",
                 "meeting status",
                 "out of office",
-                "board sla nudges",
-                "board stale digests",
                 "streaming messages"
             ]
         );

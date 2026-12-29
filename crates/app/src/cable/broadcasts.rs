@@ -2,8 +2,8 @@
 use super::Cable;
 use super::sync::{self, RendererSlot, SyncRenderer};
 use campfire_db::models::activity_item::{ActivityItemsRead, ActivityItemsRemoved};
-use campfire_db::rich_text::RichText;
 use campfire_db::models::notification_policy::NotificationPreferences;
+use campfire_db::rich_text::RichText;
 use campfire_db::{Connection, Involvement, Membership, Message, Room};
 
 #[derive(Clone)]
@@ -147,8 +147,8 @@ impl Broadcasts {
     }
 
     /// `agent.steps` for a parent whose steps changed.
-    pub fn sync_agent_steps(&self, message_id: Option<i64>, thread_id: Option<i64>) {
-        sync::agent_steps_later(&self.server, &self.sync, message_id, thread_id);
+    pub fn sync_agent_steps(&self, message_id: i64) {
+        sync::agent_steps_later(&self.server, &self.sync, message_id);
     }
 
     /// `approval.updated` for an approval request that was decided, cancelled or expired.
@@ -233,11 +233,6 @@ impl Broadcasts {
         sync::sidebar_rows_later(&self.server, &self.sync, room_id, None);
     }
 
-    /// A board's tag rules or SLA timers changed.
-    pub fn board_automations_changed(&self, room_id: i64) {
-        sync::board_automations_changed(&self.server, room_id);
-    }
-
     /// The person read a thread: its pings leave the room's red count.
     pub fn thread_read(&self, user_id: i64, thread_id: i64, room_id: i64) {
         sync::thread_read(&self.server, user_id, thread_id, room_id);
@@ -300,8 +295,7 @@ impl Broadcasts {
             .iter()
             .map(|user| user.id)
             .collect();
-        let blockers =
-            campfire_db::models::ignore_policy::blockers_of(conn, message.creator_id)?;
+        let blockers = campfire_db::models::ignore_policy::blockers_of(conn, message.creator_id)?;
         // Authors still need their sidebar refreshed, but never get an unread ping.
         for &user_id in user_ids.iter().filter(|id| **id != message.creator_id) {
             sync::room_unread_with_policy(

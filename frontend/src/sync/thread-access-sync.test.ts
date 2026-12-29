@@ -16,7 +16,6 @@ const secret: Thread = {
   lastActivityAt: "2026-10-12T10:00:00.000Z",
   autoArchiveAfterMinutes: 4320,
   createdAt: "2026-10-12T09:00:00.000Z",
-  work: null,
 };
 
 const removed: SyncEvent = {
@@ -94,8 +93,6 @@ describe("threadAccessChanges", () => {
       status: "error" as const,
       error: "gone",
       permissions: null,
-      work: null,
-      workFacts: null,
     };
 
     expect(
@@ -123,8 +120,6 @@ describe("threadAccessChanges", () => {
               status: "loading",
               error: null,
               permissions: null,
-              work: null,
-              workFacts: null,
             },
           },
         },
@@ -144,8 +139,6 @@ describe("threadAccessChanges", () => {
               status: "error",
               error: "gone",
               permissions: null,
-              work: null,
-              workFacts: null,
             },
           },
         },

@@ -19,7 +19,7 @@ async fn spa_api_room_management_voice_user_limit_reads_updates_and_reuses_setti
     let mut creator = a.sign_in(KEVIN).await;
     let mut member = a.sign_in(LOU).await;
     let mut outsider = a.sign_in(RITA).await;
-    for kind in ["open", "closed", "board", "voice", "stage"] {
+    for kind in ["open", "closed", "voice", "stage"] {
         let created = created(&mut creator, kind, &[KEVIN, LOU, DAVID]).await;
         let path = format!("/api/v1/rooms/{}", created.room.id);
         assert_eq!(created.room.voice_user_limit, None);
@@ -83,7 +83,7 @@ async fn spa_api_room_management_voice_user_limit_validation_is_atomic() {
     let a = app().await.expect("frozen seeds required");
     let mut creator = a.sign_in(KEVIN).await;
     let capture = a.booted.app.cable.capture_every_publication();
-    for kind in ["open", "closed", "board", "voice", "stage"] {
+    for kind in ["open", "closed", "voice", "stage"] {
         let created = created(&mut creator, kind, &[KEVIN, DAVID]).await;
         let path = format!("/api/v1/rooms/{}", created.room.id);
         super::admin_tests::settle(&capture).await;
@@ -120,7 +120,7 @@ async fn spa_api_room_management_voice_bitrate_reads_updates_and_reuses_settings
     let mut creator = a.sign_in(KEVIN).await;
     let mut member = a.sign_in(LOU).await;
     let mut outsider = a.sign_in(RITA).await;
-    for kind in ["open", "closed", "board", "voice", "stage"] {
+    for kind in ["open", "closed", "voice", "stage"] {
         let created = created(&mut creator, kind, &[KEVIN, LOU, DAVID]).await;
         let path = format!("/api/v1/rooms/{}", created.room.id);
         assert_eq!(created.room.voice_bitrate, None);
@@ -184,7 +184,7 @@ async fn spa_api_room_management_voice_bitrate_validation_is_atomic() {
     let a = app().await.expect("frozen seeds required");
     let mut creator = a.sign_in(KEVIN).await;
     let capture = a.booted.app.cable.capture_every_publication();
-    for kind in ["open", "closed", "board", "voice", "stage"] {
+    for kind in ["open", "closed", "voice", "stage"] {
         let created = created(&mut creator, kind, &[KEVIN, DAVID]).await;
         let path = format!("/api/v1/rooms/{}", created.room.id);
         super::admin_tests::settle(&capture).await;
@@ -229,7 +229,7 @@ async fn spa_api_rooms_creation_replays_without_any_side_effects() {
     let mut david = a.sign_in(DAVID).await;
     david.authenticity_token().await;
     let capture = a.booted.app.cable.capture_every_publication();
-    for name in ["open", "closed", "board", "voice", "stage"] {
+    for name in ["open", "closed", "voice", "stage"] {
         let key = format!("room-replay-{name}");
         let mut body =
             json!({"type":name,"clientRoomId":key,"name":" Once ","iconName":" :SMILE: "});
@@ -268,7 +268,7 @@ async fn spa_api_rooms_creation_rejects_changed_parameters_without_side_effects(
     let mut david = a.sign_in(DAVID).await;
     david.authenticity_token().await;
     let capture = a.booted.app.cable.capture_every_publication();
-    for name in ["open", "closed", "board", "voice", "stage"] {
+    for name in ["open", "closed", "voice", "stage"] {
         let mut body = json!({"type":name,"clientRoomId":format!("room-conflict-{name}"),"name":"Once","iconName":"smile"});
         if name != "open" {
             body["userIds"] = json!([DAVID, KEVIN]);
@@ -437,7 +437,7 @@ async fn spa_api_rooms_concurrent_creation_retries_create_once() {
     first.authenticity_token().await;
     second.authenticity_token().await;
     let capture = a.booted.app.cable.capture_every_publication();
-    for name in ["open", "closed", "board", "voice", "stage"] {
+    for name in ["open", "closed", "voice", "stage"] {
         let mut body =
             json!({"type":name,"clientRoomId":format!("room-control-{name}"),"name":"Once"});
         if name != "open" {
@@ -516,7 +516,6 @@ fn kind(name: &str) -> RoomType {
         "direct" => RoomType::Direct,
         "voice" => RoomType::Voice,
         "stage" => RoomType::Stage,
-        "board" => RoomType::Board,
         _ => unreachable!(),
     }
 }
@@ -633,12 +632,6 @@ parity_tests!(
     "closed"
 );
 parity_tests!(
-    spa_api_rooms_board_create_persists_changes,
-    spa_api_rooms_board_update_persists_changes,
-    spa_api_rooms_board_delete_persists_changes,
-    "board"
-);
-parity_tests!(
     spa_api_rooms_voice_create_persists_changes,
     spa_api_rooms_voice_update_persists_changes,
     spa_api_rooms_voice_delete_persists_changes,
@@ -739,7 +732,7 @@ async fn spa_api_room_management_leave_preserves_channels_and_allows_open_rejoin
     let a = app().await.expect("frozen seeds required");
     let mut david = a.sign_in(DAVID).await;
     let mut kevin = a.sign_in(KEVIN).await;
-    for name in ["stage", "open", "closed", "board", "voice"] {
+    for name in ["stage", "open", "closed", "voice"] {
         let room_type = kind(name);
         let id = a
             .db()
@@ -975,7 +968,7 @@ async fn spa_api_room_management_metadata_patch_preserves_memberships_after_leav
     let a = app().await.expect("frozen seeds required");
     let mut david = a.sign_in(DAVID).await;
     let mut kevin = a.sign_in(KEVIN).await;
-    for kind in ["closed", "board", "voice", "stage"] {
+    for kind in ["closed", "voice", "stage"] {
         let room = room(&a, kind).await;
         let path = format!("/api/v1/rooms/{}", room.id);
         let left = write(
@@ -1036,7 +1029,6 @@ async fn spa_api_rooms_form_defaults_and_member_permissions_match_classic() {
     for (name, default) in [
         ("open", "New room"),
         ("closed", "New room"),
-        ("board", "New board"),
         ("voice", "New voice channel"),
         ("stage", "New stage channel"),
         ("direct", ""),
@@ -1048,7 +1040,7 @@ async fn spa_api_rooms_form_defaults_and_member_permissions_match_classic() {
         let form: api::RoomForm = parse(&reply);
         assert_eq!(form.display_name, default);
         assert!(form.can_submit && !form.can_delete && !form.can_leave);
-        assert_eq!(form.allowed_types.len(), 6);
+        assert_eq!(form.allowed_types.len(), 5);
         assert!(!form.candidate_ids.contains(&RITA));
         if name == "direct" {
             assert!(!form.candidate_ids.contains(&DAVID));
@@ -1106,7 +1098,7 @@ async fn spa_api_rooms_creation_restriction_and_access_match_classic() {
         .await
         .unwrap();
     let mut kevin = a.sign_in(KEVIN).await;
-    for name in ["open", "closed", "board", "voice", "stage"] {
+    for name in ["open", "closed", "voice", "stage"] {
         let reply = kevin
             .send(get(&format!("/api/v1/rooms/new?type={name}")))
             .await;
@@ -1131,7 +1123,7 @@ async fn spa_api_rooms_creation_restriction_and_access_match_classic() {
     .await;
     assert_eq!(reply.status, StatusCode::CREATED);
     let mut david = a.sign_in(DAVID).await;
-    for name in ["open", "closed", "board", "voice", "stage"] {
+    for name in ["open", "closed", "voice", "stage"] {
         created(&mut david, name, &[DAVID, KEVIN]).await;
     }
     let other = a
@@ -1160,7 +1152,7 @@ async fn spa_api_rooms_creation_restriction_and_access_match_classic() {
 
 #[tokio::test]
 async fn spa_api_rooms_icon_errors_match_classic_without_writes() {
-    for name in ["open", "closed", "board", "voice", "stage"] {
+    for name in ["open", "closed", "voice", "stage"] {
         let outcome = admin_outcome(
             async |a, _| json!(room(a, name).await.id),
             async |b, id| {
@@ -1228,7 +1220,7 @@ async fn spa_api_rooms_stage_host_guard_persists_changes_atomically() {
 async fn spa_api_rooms_self_removal_and_creator_omission_still_succeed() {
     let a = app().await.expect("frozen seeds required");
     let mut david = a.sign_in(DAVID).await;
-    for name in ["closed", "board", "voice"] {
+    for name in ["closed", "voice"] {
         let result = created(&mut david, name, &[KEVIN]).await;
         assert!(result.detail.is_none() && result.row.is_none());
         assert_eq!(
@@ -1241,7 +1233,7 @@ async fn spa_api_rooms_self_removal_and_creator_omission_still_succeed() {
     }
     let stage = created(&mut david, "stage", &[KEVIN]).await;
     assert!(stage.detail.is_some(), "stage always grants creator host");
-    for name in ["closed", "board", "voice", "stage"] {
+    for name in ["closed", "voice", "stage"] {
         let room = room(&a, name).await;
         let ids = if name == "stage" { vec![] } else { vec![KEVIN] };
         let reply = write(
@@ -1268,7 +1260,7 @@ async fn spa_api_rooms_self_removal_and_creator_omission_still_succeed() {
 async fn spa_api_rooms_nullable_patches_and_only_open_closed_conversion() {
     let a = app().await.expect("frozen seeds required");
     let mut david = a.sign_in(DAVID).await;
-    for name in ["open", "closed", "board", "voice", "stage"] {
+    for name in ["open", "closed", "voice", "stage"] {
         let room = room(&a, name).await;
         let path = format!("/api/v1/rooms/{}", room.id);
         let mut body = json!({"type":name});
@@ -1413,7 +1405,7 @@ async fn spa_api_rooms_reject_non_session_auth_and_invalid_contract_inputs() {
 async fn spa_api_rooms_non_admin_creators_can_create_edit_and_delete_each_type() {
     let a = app().await.expect("frozen seeds required");
     let mut kevin = a.sign_in(KEVIN).await;
-    for name in ["open", "closed", "board", "voice", "stage"] {
+    for name in ["open", "closed", "voice", "stage"] {
         let result = created(&mut kevin, name, &[KEVIN, JASON]).await;
         let id = result.room.id;
         let form: api::RoomForm =
@@ -1480,7 +1472,7 @@ async fn spa_api_rooms_management_changes_publish_refreshes_to_the_real_sync_soc
     let mut david = a.sign_in(DAVID).await;
     let mut sync = Sync::connect(addr, &david.cookie_header(), &[]).await;
     sync.welcome().await;
-    for name in ["open", "closed", "board", "voice", "stage"] {
+    for name in ["open", "closed", "voice", "stage"] {
         let result = created(&mut david, name, &[DAVID, KEVIN]).await;
         let id = result.room.id;
         let event = sync.until(|event| matches!(&event.payload, api::SyncPayload::SidebarRowUpserted(row) if row.room.id == id), |_| false).await;
@@ -1546,122 +1538,6 @@ async fn spa_api_rooms_management_changes_publish_refreshes_to_the_real_sync_soc
     server.abort();
 }
 
-/// Classic board edit: a nonmember cannot see the room, a member who cannot administer can read
-/// the form and cannot write, and an unknown icon or a type change leaves the board as it was.
-#[tokio::test]
-async fn spa_api_board_settings_authorization_and_validation() {
-    let a = app().await.expect("frozen seeds required");
-    let room = a
-        .db()
-        .write(|tx| {
-            Room::create_for(
-                tx,
-                RoomType::Board,
-                Some("Release board"),
-                DAVID,
-                &[DAVID, KEVIN],
-            )
-        })
-        .await
-        .unwrap();
-    let id = room.id;
-    let edit = format!("/api/v1/rooms/{id}/edit");
-    let path = format!("/api/v1/rooms/{id}");
-    let mut david = a.sign_in(DAVID).await;
-    let mut kevin = a.sign_in(KEVIN).await;
-    let mut jason = a.sign_in(JASON).await;
-
-    let form: api::RoomForm = parse(&kevin.send(get(&edit)).await);
-    assert_eq!(form.kind, api::RoomKind::Board);
-    assert!(!form.can_submit && !form.can_delete);
-    assert!(form.user_ids.contains(&DAVID) && form.user_ids.contains(&KEVIN));
-    let denied = write(
-        &mut kevin,
-        Method::PATCH,
-        &path,
-        json!({"type":"board","name":"Taken","userIds":[DAVID,KEVIN]}),
-    )
-    .await;
-    assert_eq!(denied.status, StatusCode::FORBIDDEN);
-    assert_eq!(error(&denied)["_tag"], "Forbidden");
-    let denied = write(&mut kevin, Method::DELETE, &path, json!({})).await;
-    assert_eq!(denied.status, StatusCode::FORBIDDEN);
-
-    assert_eq!(jason.send(get(&edit)).await.status, StatusCode::NOT_FOUND);
-    assert_eq!(
-        write(
-            &mut jason,
-            Method::PATCH,
-            &path,
-            json!({"type":"board","name":"Taken","userIds":[JASON]}),
-        )
-        .await
-        .status,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        write(&mut jason, Method::DELETE, &path, json!({}))
-            .await
-            .status,
-        StatusCode::NOT_FOUND
-    );
-
-    let before = a
-        .db()
-        .read(move |conn| Ok(Room::find(conn, id)?.name))
-        .await
-        .unwrap();
-    let invalid = write(
-        &mut david,
-        Method::PATCH,
-        &path,
-        json!({"type":"board","name":"Attempted","iconName":"not_an_icon_s8","userIds":[DAVID,KEVIN]}),
-    )
-    .await;
-    assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(error(&invalid)["_tag"], "Validation");
-    assert!(error(&invalid)["fields"]["iconName"].is_array());
-    let converted = write(
-        &mut david,
-        Method::PATCH,
-        &path,
-        json!({"type":"open","name":"Wrong"}),
-    )
-    .await;
-    assert_eq!(converted.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(
-        error(&converted)["fields"]["type"],
-        json!(["cannot convert this room to that type"])
-    );
-    assert_eq!(
-        a.db()
-            .read(move |conn| Ok(Room::find(conn, id)?.name))
-            .await
-            .unwrap(),
-        before
-    );
-
-    let saved = write(
-        &mut david,
-        Method::PATCH,
-        &path,
-        json!({"type":"board","name":"Shipped","iconName":"smile","userIds":[DAVID]}),
-    )
-    .await;
-    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text());
-    let saved: api::RoomMutation = parse(&saved);
-    assert_eq!(saved.room.kind, api::RoomKind::Board);
-    assert_eq!(saved.room.name.as_deref(), Some("Shipped"));
-    let form: api::RoomForm = parse(&david.send(get(&edit)).await);
-    assert_eq!(form.name.as_deref(), Some("Shipped"));
-    assert_eq!(form.user_ids, vec![DAVID]);
-    assert_eq!(
-        kevin.send(get(&edit)).await.status,
-        StatusCode::NOT_FOUND,
-        "leaving the board removes it from a member"
-    );
-}
-
 #[tokio::test]
 async fn spa_api_room_topics_round_trip_validate_and_reuse_name_permissions() {
     let a = app().await.expect("frozen seeds required");
@@ -1669,7 +1545,7 @@ async fn spa_api_room_topics_round_trip_validate_and_reuse_name_permissions() {
     let mut kevin = a.sign_in(KEVIN).await;
     let mut member = a.sign_in(LOU).await;
     let capture = a.booted.app.cable.capture_every_publication();
-    for kind in ["open", "closed", "board", "voice", "stage"] {
+    for kind in ["open", "closed", "voice", "stage"] {
         let created = created(&mut kevin, kind, &[KEVIN, LOU, DAVID]).await;
         let path = format!("/api/v1/rooms/{}", created.room.id);
         let mut body =

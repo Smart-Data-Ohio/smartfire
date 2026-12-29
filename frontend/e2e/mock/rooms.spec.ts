@@ -627,19 +627,6 @@ test.describe("room settings", () => {
     await expect(dialog.getByRole("button", { name: "Rotate address" })).toBeVisible();
   });
 
-  test("a board's settings offer GitHub and not inbound email", async ({ page }) => {
-    await openApp(page, `r/${ROOM_IDS.launchPlanning}/settings`);
-    // The seeded board is not a sidebar row this spec opens by id.
-    await page.goto("/app/r/900/settings");
-
-    const dialog = page.getByRole("dialog", { name: "Board settings" });
-
-    await expect(dialog.getByRole("tab", { name: "GitHub" })).toBeVisible();
-    await expect(dialog.getByRole("tab", { name: "Email" })).toHaveCount(0);
-    await dialog.getByRole("tab", { name: "GitHub" }).click();
-    await expect(dialog.getByText("No repositories subscribed yet.")).toBeVisible();
-  });
-
   test("a direct message's settings URL opens the conversation", async ({ page }) => {
     await openApp(page, `r/${ROOM_IDS.dmMaya}/settings`);
     await expect(page).toHaveURL(new RegExp(`/app/r/${ROOM_IDS.dmMaya}$`));

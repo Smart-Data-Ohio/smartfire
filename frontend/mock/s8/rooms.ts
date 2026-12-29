@@ -10,7 +10,7 @@ import { lookupIcon } from "../s2/emoji.ts";
 import type { Huddles } from "../s5/huddles.ts";
 import { inSidebar, type RoomRecord, timestamp, VIEWER_ID } from "../seed.ts";
 
-const TYPES: readonly RoomKind[] = ["open", "closed", "direct", "voice", "stage", "board"];
+const TYPES: readonly RoomKind[] = ["open", "closed", "direct", "voice", "stage"];
 
 const DEFAULT_NAMES = {
   open: "New room",
@@ -18,7 +18,6 @@ const DEFAULT_NAMES = {
   direct: null,
   voice: "New voice channel",
   stage: "New stage channel",
-  board: "New board",
 } satisfies Record<RoomKind, string | null>;
 
 function roomType(raw: Json | undefined): RoomKind {
@@ -506,7 +505,7 @@ export function createRoomManagement(
   };
 
   /**
-   * Takes the viewer out of any room. Only a direct room nobody is left in goes; a channel, board
+   * Takes the viewer out of any room. Only a direct room nobody is left in goes; a channel
    * or call room stays for everyone else (an open channel can be joined again).
    */
   const leave = (roomId: number) => {

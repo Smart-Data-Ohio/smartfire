@@ -223,7 +223,6 @@ if (SHOTS) {
 
   matrix("sections, people and channels above the messages", async ({ page, theme }) => {
     await search(page, "onboarding", theme);
-    await expect(page.getByRole("region", { name: /Board posts/ })).toBeVisible();
     await expect(page.getByRole("region", { name: /Events/ })).toBeVisible();
     await page.mouse.move(0, 0);
     await shot(page, "search-sections", theme);

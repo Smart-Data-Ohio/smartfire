@@ -1303,7 +1303,6 @@ describe("a private thread the viewer loses while a read is on its way", () => {
         lastActivityAt: at(5),
         autoArchiveAfterMinutes: 4320,
         createdAt: at(1),
-        work: null,
       },
     };
 

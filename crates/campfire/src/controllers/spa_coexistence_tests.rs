@@ -227,10 +227,6 @@ async fn a_classic_query_no_longer_keeps_the_classic_page() {
             format!("/app/r/{room}/m/{}", posted.id),
         ),
         ("/users/me/profile".to_string(), "/app/settings".to_string()),
-        (
-            "/work?state=agents".to_string(),
-            "/app/work?state=agents".to_string(),
-        ),
     ] {
         for path in with_classic(&classic).into_iter().chain([format!(
             "{classic}{}classic=0",
@@ -384,62 +380,6 @@ async fn the_event_commands_link_opens_the_spa_form_with_its_prefill() {
             && starts_at.as_bytes()[10] == b'T',
         "{starts_at}"
     );
-}
-
-#[tokio::test]
-async fn board_lists_posts_and_new_posts_redirect_to_the_spa() {
-    const BOARD: i64 = 699448332;
-    const POST: i64 = 4;
-    let a = enabled()
-        .await
-        .expect("the default frozen seed is required");
-    let mut david = a.sign_in(DAVID).await;
-    for (classic, spa) in [
-        (format!("/rooms/{BOARD}"), format!("/app/r/{BOARD}")),
-        (
-            format!("/rooms/{BOARD}/threads/{POST}"),
-            format!("/app/r/{BOARD}/t/{POST}"),
-        ),
-        (
-            format!("/rooms/{BOARD}/threads/new"),
-            format!("/app/r/{BOARD}/posts/new"),
-        ),
-    ] {
-        let reply = david.get(&classic).await;
-        assert_eq!(reply.status, StatusCode::FOUND, "{classic}");
-        assert_eq!(reply.location(), Some(to(&spa).as_str()), "{classic}");
-        let bypass = david.get(&format!("{classic}?classic=1")).await;
-        assert_eq!(bypass.status, StatusCode::FOUND, "{classic}?classic=1");
-        assert_eq!(
-            bypass.location(),
-            Some(to(&spa).as_str()),
-            "{classic}?classic=1"
-        );
-    }
-    let filter = "status=blocked&owner=me&tag=Release&page=2";
-    let reply = david.get(&format!("/rooms/{BOARD}?{filter}")).await;
-    assert_eq!(
-        reply.location(),
-        Some(to(&format!("/app/r/{BOARD}?{filter}")).as_str())
-    );
-    let reply = david.get("/work").await;
-    assert_eq!(reply.status, StatusCode::FOUND);
-    assert_eq!(reply.location(), Some(to("/app/work").as_str()));
-    // The work filter carries over, and the handoff page's room is the SPA's to resolve.
-    for (classic, spa) in [
-        (
-            "/work?state=agents".to_string(),
-            "/app/work?state=agents".to_string(),
-        ),
-        (
-            format!("/threads/{POST}/work/handoff/new"),
-            format!("/app/t/{POST}/handoff"),
-        ),
-    ] {
-        let reply = david.get(&classic).await;
-        assert_eq!(reply.status, StatusCode::FOUND, "{classic}");
-        assert_eq!(reply.location(), Some(to(&spa).as_str()), "{classic}");
-    }
 }
 
 #[tokio::test]
@@ -905,9 +845,9 @@ async fn the_bot_pages_redirect() {
 const WATERCOOLER: i64 = 486777696;
 const DESIGNERS_ROOM: i64 = 654632876;
 const LAUNCH_THREAD: i64 = 1;
-const BOARD_THREAD: i64 = 4;
-/// The release board. Thread 4 lives here. Kevin is not a member; David is.
-const RELEASE_BOARD: i64 = 699448332;
+const RELEASE_THREAD: i64 = 4;
+/// The release room. Thread 4 lives here. Kevin is not a member; David is.
+const RELEASE_ROOM: i64 = 699448332;
 const SPA_BOOT: &str = "<script type=\"application/json\" id=\"boot\"";
 const CLASSIC_SHELL: &str = "data-controller=\"local-time lightbox";
 
@@ -976,7 +916,7 @@ async fn room_notification_links_refuse_foreign_inaccessible_and_deleted_ids() {
     );
     let mut kevin = a.sign_in(KEVIN).await;
     let inaccessible = kevin
-        .get(&format!("/rooms/{DESIGNERS_ROOM}?thread={BOARD_THREAD}"))
+        .get(&format!("/rooms/{DESIGNERS_ROOM}?thread={RELEASE_THREAD}"))
         .await;
     assert_eq!(
         inaccessible.location(),
@@ -985,18 +925,18 @@ async fn room_notification_links_refuse_foreign_inaccessible_and_deleted_ids() {
     // The thread belongs to this room. David can open it. Kevin cannot, because he
     // isn't a member: dropping the membership check would send him to the thread.
     let member = david
-        .get(&format!("/rooms/{RELEASE_BOARD}?thread={BOARD_THREAD}"))
+        .get(&format!("/rooms/{RELEASE_ROOM}?thread={RELEASE_THREAD}"))
         .await;
     assert_eq!(
         member.location(),
-        Some(to(&format!("/app/r/{RELEASE_BOARD}/t/{BOARD_THREAD}")).as_str())
+        Some(to(&format!("/app/r/{RELEASE_ROOM}/t/{RELEASE_THREAD}")).as_str())
     );
     let non_member = kevin
-        .get(&format!("/rooms/{RELEASE_BOARD}?thread={BOARD_THREAD}"))
+        .get(&format!("/rooms/{RELEASE_ROOM}?thread={RELEASE_THREAD}"))
         .await;
     assert_eq!(
         non_member.location(),
-        Some(to(&format!("/app/r/{RELEASE_BOARD}")).as_str())
+        Some(to(&format!("/app/r/{RELEASE_ROOM}")).as_str())
     );
     let (thread_id, message_id) = a
         .db()
@@ -1051,7 +991,7 @@ async fn room_notification_links_refuse_foreign_inaccessible_and_deleted_ids() {
 async fn settings_and_profile_aliases_follow_through_to_the_spa() {
     let Some(a) = enabled().await else { return };
     let closed = WATERCOOLER;
-    let board = 699448332i64;
+    let release = 699448332i64;
     let direct = 186869642i64;
     for preference in [None, Some(UiPreference::Classic)] {
         if let Some(preference) = preference {
@@ -1063,8 +1003,8 @@ async fn settings_and_profile_aliases_follow_through_to_the_spa() {
             let (path, page) = follow(&mut b, &format!("/rooms/{closed}/settings{query}")).await;
             assert_eq!(path, format!("/app/r/{closed}/settings"), "{label}");
             assert_page(&path, &page, false);
-            let (path, page) = follow(&mut b, &format!("/rooms/{board}/settings{query}")).await;
-            assert_eq!(path, format!("/app/r/{board}/settings"), "{label}");
+            let (path, page) = follow(&mut b, &format!("/rooms/{release}/settings{query}")).await;
+            assert_eq!(path, format!("/app/r/{release}/settings"), "{label}");
             assert_page(&path, &page, false);
             let (path, page) = follow(&mut b, &format!("/rooms/{direct}/settings{query}")).await;
             assert_eq!(path, format!("/app/r/{direct}"), "{label}");

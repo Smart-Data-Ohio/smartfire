@@ -1,9 +1,9 @@
 //! Agents::EventPolling. Request-specific message presentation is supplied by the
 //! caller, keeping REST and MCP on the same domain without depending on HTML.
-use super::agent_delivery::{AgentEvent, WORK_TYPES, ruby_i64};
+use super::agent_delivery::{AgentEvent, ruby_i64};
 use super::agent_payloads::{RepositoryAccess, compact, json_time};
 use crate::sql::{query_all, query_one};
-use crate::{ChannelThread, Connection, Message, Result, Timestamp};
+use crate::{Connection, Message, Result, Timestamp};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -82,7 +82,6 @@ struct PollContext<'a> {
     access: &'a RepositoryAccess,
     rooms: HashMap<i64, Value>,
     actors: HashMap<i64, Value>,
-    work: HashMap<i64, Value>,
 }
 impl<'a> PollContext<'a> {
     fn load(
@@ -117,55 +116,6 @@ impl<'a> PollContext<'a> {
         };
         let rooms = names("rooms", events.iter().filter_map(|e| e.room_id).collect())?;
         let actors = names("users", events.iter().filter_map(|e| e.actor_id).collect())?;
-        let ids = events
-            .iter()
-            .filter(|e| WORK_TYPES.contains(&e.event_type.as_str()))
-            .filter_map(|e| e.metadata.get("thread_id").map(ruby_i64))
-            .collect::<Vec<_>>();
-        let threads = if ids.is_empty() {
-            HashMap::new()
-        } else {
-            query_all(
-                conn,
-                "SELECT * FROM channel_threads WHERE id IN (SELECT value FROM json_each(?))",
-                [json!(ids).to_string()],
-                ChannelThread::from_row,
-            )?
-            .into_iter()
-            .map(|t| (t.id, t))
-            .collect::<HashMap<_, _>>()
-        };
-        let entries = events
-            .iter()
-            .filter(|e| WORK_TYPES.contains(&e.event_type.as_str()))
-            .filter_map(|e| {
-                e.metadata
-                    .get("thread_id")
-                    .map(ruby_i64)
-                    .and_then(|id| threads.get(&id))
-                    .map(|t| (e.id, t.clone()))
-            })
-            .collect::<Vec<_>>();
-        let payloads =
-            super::agent_payloads::work_payloads_for_events(conn, &entries, owner_id, access)?;
-        let work = entries
-            .into_iter()
-            .zip(payloads)
-            .map(|((event, thread), mut work)| {
-                work["thread_id"] = json!(thread.id);
-                work["status"] = json!(thread.work_status);
-                let entry = events
-                    .iter()
-                    .find(|e| e.id == event)
-                    .expect("selected event");
-                work["assigned_by"] = entry
-                    .metadata
-                    .get("assigned_by")
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                (event, work)
-            })
-            .collect();
         Ok(Self {
             conn,
             agent_id,
@@ -174,7 +124,6 @@ impl<'a> PollContext<'a> {
             access,
             rooms,
             actors,
-            work,
         })
     }
     fn common(&self, e: &AgentEvent) -> Result<Value> {
@@ -208,43 +157,6 @@ impl<'a> PollContext<'a> {
                 return Ok(None);
             };
             payload["approval"] = approval;
-        } else if WORK_TYPES.contains(&e.event_type.as_str()) {
-            let mut thread_deleted = false;
-            let work = if let Some(work) = self.work.get(&e.id) {
-                work.clone()
-            } else {
-                if e.event_type != "work_unassigned" {
-                    return Ok(None);
-                };
-                let Some(snapshot) = e.metadata.get("work_snapshot").filter(|v| v.is_object())
-                else {
-                    return Ok(None);
-                };
-                thread_deleted = true;
-                snapshot.clone()
-            };
-            payload["work"] = work;
-            if thread_deleted {
-                payload["thread_deleted"] = json!(true);
-            }
-            if e.event_type == "work_handed_off"
-                && let Some(handoff) = e.metadata.get("handoff").and_then(Value::as_object)
-            {
-                let mut sliced = serde_json::Map::new();
-                for key in [
-                    "id",
-                    "summary",
-                    "links",
-                    "open_questions",
-                    "sender_name",
-                    "receiver_agent_id",
-                ] {
-                    if let Some(value) = handoff.get(key) {
-                        sliced.insert(key.into(), value.clone());
-                    }
-                }
-                payload["handoff"] = Value::Object(sliced);
-            }
         } else if e.event_type == "slash_command" {
             if let Some(id) = e.metadata.get("thread_id").filter(|v| !v.is_null()) {
                 payload["thread_id"] = id.clone();

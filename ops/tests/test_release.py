@@ -132,6 +132,8 @@ if name == "docker":
             live = (copies / "live/production.sqlite3").read_bytes().replace(b"+bookkeeping", b"")
             print("before: integrity MATCH")
             print("after: integrity MATCH")
+            if os.environ.get("COMPARISON_RETIREMENT"):
+                print("thread_tags: retired (rows 1)")
             if live == reference:
                 print("MATCH: 88 preexisting tables preserved")
                 print("ADDITIVE: 0 tables, 0 columns")
@@ -561,6 +563,20 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(len(comparisons), 2, "the job-queue tolerance is checked in both directions")
                 self.assertTrue((self.host.state / "rollback-compare-reverse.txt").exists())
                 self.assertEqual(list((self.host.volume / "db").glob("*.release-restore")), [])
+
+    def test_rollback_refuses_retirements_even_if_only_the_job_queue_changed(self):
+        for jobs in ("", "1"):
+            with self.subTest(jobs=jobs):
+                self.tearDown()
+                self.setUp()
+                results = self.host.release(MIGRATIONS="20261006120000", CANDIDATE_UNHEALTHY="1",
+                                            CANDIDATE_BOOKKEEPING="1", CANDIDATE_JOBS=jobs)
+                self.assertEqual(results["cutover"][0].returncode, 10)
+                written = self.host.db.read_bytes()
+                result, _ = self.host.run("rollback", COMPARISON_RETIREMENT="1")
+                self.assertEqual(result.returncode, 30, result.stdout + result.stderr)
+                self.assertEqual(self.host.json("rollback-result.json")["action"], "refused-database-changed")
+                self.assertEqual(self.host.db.read_bytes(), written)
 
     def test_job_queue_changes_alongside_any_other_write_are_never_discarded(self):
         results = self.host.release(MIGRATIONS="20261006120000", CANDIDATE_UNHEALTHY="1",

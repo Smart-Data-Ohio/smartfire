@@ -122,48 +122,6 @@ fn approval_decisions_advance_the_revision_with_a_frozen_clock() {
 }
 
 #[test]
-fn work_fact_writes_advance_the_revision_with_a_frozen_clock() {
-    use crate::models::channel_thread::WorkChanges;
-    use crate::{ChannelThread, NewChannelThread, Room, RoomType};
-    let t = channel_thread_test::frozen();
-    t.write(|tx| {
-        let actor = User::find(tx.conn(), id("david"))?;
-        let room = Room::create_for(
-            tx,
-            RoomType::Board,
-            Some("Revisions"),
-            actor.id,
-            &[actor.id],
-        )?;
-        let mut thread = ChannelThread::create_board_post(
-            tx,
-            NewChannelThread {
-                room_id: room.id,
-                creator_id: actor.id,
-                name: Some("Check revision".into()),
-                work_status: Some("planned".into()),
-                ..Default::default()
-            },
-            None,
-        )?;
-        let mut previous = thread.updated_at;
-        for status in ["in_progress", "blocked", "planned"] {
-            thread.update_work(
-                tx,
-                &actor,
-                WorkChanges {
-                    status: Some(Some(status.into())),
-                    ..Default::default()
-                },
-            )?;
-            assert!(thread.updated_at > previous);
-            previous = thread.updated_at;
-        }
-        Ok(())
-    });
-}
-
-#[test]
 fn agent_steps_return_persisted_revisions_on_an_advancing_clock() {
     use crate::{AgentStep, AgentStepChanges, Message, NewAgentStep, NewMessage};
     let (_dir, db) = advancing_db();
@@ -181,7 +139,7 @@ fn agent_steps_return_persisted_revisions_on_an_advancing_clock() {
             tx,
             NewAgentStep {
                 agent_id: id("bender_agent"),
-                message_id: Some(message.id),
+                message_id: message.id,
                 name: "Check revision".into(),
                 ..Default::default()
             },
@@ -218,7 +176,7 @@ fn agent_step_writes_advance_the_revision_with_a_frozen_clock() {
             tx,
             NewAgentStep {
                 agent_id: id("bender_agent"),
-                message_id: Some(message.id),
+                message_id: message.id,
                 name: "Check revision".into(),
                 ..Default::default()
             },
@@ -232,81 +190,6 @@ fn agent_step_writes_advance_the_revision_with_a_frozen_clock() {
             },
         )?;
         assert!(step.updated_at > before);
-        Ok(())
-    });
-}
-
-#[test]
-fn bulk_thread_expiry_cannot_regress_a_work_revision() {
-    use crate::{ChannelThread, NewChannelThread};
-    let t = channel_thread_test::frozen();
-    t.write(|tx| {
-        let thread = ChannelThread::create(
-            tx,
-            NewChannelThread {
-                room_id: id("watercooler"),
-                creator_id: id("david"),
-                name: Some("Check revision".into()),
-                work_status: Some("planned".into()),
-                ..Default::default()
-            },
-        )?;
-        let previous = tx.now().since(jiff::SignedDuration::from_micros(1));
-        tx.conn().execute(
-            "UPDATE channel_threads SET updated_at=?,last_activity_at=? WHERE id=?",
-            rusqlite::params![
-                previous,
-                tx.now().ago(jiff::SignedDuration::from_hours(100)),
-                thread.id
-            ],
-        )?;
-        assert!(ChannelThread::close_stale_in(tx, Some(thread.room_id))? > 0);
-        let stored = ChannelThread::find(tx.conn(), thread.id)?;
-        assert!(stored.updated_at > previous);
-        assert_eq!(stored.closed_at, Some(tx.now()));
-        Ok(())
-    });
-}
-
-#[test]
-fn a_stale_settings_save_returns_the_work_state_of_its_new_revision() {
-    use crate::models::channel_thread::WorkChanges;
-    use crate::{ChannelThread, NewChannelThread, Room, RoomType};
-    let t = channel_thread_test::frozen();
-    t.write(|tx| {
-        let actor = User::find(tx.conn(), id("david"))?;
-        let room = Room::create_for(
-            tx,
-            RoomType::Board,
-            Some("Revisions"),
-            actor.id,
-            &[actor.id],
-        )?;
-        let mut thread = ChannelThread::create_board_post(
-            tx,
-            NewChannelThread {
-                room_id: room.id,
-                creator_id: actor.id,
-                name: Some("Check revision".into()),
-                work_status: Some("planned".into()),
-                ..Default::default()
-            },
-            None,
-        )?;
-        let mut stale = thread.clone();
-        thread.update_work(
-            tx,
-            &actor,
-            WorkChanges {
-                status: Some(Some("in_progress".into())),
-                ..Default::default()
-            },
-        )?;
-        stale.update_settings(tx, Some("Renamed"), None)?;
-        let stored = ChannelThread::find(tx.conn(), thread.id)?;
-        assert_eq!(stale.updated_at, stored.updated_at);
-        assert_eq!(stale.work_status, Some("in_progress".into()));
-        assert_eq!(stale.work_status_changed_at, stored.work_status_changed_at);
         Ok(())
     });
 }

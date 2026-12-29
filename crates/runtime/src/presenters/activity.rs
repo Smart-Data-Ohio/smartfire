@@ -10,11 +10,8 @@ pub struct Sources {
     messages: HashMap<i64, campfire_db::Message>,
     excerpts: HashMap<i64, String>,
     rooms: HashMap<i64, campfire_db::Room>,
-    work_events: HashMap<i64, campfire_db::WorkThreadEvent>,
-    nudges: HashMap<i64, campfire_db::BoardSlaNudge>,
     budget_notices: HashMap<i64, campfire_db::AgentBudgetNotice>,
     budget_agents: HashMap<i64, campfire_db::Agent>,
-    threads: HashMap<i64, campfire_db::ChannelThread>,
     actors: HashMap<i64, User>,
     room_names: RefCell<HashMap<i64, String>>,
     /// Associations batched for the SPA list by [`Sources::load_spa`].
@@ -29,12 +26,6 @@ pub struct Sources {
     extra_rooms: HashMap<i64, campfire_db::Room>,
 }
 impl Sources {
-    pub fn load(conn: &Connection, rows: &[ActivityItem]) -> Result<Self> {
-        Self::load_for(conn, rows, true)
-    }
-    pub fn load_json(conn: &Connection, rows: &[ActivityItem]) -> Result<Self> {
-        Self::load_for(conn, rows, false)
-    }
     /// [`Self::load`] plus every other source, room, thread and person the rows name, read in
     /// one query each, for the single-page app's list ([`spa_row`]).
     pub fn load_spa(
@@ -42,7 +33,7 @@ impl Sources {
         app: &crate::app::AppState,
         rows: &[ActivityItem],
     ) -> Result<Self> {
-        let mut sources = Self::load_for(conn, rows, true)?;
+        let mut sources = Self::load(conn, rows)?;
         if !sources.messages.is_empty() {
             let messages: Vec<_> = sources.messages.values().cloned().collect();
             let presenter = super::Presenter::new(conn, app, None).preload_plain_text(&messages)?;
@@ -99,7 +90,6 @@ impl Sources {
             .messages
             .values()
             .filter_map(|message| message.thread_id)
-            .filter(|id| !sources.threads.contains_key(id))
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
@@ -151,7 +141,7 @@ impl Sources {
             .collect();
         Ok(sources)
     }
-    fn load_for(conn: &Connection, rows: &[ActivityItem], extended: bool) -> Result<Self> {
+    pub fn load(conn: &Connection, rows: &[ActivityItem]) -> Result<Self> {
         let session_ids: Vec<_> = rows
             .iter()
             .filter(|row| row.source_type == "Session")
@@ -181,24 +171,6 @@ impl Sources {
             .into_iter()
             .map(|message| (message.id, message))
             .collect();
-        let work_ids = rows
-            .iter()
-            .filter(|row| row.source_type == "WorkThreadEvent")
-            .map(|row| row.source_id)
-            .collect::<Vec<_>>();
-        let work_events = campfire_db::WorkThreadEvent::for_ids(conn, &work_ids)?
-            .into_iter()
-            .map(|event| (event.id, event))
-            .collect::<HashMap<_, _>>();
-        let nudge_ids = rows
-            .iter()
-            .filter(|row| row.source_type == "BoardSlaNudge")
-            .map(|row| row.source_id)
-            .collect::<Vec<_>>();
-        let nudges = campfire_db::BoardSlaNudge::for_ids(conn, &nudge_ids)?
-            .into_iter()
-            .map(|nudge| (nudge.id, nudge))
-            .collect::<HashMap<_, _>>();
         let notice_ids = rows
             .iter()
             .filter(|row| row.source_type == "AgentBudgetNotice")
@@ -219,22 +191,9 @@ impl Sources {
         .into_iter()
         .map(|agent| (agent.id, agent))
         .collect::<HashMap<_, _>>();
-        let thread_ids = work_events
+        let actor_ids = budget_agents
             .values()
-            .map(|event| event.channel_thread_id)
-            .chain(nudges.values().map(|nudge| nudge.channel_thread_id))
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        let threads = campfire_db::ChannelThread::for_ids(conn, &thread_ids)?
-            .into_iter()
-            .map(|thread| (thread.id, thread))
-            .collect::<HashMap<_, _>>();
-        let actor_ids = work_events
-            .values()
-            .filter(|_| extended)
-            .filter_map(|event| event.actor_id)
-            .chain(budget_agents.values().map(|agent| agent.user_id))
+            .map(|agent| agent.user_id)
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
@@ -246,16 +205,7 @@ impl Sources {
                 .map(|user| (user.id, user))
                 .collect()
         };
-        let mut room_ids: Vec<_> = messages
-            .values()
-            .map(|message| message.room_id)
-            .chain(
-                threads
-                    .values()
-                    .filter(|_| extended)
-                    .map(|thread| thread.room_id),
-            )
-            .collect();
+        let mut room_ids: Vec<_> = messages.values().map(|message| message.room_id).collect();
         room_ids.sort_unstable();
         room_ids.dedup();
         let rooms = campfire_db::Room::for_ids(conn, &room_ids)?
@@ -268,11 +218,8 @@ impl Sources {
             saved,
             messages,
             rooms,
-            work_events,
-            nudges,
             budget_notices,
             budget_agents,
-            threads,
             actors,
             room_names: RefCell::default(),
             events: HashMap::new(),
@@ -341,11 +288,7 @@ impl Sources {
         }
     }
     fn thread_name(&self, conn: &Connection, id: i64) -> Result<String> {
-        match self
-            .message_threads
-            .get(&id)
-            .or_else(|| self.threads.get(&id))
-        {
+        match self.message_threads.get(&id) {
             Some(thread) => Ok(thread.name.clone()),
             None => Ok(campfire_db::ChannelThread::find(conn, id)?.name),
         }
@@ -365,16 +308,6 @@ impl Sources {
         self.sessions
             .get(&id)
             .ok_or(campfire_db::Error::RecordNotFound("Session"))
-    }
-    fn work_event(&self, row: &ActivityItem) -> Result<&campfire_db::WorkThreadEvent> {
-        self.work_events
-            .get(&row.source_id)
-            .ok_or_else(|| rusqlite::Error::QueryReturnedNoRows.into())
-    }
-    fn thread(&self, id: i64) -> Result<&campfire_db::ChannelThread> {
-        self.threads
-            .get(&id)
-            .ok_or(campfire_db::Error::RecordNotFound("ChannelThread"))
     }
     fn room_name(&self, conn: &Connection, id: i64, viewer: &User) -> Result<String> {
         self.room(id)?;
@@ -423,18 +356,6 @@ fn source_path(conn: &Connection, row: &ActivityItem, messages: &Sources) -> Res
                     campfire_routes::room_at_message(message.room_id, message.id)
                 }
             })
-            .unwrap_or_else(fallback),
-        "WorkThreadEvent" => messages
-            .work_events
-            .get(&row.source_id)
-            .and_then(|event| messages.threads.get(&event.channel_thread_id))
-            .map(|thread| format!("/rooms/{}?thread={}", thread.room_id, thread.id))
-            .unwrap_or_else(fallback),
-        "BoardSlaNudge" => messages
-            .nudges
-            .get(&row.source_id)
-            .and_then(|nudge| messages.threads.get(&nudge.channel_thread_id))
-            .map(|thread| format!("/rooms/{}?thread={}", thread.room_id, thread.id))
             .unwrap_or_else(fallback),
         "HuddleGrant" => messages
             .grant(conn, row.source_id)?
@@ -502,25 +423,6 @@ pub fn source_refs(
             if let Some(grant) = sources.grant(conn, row.source_id)? {
                 refs.room_id = Some(grant.room_id);
                 refs.creator_id = Some(grant.user_id);
-            }
-        }
-        "WorkThreadEvent" => {
-            if let Some(event) = sources.work_events.get(&row.source_id) {
-                refs.thread_id = Some(event.channel_thread_id);
-                refs.room_id = sources
-                    .threads
-                    .get(&event.channel_thread_id)
-                    .map(|thread| thread.room_id);
-                refs.creator_id = event.actor_id;
-            }
-        }
-        "BoardSlaNudge" => {
-            if let Some(nudge) = sources.nudges.get(&row.source_id) {
-                refs.thread_id = Some(nudge.channel_thread_id);
-                if let Some(thread) = sources.threads.get(&nudge.channel_thread_id) {
-                    refs.room_id = Some(thread.room_id);
-                    refs.creator_id = Some(thread.creator_id);
-                }
             }
         }
         "Event" => {
@@ -694,52 +596,6 @@ fn item_with(
                 format!("{caller} started a huddle")
             };
         }
-        "WorkThreadEvent" => {
-            let event = messages.work_event(item)?;
-            let thread = messages.thread(event.channel_thread_id)?;
-            result.created_at = Some(event.created_at.jiff());
-            result.title = format!(
-                "{} · {}",
-                messages.room_name(conn, thread.room_id, viewer)?,
-                thread.name
-            );
-            result.author = Some(
-                event
-                    .actor_id
-                    .and_then(|id| messages.actors.get(&id))
-                    .map(|user| user.display_name().to_owned())
-                    .unwrap_or_else(|| "Work thread".into()),
-            );
-            result.body = work_event_body(event);
-        }
-        "BoardSlaNudge" => {
-            let nudge = messages
-                .nudges
-                .get(&item.source_id)
-                .ok_or(campfire_db::Error::RecordNotFound("BoardSlaNudge"))?;
-            let thread = messages.thread(nudge.channel_thread_id)?;
-            result.created_at = Some(nudge.created_at.jiff());
-            result.title = format!(
-                "{} · {}",
-                messages.room_name(conn, thread.room_id, viewer)?,
-                thread.name
-            );
-            let minutes = nudge.waited_minutes(app.db.env().now());
-            let age = if minutes >= 60 {
-                format!("{:.1} hours", (minutes as f64 / 6.0).round() / 10.0)
-            } else {
-                format!("{minutes} minutes")
-            };
-            result.body = format!(
-                "{} in {} for {age}",
-                if nudge.stage == "escalation" {
-                    "Escalated: sitting"
-                } else {
-                    "Sitting"
-                },
-                humanize(Some(&nudge.work_status))
-            );
-        }
         "ScheduledMessage" => {
             let scheduled = messages
                 .scheduled_message(conn, item.source_id)?
@@ -794,9 +650,6 @@ fn event_label(kind: &str) -> &str {
         "reply" => "Reply",
         "keyword_alert" => "Keyword alert",
         "thread_activity" => "Followed thread",
-        "work_assignment" => "Work assignment",
-        "work_update" => "Work update",
-        "work_sla" => "SLA breach",
         "huddle_started" => "Incoming huddle",
         "huddle_missed" => "Missed huddle",
         "event_invitation" => "Event invitation",
@@ -842,7 +695,7 @@ pub fn payload(
     app: &crate::app::AppState,
     row: &ActivityItem,
 ) -> Result<Payload> {
-    let messages = Sources::load_json(conn, std::slice::from_ref(row))?;
+    let messages = Sources::load(conn, std::slice::from_ref(row))?;
     payload_with_sources(conn, app, row, &messages)
 }
 pub fn payload_with_sources(
@@ -905,16 +758,6 @@ pub fn payload_with_sources(
             source.path = format!("/rooms/{}", grant.room_id);
             Some(source)
         }
-        "WorkThreadEvent" => {
-            let event = messages.work_event(row)?;
-            source.body = work_event_body(event);
-            let thread = messages.thread(event.channel_thread_id)?;
-            source.room_id = Some(thread.room_id);
-            source.thread_id = Some(thread.id);
-            source.creator_id = event.actor_id;
-            source.path = format!("/rooms/{}?thread={}", thread.room_id, thread.id);
-            Some(source)
-        }
         "Event" => {
             let event =
                 campfire_db::models::calendar_event::CalendarEvent::find(conn, row.source_id)?;
@@ -960,7 +803,7 @@ pub fn payload_with_sources(
             Some(source)
         }
         // Rails intentionally has no JSON source branch for these three models.
-        "BoardSlaNudge" | "ScheduledMessage" | "TwoFactorCredential" => None,
+        "ScheduledMessage" | "TwoFactorCredential" => None,
         _ => None,
     };
     let source = source.map(|mut source| {
@@ -995,18 +838,6 @@ fn truncate(text: String) -> String {
         text
     }
 }
-fn humanize(value: Option<&str>) -> String {
-    let value = value
-        .filter(|v| !campfire_richtext::ruby::is_blank(v))
-        .unwrap_or("None")
-        .replace('_', " ");
-    let mut chars = value.chars();
-    chars
-        .next()
-        .map(|c| c.to_uppercase().to_string() + &rails_compat::unicode::downcase(chars.as_str()))
-        .unwrap_or_default()
-}
-
 fn event_body(
     conn: &Connection,
     event: &campfire_db::models::calendar_event::CalendarEvent,
@@ -1048,34 +879,6 @@ fn event_body(
         _ => format!("Event updated: {start}."),
     })
 }
-fn work_event_body(event: &campfire_db::WorkThreadEvent) -> String {
-    let mut changes = Vec::new();
-    if event.from_status != event.to_status {
-        changes.push(format!(
-            "Status: {} → {}",
-            humanize(event.from_status.as_deref()),
-            humanize(event.to_status.as_deref())
-        ));
-    }
-    if event.from_owner_id != event.to_owner_id {
-        let name = |value: Option<&str>| {
-            value
-                .filter(|v| !campfire_richtext::ruby::is_blank(v))
-                .unwrap_or("unassigned")
-                .to_owned()
-        };
-        changes.push(format!(
-            "Owner: {} → {}",
-            name(event.from_owner_name.as_deref()),
-            name(event.to_owner_name.as_deref())
-        ));
-    }
-    if changes.is_empty() {
-        "Work thread updated".into()
-    } else {
-        campfire_presentation::helpers::to_sentence(&changes, " and ")
-    }
-}
 fn session_body(created_at: campfire_db::Timestamp, session: &campfire_db::Session) -> String {
     let at = created_at
         .jiff()
@@ -1089,7 +892,6 @@ fn session_body(created_at: campfire_db::Timestamp, session: &campfire_db::Sessi
 fn budget_details<'a>(agent: &campfire_db::Agent, cap: &'a str) -> (&'a str, Option<i64>) {
     match cap {
         "messages" => ("messages", agent.daily_message_cap),
-        "board_posts" => ("board posts", agent.daily_board_post_cap),
         "external_actions" => ("external actions", agent.daily_external_action_cap),
         _ => (cap, None),
     }

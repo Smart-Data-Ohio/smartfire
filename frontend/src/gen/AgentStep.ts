@@ -2,23 +2,11 @@
 import type { AgentStepStatus } from "./AgentStepStatus";
 
 /**
- * One step an agent reports while it works (`AgentStep#payload`): shown under the agent's
- * message as "Steps (n)" (`agent_steps/_steps.html`), or on a work thread it owns.
- *
- * Steps belong to exactly one parent, a message or a work thread, and are never deleted
- * except with it. So the client merges steps by `id`, keeping the copy with the later
+ * Steps are attached to agent messages. Merge by id and keep the latest
  * `updatedAt` (on a tie, the later arrival). Changing a step doesn't touch its message's
  * `updatedAt`.
  */
-export type AgentStep = { id: number,
-/**
- * Set for a step on a message; `threadId` is `null` then.
- */
-messageId: number | null,
-/**
- * Set for a step on a work thread; `messageId` is `null` then.
- */
-threadId: number | null,
+export type AgentStep = { id: number, messageId: number,
 /**
  * Up to 120 characters.
  */

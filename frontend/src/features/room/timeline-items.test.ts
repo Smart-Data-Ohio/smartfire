@@ -55,12 +55,12 @@ function layout(
   list: readonly MessageDTO[],
   timeline: Partial<Timeline> = {},
   pending: readonly PendingMessage[] = [],
-  introFirst = false,
+  offerEarlier = false,
   revealed: ReadonlySet<number> = new Set(),
   focusId: number | null = null,
 ): TimelineItem[] {
   return timelineItems({
-    introFirst,
+    offerEarlier,
     revealed,
     focusId,
     timeline: {
@@ -328,17 +328,11 @@ describe("prepended", () => {
     );
   });
 
-  it("keeps an intro that leads first above a window short of the start", () => {
+  it("offers earlier replies until a folded thread reaches the beginning", () => {
     const list = [message(1, 7, local(6, 9, 0))];
 
-    expect(summary(layout(list, { before: 1 }, [], true))).toEqual([
-      "intro",
-      "earlier",
-      "day:Today",
-      "1*",
-    ]);
+    expect(summary(layout(list, { before: 1 }, [], true))).toEqual(["earlier", "day:Today", "1*"]);
     expect(summary(layout(list, { before: 1, loadingOlder: true }, [], true))).toEqual([
-      "intro",
       "loading",
       "day:Today",
       "1*",

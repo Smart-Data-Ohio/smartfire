@@ -33,7 +33,6 @@ pub enum RoomKind {
     Direct,
     Voice,
     Stage,
-    Board,
 }
 
 /// A message as `messages/_message` renders it.
@@ -226,7 +225,6 @@ impl RoomKind {
             RoomKind::Direct => "rooms_direct",
             RoomKind::Voice => "rooms_voice",
             RoomKind::Stage => "rooms_stage",
-            RoomKind::Board => "rooms_board",
         }
     }
 }

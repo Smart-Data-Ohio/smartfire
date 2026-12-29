@@ -13,8 +13,7 @@ pub const STATUSES: [&str; 4] = ["pending", "running", "done", "failed"];
 pub struct AgentStep {
     pub id: i64,
     pub agent_id: i64,
-    pub message_id: Option<i64>,
-    pub channel_thread_id: Option<i64>,
+    pub message_id: i64,
     pub name: String,
     pub status: String,
     pub input_summary: Option<String>,
@@ -27,8 +26,7 @@ pub struct AgentStep {
 #[derive(Debug, Clone)]
 pub struct NewAgentStep {
     pub agent_id: i64,
-    pub message_id: Option<i64>,
-    pub channel_thread_id: Option<i64>,
+    pub message_id: i64,
     pub name: String,
     pub status: String,
     pub input_summary: Option<String>,
@@ -39,8 +37,7 @@ impl Default for NewAgentStep {
     fn default() -> Self {
         Self {
             agent_id: 0,
-            message_id: None,
-            channel_thread_id: None,
+            message_id: 0,
             name: String::new(),
             status: "running".into(),
             input_summary: None,
@@ -59,26 +56,18 @@ pub struct AgentStepChanges {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StepParentChange {
-    pub message_id: Option<i64>,
-    pub thread_id: Option<i64>,
+    pub message_id: i64,
 }
 impl crate::events::Broadcast for StepParentChange {
     const KIND: &'static str = "Agents::Steps#broadcast_parent";
 }
 
-fn work(thread: &ChannelThread) -> bool {
-    thread
-        .work_status
-        .as_deref()
-        .is_some_and(|s| !campfire_richtext::ruby::is_blank(s))
-}
 impl AgentStep {
     fn from_row(r: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: r.get("id")?,
             agent_id: r.get("agent_id")?,
             message_id: r.get("message_id")?,
-            channel_thread_id: r.get("channel_thread_id")?,
             name: r.get("name")?,
             status: r.get("status")?,
             input_summary: r.get("input_summary")?,
@@ -92,7 +81,7 @@ impl AgentStep {
     pub fn find(conn: &Connection, id: i64) -> Result<Option<Self>> {
         query_one(
             conn,
-            "SELECT * FROM agent_steps WHERE id=?",
+            "SELECT * FROM agent_steps WHERE id=? AND message_id IS NOT NULL",
             [id],
             Self::from_row,
         )
@@ -131,74 +120,39 @@ impl AgentStep {
         if a.duration_ms.is_some_and(|duration| duration < 0) {
             errors.add("duration_ms", "must be greater than or equal to 0");
         }
-        if a.message_id.is_some() == a.channel_thread_id.is_some() {
-            errors.add("base", "Step must belong to exactly one message or thread");
-        }
-        if let Some(message) = a
-            .message_id
-            .map(|id| Message::find_by_id(conn, id))
-            .transpose()?
-            .flatten()
-            && Some(message.creator_id) != user
+        if Message::find_by_id(conn, a.message_id)?
+            .is_none_or(|message| Some(message.creator_id) != user)
         {
             errors.add("message", "must be the agent's own message");
         }
-        if let Some(thread) = a
-            .channel_thread_id
-            .map(|id| ChannelThread::find_by_id(conn, id))
-            .transpose()?
-            .flatten()
-            && (!work(&thread) || thread.work_owner_id != user)
-        {
-            errors.add("channel_thread", "must be work the agent owns");
-        }
         if exclude.is_none() {
-            let count: i64 = if let Some(message) = a.message_id {
-                conn.query_row(
-                    "SELECT COUNT(*) FROM agent_steps WHERE message_id=?",
-                    [message],
-                    |r| r.get(0),
-                )?
-            } else if let Some(thread) = a.channel_thread_id {
-                conn.query_row(
-                    "SELECT COUNT(*) FROM agent_steps WHERE channel_thread_id=?",
-                    [thread],
-                    |r| r.get(0),
-                )?
-            } else {
-                0
-            };
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM agent_steps WHERE message_id=?",
+                [a.message_id],
+                |r| r.get(0),
+            )?;
             if count >= 50 {
-                errors.add("base", "Steps are limited to 50 per message or thread");
+                errors.add("base", "Steps are limited to 50 per message");
             }
         }
         Ok(errors)
     }
     pub fn create(tx: &Tx<'_>, a: NewAgentStep) -> Result<Self> {
         Self::validate(tx.conn(), &a, None)?.into_result()?;
-        let position: Option<i64> = if let Some(message) = a.message_id {
-            tx.conn().query_row(
-                "SELECT MAX(position) FROM agent_steps WHERE message_id=?",
-                [message],
-                |r| r.get(0),
-            )?
-        } else {
-            tx.conn().query_row(
-                "SELECT MAX(position) FROM agent_steps WHERE channel_thread_id=?",
-                [a.channel_thread_id],
-                |r| r.get(0),
-            )?
-        };
+        let position: Option<i64> = tx.conn().query_row(
+            "SELECT MAX(position) FROM agent_steps WHERE message_id=?",
+            [a.message_id],
+            |r| r.get(0),
+        )?;
         let position = position.unwrap_or(-1) + 1;
         let now = tx.now();
-        let id=tx.conn().query_row("INSERT INTO agent_steps(agent_id,message_id,channel_thread_id,name,status,input_summary,output_summary,duration_ms,position,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id",params![a.agent_id,a.message_id,a.channel_thread_id,a.name,a.status,a.input_summary,a.output_summary,a.duration_ms,position,now,now],|r|r.get(0))?;
+        let id=tx.conn().query_row("INSERT INTO agent_steps(agent_id,message_id,name,status,input_summary,output_summary,duration_ms,position,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id",params![a.agent_id,a.message_id,a.name,a.status,a.input_summary,a.output_summary,a.duration_ms,position,now,now],|r|r.get(0))?;
         Ok(Self::find(tx.conn(), id)?.expect("inserted step"))
     }
     fn attributes(&self) -> NewAgentStep {
         NewAgentStep {
             agent_id: self.agent_id,
             message_id: self.message_id,
-            channel_thread_id: self.channel_thread_id,
             name: self.name.clone(),
             status: self.status.clone(),
             input_summary: self.input_summary.clone(),
@@ -240,29 +194,13 @@ impl AgentStep {
     }
     pub fn payload(&self) -> Value {
         compact(
-            json!({"id":self.id,"message_id":self.message_id,"thread_id":self.channel_thread_id,"name":self.name,"status":self.status,"input_summary":self.input_summary,"output_summary":self.output_summary,"duration_ms":self.duration_ms,"position":self.position,"created_at":json_time(self.created_at),"updated_at":json_time(self.updated_at)}),
+            json!({"id":self.id,"message_id":self.message_id,"name":self.name,"status":self.status,"input_summary":self.input_summary,"output_summary":self.output_summary,"duration_ms":self.duration_ms,"position":self.position,"created_at":json_time(self.created_at),"updated_at":json_time(self.updated_at)}),
         )
     }
-    fn broadcast_parent(&self, tx: &mut Tx<'_>) -> Result<()> {
-        let message = match self.message_id {
-            Some(id) if exists(tx.conn(), "SELECT 1 FROM messages WHERE id=?", [id])? => Some(id),
-            _ => None,
-        };
-        let thread = match (message, self.channel_thread_id) {
-            (None, Some(id))
-                if exists(tx.conn(), "SELECT 1 FROM channel_threads WHERE id=?", [id])? =>
-            {
-                Some(id)
-            }
-            _ => None,
-        };
-        if message.is_some() || thread.is_some() {
-            tx.emit_after_commit(Event::broadcast(&StepParentChange {
-                message_id: message,
-                thread_id: thread,
-            }));
-        }
-        Ok(())
+    fn broadcast_parent(&self, tx: &mut Tx<'_>) {
+        tx.emit_after_commit(Event::broadcast(&StepParentChange {
+            message_id: self.message_id,
+        }));
     }
 }
 
@@ -283,30 +221,17 @@ fn parent_room(conn: &Connection, a: &NewAgentStep) -> Result<Option<i64>> {
     let Some(user_id) = user else {
         return Ok(None);
     };
-    if let Some(message_id) = a.message_id {
-        let Some(message) =
-            Message::find_by_id(conn, message_id)?.filter(|m| m.creator_id == user_id)
-        else {
-            return Ok(None);
-        };
-        if let Some(thread_id) = message.thread_id
-            && !ChannelThread::find(conn, thread_id)?.readable_by(conn, user_id)?
-        {
-            return Ok(None);
-        }
-        Ok(Some(message.room_id))
-    } else {
-        let Some(thread) = a
-            .channel_thread_id
-            .map(|id| ChannelThread::find_by_id(conn, id))
-            .transpose()?
-            .flatten()
-            .filter(|t| t.work_owner_id == Some(user_id))
-        else {
-            return Ok(None);
-        };
-        Ok(thread.readable_by(conn, user_id)?.then_some(thread.room_id))
+    let message_id = a.message_id;
+    let Some(message) = Message::find_by_id(conn, message_id)?.filter(|m| m.creator_id == user_id)
+    else {
+        return Ok(None);
+    };
+    if let Some(thread_id) = message.thread_id
+        && !ChannelThread::find(conn, thread_id)?.readable_by(conn, user_id)?
+    {
+        return Ok(None);
     }
+    Ok(Some(message.room_id))
 }
 fn invalid(errors: Errors) -> ServiceResult {
     let error = crate::slash_commands::sentence(errors.full_messages());
@@ -333,28 +258,14 @@ pub fn create_with_input_errors(
     input_errors: Errors,
 ) -> Result<ServiceResult> {
     attributes.agent_id = agent_id;
-    if attributes.message_id.is_some() == attributes.channel_thread_id.is_some() {
-        return Ok(ServiceResult::fail(
-            "Exactly one of message_id or thread_id is required",
-            422,
-        ));
-    };
-    let missing = if attributes.message_id.is_some() {
-        "Message not found"
-    } else {
-        "Work not found"
-    };
+    let missing = "Message not found";
     let Some(room) = parent_room(tx.conn(), &attributes)? else {
         return Ok(ServiceResult::fail(missing, 404));
     };
     if !member(tx.conn(), agent_id, room)? {
         return Ok(ServiceResult::fail(missing, 404));
     };
-    let capability = if attributes.message_id.is_some() {
-        "post_messages"
-    } else {
-        "manage_threads"
-    };
+    let capability = "post_messages";
     if !super::agent_access::capability_for_agent(tx.conn(), agent_id, capability, Some(room))? {
         return Ok(ServiceResult::fail(
             format!("Forbidden: agent lacks {capability} capability"),
@@ -381,7 +292,7 @@ pub fn create_with_input_errors(
         return Ok(invalid(errors));
     };
     let step = AgentStep::create(tx, attributes)?;
-    step.broadcast_parent(tx)?;
+    step.broadcast_parent(tx);
     Ok(ServiceResult::ok(step.payload(), 201))
 }
 /// Same seam as create, retaining live parent authorization on updates.
@@ -395,11 +306,7 @@ pub fn update_with_input_errors(
     let Some(mut step) = AgentStep::find(tx.conn(), id)?.filter(|s| s.agent_id == agent_id) else {
         return Ok(ServiceResult::fail("Step not found", 404));
     };
-    let capability = if step.message_id.is_some() {
-        "post_messages"
-    } else {
-        "manage_threads"
-    };
+    let capability = "post_messages";
     let forbidden = || {
         ServiceResult::fail(
             format!("Forbidden: agent lacks {capability} capability"),
@@ -409,15 +316,7 @@ pub fn update_with_input_errors(
     let Some(room) = parent_room(tx.conn(), &step.attributes())? else {
         return Ok(forbidden());
     };
-    let is_work = step.message_id.is_some()
-        || step
-            .channel_thread_id
-            .map(|id| ChannelThread::find_by_id(tx.conn(), id))
-            .transpose()?
-            .flatten()
-            .is_some_and(|t| work(&t));
-    if !is_work
-        || !member(tx.conn(), agent_id, room)?
+    if !member(tx.conn(), agent_id, room)?
         || !super::agent_access::capability_for_agent(tx.conn(), agent_id, capability, Some(room))?
     {
         return Ok(forbidden());
@@ -428,6 +327,6 @@ pub fn update_with_input_errors(
             error => Err(error),
         };
     };
-    step.broadcast_parent(tx)?;
+    step.broadcast_parent(tx);
     Ok(ServiceResult::ok(step.payload(), 200))
 }

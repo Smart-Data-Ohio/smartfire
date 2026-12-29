@@ -65,6 +65,9 @@ pub fn grants(conn: &Connection, agent_id: i64, bot_id: i64, viewer: &User) -> R
         .map(|room| Ok((room.id, super::room_display_name(conn, room, viewer)?)))
         .collect::<Result<_>>()?;
     for (id, capability, room_id, granted_by, created_at, revoked, compatible, effective) in rows {
+        if !campfire_db::models::agent_access::CAPABILITIES.contains(&capability.as_str()) {
+            continue;
+        }
         let room_name = match room_id {
             None => "Workspace-wide".into(),
             Some(id) => names

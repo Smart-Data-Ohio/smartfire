@@ -93,7 +93,6 @@ function thread(status: Thread["status"], lastActivityMinute: number, id = THREA
     autoArchiveAfterMinutes: 4320,
     visibility: "public",
     createdAt: "2026-10-06T09:30:00.000Z",
-    work: null,
   };
 }
 
@@ -390,8 +389,6 @@ describe("threads", () => {
       status: "ready" as const,
       error: null,
       permissions: null,
-      work: null,
-      workFacts: null,
     };
 
     const open = { ...listed, threadPanes: { [THREAD]: pane, 71: pane } };
@@ -566,8 +563,6 @@ describe("threads", () => {
       status: "ready" as const,
       error: null,
       permissions: null,
-      work: null,
-      workFacts: null,
     };
 
     const lost = events(

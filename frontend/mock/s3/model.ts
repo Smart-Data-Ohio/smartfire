@@ -46,10 +46,8 @@ export function compareKeys(left: KeysetKey, right: KeysetKey, ascending = false
   return ascending ? order : -order;
 }
 
-/** Threads one page of a room's list or the work list holds. */
 export const THREADS_PER_PAGE = 200;
 
-/** Events one page of a list section or the work-link picker holds. */
 export const EVENTS_PER_PAGE = 100;
 
 /** Threads of each room the forward picker's pages hold. */

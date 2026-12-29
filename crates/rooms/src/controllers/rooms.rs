@@ -5,11 +5,9 @@
 //! The subclasses (`Rooms::OpensController` and friends) re-declare `before_action :set_room`
 //! (and `ensure_can_administer`) with their own `only:`, which *replaces* the parent's callback.
 //! So the actions they inherit from here but don't list (`destroy` for opens/closeds) run without
-//! `set_room` and raise on the nil `@room`, as in the reference. Direct show and board destroy
+//! `set_room` and raise on the nil `@room`, as in the reference. Direct show
 //! are implemented on their own controllers.
 
-pub mod board_automations;
-pub mod boards;
 pub mod call_moderation;
 
 pub mod closeds;
@@ -46,7 +44,6 @@ pub enum Scope {
     Directs,
     Voices,
     Stages,
-    Boards,
 }
 
 impl Scope {
@@ -57,7 +54,6 @@ impl Scope {
             Scope::Directs => room.room_type == RoomType::Direct,
             Scope::Voices => room.room_type == RoomType::Voice,
             Scope::Stages => room.room_type == RoomType::Stage,
-            Scope::Boards => room.room_type == RoomType::Board,
         }
     }
 }

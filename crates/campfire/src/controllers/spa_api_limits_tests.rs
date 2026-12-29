@@ -3,7 +3,7 @@
 
 use axum::http::{Method, StatusCode};
 use campfire_api_types as api;
-use campfire_db::{Agent, AgentGrant, AgentKind, NewAgent, NewGrant, Room, User};
+use campfire_db::{AgentGrant, NewGrant, Room};
 use serde_json::{Value, json};
 
 use super::api_tests::{BOOSTED, app, get, json_body, parse};
@@ -13,9 +13,6 @@ use crate::controllers::presenters::test_support::{
 };
 
 const DESIGNERS: i64 = 654632876;
-const BOARD: i64 = 699448332;
-/// A work thread on the board.
-const PLANNED: i64 = 4;
 const OPEN_POLL: i64 = 1;
 const LAUNCH: i64 = 390339825;
 
@@ -69,73 +66,6 @@ async fn boot() -> TestApp {
 
 fn numbered(prefix: &str, count: usize) -> Vec<String> {
     (0..count).map(|n| format!("{prefix}{n}")).collect()
-}
-
-const TOO_MANY_TAGS: &str = "are limited to 5 per post";
-
-#[tokio::test]
-async fn work_lists_are_limited_before_the_write() {
-    let a = boot().await;
-    initialize(&a).await;
-    let mut david = a.sign_in(DAVID).await;
-    let work = format!("/api/v1/threads/{PLANNED}/work");
-    let posts = format!("/api/v1/rooms/{BOARD}/posts");
-    let post = |tags: Value| {
-        json!({
-            "name": "Tagged", "status": "planned", "tags": tags,
-            "message": {"clientMessageId": "limits-tagged-post", "markdownSource": "Text"},
-        })
-    };
-    for tags in [json!(numbered("tag", 6)), json!(numbered("tag", 20_000))] {
-        let error = ("tags", TOO_MANY_TAGS);
-        refused(
-            &a,
-            &mut david,
-            Method::PATCH,
-            &work,
-            json!({"tags": tags}),
-            error,
-        )
-        .await;
-        refused(&a, &mut david, Method::POST, &posts, post(tags), error).await;
-    }
-    // Repeats count once, and keep the order they first appeared in.
-    let repeated = json!([
-        "ops", "Rust", "ops", "rust", "beta", "ops", "rust", "alpha", "ops"
-    ]);
-    accepted(&mut david, Method::PATCH, &work, json!({"tags": repeated})).await;
-
-    let handoff = format!("{work}/handoff");
-    let package = |summary: String, links: Value, questions: Value| {
-        json!({
-            "receiverAgentId": AGENT, "summary": summary,
-            "links": links, "openQuestions": questions,
-        })
-    };
-    for (body, error) in [
-        (
-            package("a".repeat(2001), json!([]), json!([])),
-            ("summary", "is too long (maximum is 2000 characters)"),
-        ),
-        (
-            package(
-                "Over".into(),
-                json!(numbered("https://example.com/", 11)),
-                json!([]),
-            ),
-            ("links", "are limited to 10 per handoff"),
-        ),
-        (
-            package(
-                "Over".into(),
-                json!([]),
-                json!(numbered("Question ", 20_000)),
-            ),
-            ("openQuestions", "are limited to 10 per handoff"),
-        ),
-    ] {
-        refused(&a, &mut david, Method::POST, &handoff, body, error).await;
-    }
 }
 
 #[tokio::test]
@@ -208,7 +138,7 @@ async fn room_names_are_limited_on_create_and_update() {
     let mut david = a.sign_in(DAVID).await;
     let long = ("name", "is too long (maximum is 100 characters)");
     let over = "é".repeat(101);
-    for kind in ["open", "closed", "board", "voice", "stage"] {
+    for kind in ["open", "closed", "voice", "stage"] {
         let body = |key: &str, name: &str| json!({"type": kind, "clientRoomId": key, "name": name, "userIds": [DAVID]});
         let refusal = body("limits-over", &over);
         refused(&a, &mut david, Method::POST, "/api/v1/rooms", refusal, long).await;
@@ -404,75 +334,35 @@ async fn tool_refusal(a: &TestApp, name: &str, args: Value) -> String {
 }
 
 #[tokio::test]
-async fn agent_tools_limit_lists_and_reactions() {
+async fn agent_tools_limit_reactions() {
     let a = boot().await;
     initialize(&a).await;
-    let receiver = a
-        .db()
+    a.db()
         .write(|tx| {
-            let bot = User::create_bot(tx, "Receiver", None)?;
-            let receiver = Agent::create(
+            Room::find(tx.conn(), ALL_TALK)?.grant_to(tx, &[BENDER])?;
+            AgentGrant::create(
                 tx,
-                NewAgent {
-                    user_id: bot.id,
-                    owner_id: Some(DAVID),
-                    kind: AgentKind::Workspace,
+                NewGrant {
+                    agent_id: AGENT,
+                    capability: "react".into(),
+                    granted_by_id: DAVID,
                     ..Default::default()
                 },
             )?;
-            for room in [BOARD, ALL_TALK] {
-                Room::find(tx.conn(), room)?.grant_to(tx, &[BENDER, bot.id])?;
-            }
-            for agent_id in [AGENT, receiver.id] {
-                for capability in ["read_messages", "post_messages", "manage_threads", "react"] {
-                    AgentGrant::create(
-                        tx,
-                        NewGrant {
-                            agent_id,
-                            capability: capability.into(),
-                            granted_by_id: DAVID,
-                            ..Default::default()
-                        },
-                    )?;
-                }
-            }
-            tx.conn().execute(
-                "UPDATE channel_threads SET work_owner_id=? WHERE id=?",
-                [BENDER, PLANNED],
-            )?;
-            Ok(receiver.id)
+            Ok(())
         })
         .await
         .unwrap();
-    let tags = json!(numbered("tag", 20_000));
-    for (name, args, message) in [
-        (
-            "create_board_post",
-            json!({"room_id": BOARD, "title": "Tagged", "tags": tags}),
-            TOO_MANY_TAGS,
-        ),
-        (
-            "update_work",
-            json!({"work_id": PLANNED, "tags": tags}),
-            TOO_MANY_TAGS,
-        ),
-        (
-            "handoff_work",
-            json!({
-                "work_id": PLANNED, "receiver_agent_id": receiver, "summary": "Over",
-                "links": numbered("https://example.com/", 20_000),
-            }),
-            "are limited to 10 per handoff",
-        ),
-        (
-            "react",
-            json!({"message_id": BOOSTED, "content": "a".repeat(17)}),
-            "is too long (maximum is 16 characters)",
-        ),
-    ] {
-        let refusal = tool_refusal(&a, name, args).await;
-        assert!(refusal.contains(message), "{name}: {refusal}");
-    }
+    let refusal = tool_refusal(
+        &a,
+        "react",
+        json!({"message_id": BOOSTED, "content": "a".repeat(17)}),
+    )
+    .await;
+    assert!(
+        refusal.contains("is too long (maximum is 16 characters)"),
+        "{refusal}"
+    );
 }
 
 #[tokio::test]

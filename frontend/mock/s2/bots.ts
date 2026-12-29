@@ -191,7 +191,7 @@ export function createBots(
   });
 
   const agentOf = (agent: AgentRecord): BotAgent => {
-    const [messages, posts, actions] = agent.caps;
+    const [messages, actions] = agent.caps;
     const of = (cap: number | null) => (cap === null ? "" : `/${cap}`);
 
     return {
@@ -200,9 +200,8 @@ export function createBots(
       runtime: agent.runtime,
       description: agent.description,
       dailyMessageCap: messages,
-      dailyBoardPostCap: posts,
       dailyExternalActionCap: actions,
-      usage: `0${of(messages)} messages · 0${of(posts)} board posts · 0${of(actions)} external actions`,
+      usage: `0${of(messages)} messages · 0${of(actions)} external actions`,
       suspended: agent.suspended,
       paused: !agent.suspended && agent.pausedAt !== null,
       ledgerUrl: `/agents/${agent.id}/events`,
@@ -343,15 +342,12 @@ export function createBots(
     const picked = botAvatarChange(body, (message) => refusedField("botAvatar", message));
     const agent = field(body, "agent");
 
-    const caps: [number | null, number | null, number | null] = [
+    const caps: [number | null, number | null] = [
       field(agent, "dailyMessageCap") === undefined
         ? (record.agent?.caps[0] ?? null)
         : cap(stringField(agent, "dailyMessageCap"), "dailyMessageCap", errors),
-      field(agent, "dailyBoardPostCap") === undefined
-        ? (record.agent?.caps[1] ?? null)
-        : cap(stringField(agent, "dailyBoardPostCap"), "dailyBoardPostCap", errors),
       field(agent, "dailyExternalActionCap") === undefined
-        ? (record.agent?.caps[2] ?? null)
+        ? (record.agent?.caps[1] ?? null)
         : cap(stringField(agent, "dailyExternalActionCap"), "dailyExternalActionCap", errors),
     ];
 

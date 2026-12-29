@@ -147,22 +147,12 @@ impl SyncRenderer for Renderer {
 
     fn thread(
         &self,
-        conn: &Connection,
+        _conn: &Connection,
         thread: &campfire_db::ChannelThread,
     ) -> Option<api::Thread> {
         let app = self.app.upgrade()?;
         let now = app.db.env().now();
-        let dto = Room::find(conn, thread.room_id)
-            .and_then(|room| {
-                let work =
-                    crate::work::facts(conn, &app.secrets, std::slice::from_ref(thread), now)?
-                        .remove(&thread.id);
-                Ok(dto::thread(thread, &room, now, work))
-            })
-            .inspect_err(
-                |error| tracing::warn!(%error, thread_id = thread.id, "sync: thread not rendered"),
-            )
-            .ok();
+        let dto = Some(dto::thread(thread, now));
         #[cfg(feature = "test-support")]
         crate::test_hooks::after_thread_snapshot(app.db.path(), thread.id);
         dto
@@ -260,34 +250,19 @@ impl SyncRenderer for Renderer {
     fn agent_steps(
         &self,
         conn: &Connection,
-        message_id: Option<i64>,
-        thread_id: Option<i64>,
+        id: i64,
     ) -> campfire_db::Result<Option<api::AgentStepsChanged>> {
-        if let Some(id) = message_id {
-            let Some(message) = Message::find_by_id(conn, id)? else {
-                return Ok(None);
-            };
-            let steps = dto::message_steps(conn, &[id])?
-                .remove(&id)
-                .unwrap_or_default();
-            return Ok(Some(api::AgentStepsChanged {
-                room_id: message.room_id,
-                message_id: Some(id),
-                thread_id: message.thread_id,
-                steps,
-            }));
-        }
-        let Some(id) = thread_id else {
+        let Some(message) = Message::find_by_id(conn, id)? else {
             return Ok(None);
         };
-        let Some(thread) = campfire_db::ChannelThread::find_by_id(conn, id)? else {
-            return Ok(None);
-        };
+        let steps = dto::message_steps(conn, &[id])?
+            .remove(&id)
+            .unwrap_or_default();
         Ok(Some(api::AgentStepsChanged {
-            room_id: thread.room_id,
-            message_id: None,
-            thread_id: Some(id),
-            steps: dto::thread_steps(conn, id)?,
+            room_id: message.room_id,
+            message_id: id,
+            thread_id: message.thread_id,
+            steps,
         }))
     }
 
@@ -785,7 +760,6 @@ fn event_thread_id(event: &api::SyncEvent) -> Option<i64> {
         | api::SyncPayload::Presence(_)
         | api::SyncPayload::MessagePinned(_)
         | api::SyncPayload::ThreadRemoved(_)
-        | api::SyncPayload::BoardAutomationsChanged(_)
         | api::SyncPayload::SavedChanged(_)
         | api::SyncPayload::ActivityRemoved(_)
         | api::SyncPayload::ActivityRead(_)

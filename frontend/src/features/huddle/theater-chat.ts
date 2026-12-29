@@ -7,7 +7,6 @@
  */
 import { useStore as useZustand } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { useStore } from "../../store/store.ts";
 import { usePhoneLayout } from "../panes/use-right-pane.ts";
 import { type CallState, useCall } from "./call-store.ts";
 import { callActiveIn, useCallViewCovers } from "./call-view-cover.ts";
@@ -53,7 +52,7 @@ export function theaterIn(state: CallState, roomId: number): boolean {
 
 /**
  * Whether `roomId`'s chat shows beside its theater mode: the call view is up (desktop: open; a
- * phone: covering the room), a share is expanded, the room has a conversation (a board hasn't)
+ * phone: covering the room), a share is expanded
  * and the viewer hasn't hidden the chat.
  */
 export function useTheaterChat(roomId: number): boolean {
@@ -62,8 +61,7 @@ export function useTheaterChat(roomId: number): boolean {
   const theater = useCall((state) => theaterIn(state, roomId));
   // Desktop: the controller's `viewOpen`. A phone: the URL's `call=1` (call-view-cover.ts).
   const viewOpen = useCall((state) => state.viewOpen);
-  const conversation = useStore((state) => state.rooms[roomId]?.detail?.room.kind !== "board");
   const open = useTheaterChatOpen();
 
-  return open && conversation && theater && (phone ? covers : viewOpen);
+  return open && theater && (phone ? covers : viewOpen);
 }

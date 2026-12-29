@@ -107,9 +107,6 @@ const loadStagePane = () => loadForUpdate(() => import("../huddle/stage-pane.tsx
 
 const loadDetailsPane = () => loadForUpdate(() => import("./details-pane.tsx"));
 
-const loadBoardAutomationsPane = () =>
-  loadForUpdate(() => import("../boards/automations-pane.tsx"));
-
 const ThreadPane = lazy(async () => {
   const module = await loadThreadPane();
 
@@ -158,12 +155,6 @@ const DetailsPane = lazy(async () => {
   return { default: module.DetailsPane };
 });
 
-const BoardAutomationsPane = lazy(async () => {
-  const module = await loadBoardAutomationsPane();
-
-  return { default: module.BoardAutomationsPane };
-});
-
 let preloaded = false;
 
 /** Fetches every pane's chunk once the page is idle, so later opens don't wait on the network. */
@@ -184,7 +175,6 @@ function preloadPanes(): void {
       loadFilesPane,
       loadStagePane,
       loadDetailsPane,
-      loadBoardAutomationsPane,
     ]) {
       void loader().catch(() => undefined);
     }
@@ -235,8 +225,6 @@ function PaneBody({ roomId, view }: { readonly roomId: number; readonly view: Ri
           return <StagePane roomId={roomId} />;
         case "details":
           return <DetailsPane roomId={roomId} />;
-        case "automations":
-          return <BoardAutomationsPane roomId={roomId} />;
       }
   }
 }

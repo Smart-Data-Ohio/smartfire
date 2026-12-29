@@ -243,15 +243,6 @@ const LAST = "You're the last member of this";
 /** What it says of a stage when it can't tell whether the viewer is its only host. */
 const MAYBE_HOST = "If you're its only host, leaving ends any live stage";
 
-const BOARD_COPY = {
-  kind: "board",
-  displayName: "Roadmap",
-  item: "Leave board",
-  title: "Leave Roadmap?",
-  copy: "You'll lose access to this board until someone adds you back.",
-  toast: "Left Roadmap",
-} as const;
-
 describe("a channel's row menu", () => {
   it.each(CHANNELS)("offers $item after $settings, in the danger tone", async (channel) => {
     const onLeaveRoom = vi.fn();
@@ -282,26 +273,6 @@ describe("a channel's row menu", () => {
     expect(leave.dataset.tone).toBe("danger");
     await user.click(leave);
     expect(onLeaveRoom).toHaveBeenCalledWith(row);
-  });
-
-  it("calls a board's Leave board", async () => {
-    const board = { ...rowOf(OPEN), room: { ...rowOf(OPEN).room, kind: "board" as const } };
-
-    const { user } = await mount("/", () => null, {
-      home: () => (
-        <Menu label="Options" trigger={(props) => <Button {...props}>Open</Button>}>
-          <RoomMenuItems
-            row={board}
-            categories={[]}
-            onNewCategory={() => {}}
-            onLeaveRoom={vi.fn()}
-          />
-        </Menu>
-      ),
-    });
-
-    await user.click(screen.getByRole("button", { name: "Open" }));
-    expect(screen.getByRole("menuitem", { name: "Leave board" })).toBeDefined();
   });
 });
 
@@ -344,38 +315,35 @@ describe("the sidebar", () => {
 });
 
 describe("LeaveRoomDialog", () => {
-  it.each([...CHANNELS, { ...BOARD_COPY, roomId: OPEN }])(
-    "says what leaving a $kind room does, and leaves it",
-    async (room) => {
-      const leave = vi.spyOn(actions.rooms, "leave").mockResolvedValue({
-        roomId: room.roomId,
-        deleted: false,
-      });
+  it.each(CHANNELS)("says what leaving a $kind room does, and leaves it", async (room) => {
+    const leave = vi.spyOn(actions.rooms, "leave").mockResolvedValue({
+      roomId: room.roomId,
+      deleted: false,
+    });
 
-      const onOpenChange = vi.fn();
+    const onOpenChange = vi.fn();
 
-      const { user } = await mount("/", () => null, {
-        home: () => (
-          <LeaveRoomDialog
-            roomId={room.roomId}
-            kind={room.kind}
-            displayName={room.displayName}
-            open
-            onOpenChange={onOpenChange}
-          />
-        ),
-      });
+    const { user } = await mount("/", () => null, {
+      home: () => (
+        <LeaveRoomDialog
+          roomId={room.roomId}
+          kind={room.kind}
+          displayName={room.displayName}
+          open
+          onOpenChange={onOpenChange}
+        />
+      ),
+    });
 
-      const dialog = screen.getByRole("alertdialog", { name: room.title });
+    const dialog = screen.getByRole("alertdialog", { name: room.title });
 
-      expect(dialog.textContent).toContain(room.copy);
-      await user.click(within(dialog).getByRole("button", { name: room.item }));
+    expect(dialog.textContent).toContain(room.copy);
+    await user.click(within(dialog).getByRole("button", { name: room.item }));
 
-      await waitFor(() => expect(toastTitled(room.toast)).toBeDefined());
-      expect(leave).toHaveBeenCalledWith(room.roomId);
-      expect(onOpenChange).toHaveBeenCalledWith(false);
-    },
-  );
+    await waitFor(() => expect(toastTitled(room.toast)).toBeDefined());
+    expect(leave).toHaveBeenCalledWith(room.roomId);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
 
   /** The confirmation's copy for `roomId`, as the sidebar opens it (no props beyond the row's). */
   async function sidebarCopy(roomId: number, kind: RoomKind, displayName: string) {
@@ -746,7 +714,6 @@ describe("room settings", () => {
   it.each([
     ["closed", "Leave this channel", "Leave #quiet?"],
     ["voice", "Leave this voice channel", "Leave quiet?"],
-    ["board", "Leave this board", "Leave quiet?"],
   ] as const)("says what leaving a %s room loses", async (kind, title, confirmTitle) => {
     vi.spyOn(actions.rooms, "editForm").mockResolvedValue(form(kind, { canSubmit: false }));
 
@@ -1100,7 +1067,7 @@ describe("the quick switcher before the sidebar has loaded", () => {
     });
 
     await user.type(screen.getByRole("combobox"), name);
-    await user.click(await screen.findByRole("option", { name: new RegExp(name) }));
+    await user.click(await screen.findByRole("option", { name: /^Maya Okafor/ }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe(`/r/${ONE_TO_ONE}`));
     expect(reopen).toHaveBeenCalledWith(ONE_TO_ONE);

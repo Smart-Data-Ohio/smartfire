@@ -13,7 +13,7 @@
     "boosts": 0,
     "saves": 0,
     "thread": false,
-    "survivor_owner": null,
+    "survivor": true,
     "memberships": 0
   }
 }

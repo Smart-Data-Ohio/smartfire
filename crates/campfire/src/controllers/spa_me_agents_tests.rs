@@ -674,7 +674,6 @@ async fn personal_agent_s3_room_choices_describe_privacy() {
                 campfire_db::RoomType::Closed,
                 campfire_db::RoomType::Voice,
                 campfire_db::RoomType::Stage,
-                campfire_db::RoomType::Board,
             ] {
                 let room =
                     campfire_db::Room::create(tx, kind, Some(&format!("Privacy {kind:?}")), KEVIN)?;

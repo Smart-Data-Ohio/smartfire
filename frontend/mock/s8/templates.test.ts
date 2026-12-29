@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TemplatePreview } from "../../src/gen/TemplatePreview.ts";
-import * as folding from "../../src/lib/case-fold.ts";
 import { dispatch, type S2Context } from "../s2/context.ts";
 import { expectStatus, get, harness } from "../s2/testing.ts";
 import { buildWorld } from "../s3/seed.ts";
@@ -71,7 +70,7 @@ describe("template review regressions", () => {
 
     if (source === undefined) throw new Error("Missing seed room");
 
-    for (const kind of ["closed", "voice", "stage", "board"] as const) {
+    for (const kind of ["closed", "voice", "stage"] as const) {
       const id = world.nextRoomId++;
 
       world.rooms.set(id, {
@@ -101,66 +100,6 @@ describe("template review regressions", () => {
     expect(JSON.stringify(await exportFile())).toContain("Confidential acquisition details");
   });
 
-  it("stops before any duplicate work on an oversized catalog fitting below 1 MiB", async () => {
-    const { server } = harness();
-    const before = await get(server, "/api/v1/admin/templates/export");
-    const compare = vi.spyOn(folding, "caselessEqual");
-    const fold = vi.spyOn(folding, "caseFold");
-
-    const file = {
-      format: "smartfire-template",
-      version: 1,
-      categories: [],
-      rooms: [
-        {
-          kind: "board",
-          name: "Huge catalog",
-          iconName: null,
-          topic: null,
-          announcement: false,
-          voiceBitrate: null,
-          voiceUserLimit: null,
-          board: {
-            tags: Array.from({ length: 2000 }, (_, index) => ({
-              name: `tag${index}`,
-              emoji: null,
-            })),
-            tagsRequired: false,
-            defaultTag: null,
-          },
-        },
-      ],
-    };
-
-    const contents = JSON.stringify(file);
-
-    expect(new TextEncoder().encode(contents).length).toBeLessThan(1024 * 1024);
-
-    const preview = await expectStatus<TemplatePreview>(
-      server,
-      "POST",
-      "/api/v1/admin/templates/preview",
-      { contents },
-      200,
-    );
-
-    expect(compare).not.toHaveBeenCalled();
-    expect(fold).not.toHaveBeenCalled();
-    expect(preview.template).toBeNull();
-    expect(preview.changes).toEqual([]);
-    expect(preview.errors).toHaveLength(1);
-    await expectStatus(
-      server,
-      "POST",
-      "/api/v1/admin/templates/import",
-      { contents, expected: file },
-      422,
-    );
-    expect(compare).not.toHaveBeenCalled();
-    expect(fold).not.toHaveBeenCalled();
-    expect(await get(server, "/api/v1/admin/templates/export")).toEqual(before);
-  });
-
   it("imports open rooms with all active non-personal workspace members", async () => {
     const { server } = harness();
 
@@ -177,7 +116,6 @@ describe("template review regressions", () => {
           announcement: false,
           voiceBitrate: null,
           voiceUserLimit: null,
-          board: null,
         },
       ],
     };

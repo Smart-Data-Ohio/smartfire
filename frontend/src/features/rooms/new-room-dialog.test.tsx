@@ -59,7 +59,7 @@ function openForm(users: readonly User[]): RoomForm {
     candidateIds: users.map((user) => user.id),
     displayMemberIds: [],
     users: [...users],
-    allowedTypes: ["open", "closed", "direct", "voice", "stage", "board"],
+    allowedTypes: ["open", "closed", "direct", "voice", "stage"],
     conversionTypes: [],
     canSubmit: true,
     canDelete: false,

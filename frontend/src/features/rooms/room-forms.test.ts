@@ -40,7 +40,7 @@ function form(patch: Partial<RoomForm> = {}): RoomForm {
     candidateIds: [1, 2, 3],
     displayMemberIds: [],
     users: [],
-    allowedTypes: ["open", "closed", "direct", "voice", "stage", "board"],
+    allowedTypes: ["open", "closed", "direct", "voice", "stage"],
     conversionTypes: ["open", "closed"],
     canSubmit: true,
     canDelete: true,
@@ -65,7 +65,7 @@ describe("channel kinds", () => {
   });
 
   it("offers only what the workspace allows, in display order", () => {
-    expect(availableChannels(["board", "closed", "direct"])).toEqual(["text", "board"]);
+    expect(availableChannels(["closed", "direct"])).toEqual(["text"]);
     expect(availableChannels(["direct"])).toEqual([]);
     expect(privacyChoice(["open", "closed"])).toBe("both");
     expect(privacyChoice(["closed", "voice"])).toBe("closed");
@@ -274,7 +274,6 @@ describe("voice bitrate patches", () => {
       expect(hasVoiceBitrate(kind)).toBe(true);
     }
 
-    expect(hasVoiceBitrate("board")).toBe(false);
     expect(hasVoiceBitrate("direct")).toBe(false);
     expect(kbps(48_000)).toBe("48 kbps");
     expect(kbps(384_000)).toBe("384 kbps");

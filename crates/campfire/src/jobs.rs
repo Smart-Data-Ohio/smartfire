@@ -34,12 +34,9 @@ pub(crate) mod agent_jobs {
     mod case_tests;
     mod delivery_path_cases;
     mod drive_attachment_cases;
-    mod indicator_tests;
     mod message_controller_tests;
-    pub(crate) mod next6_named;
     #[path = "../agent_payload_tests.rs"]
     mod payload_tests;
-    mod publication_tests;
     mod recovery_cases;
     mod remaining_cases;
     mod tests;

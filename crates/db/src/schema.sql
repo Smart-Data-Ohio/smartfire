@@ -25,11 +25,10 @@ CREATE TABLE "agent_grants" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "a
 CREATE UNIQUE INDEX "index_agent_grants_on_agent_capability_active_workspace" ON "agent_grants" ("agent_id", "capability") WHERE revoked_at IS NULL AND room_id IS NULL;
 CREATE INDEX "index_agent_grants_on_agent_id_and_revoked_at" ON "agent_grants" ("agent_id", "revoked_at");
 CREATE UNIQUE INDEX "index_agent_grants_on_agent_room_capability_active" ON "agent_grants" ("agent_id", "room_id", "capability") WHERE revoked_at IS NULL AND room_id IS NOT NULL;
-CREATE TABLE "agent_steps" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "agent_id" integer NOT NULL, "channel_thread_id" integer, "created_at" datetime(6) NOT NULL, "duration_ms" integer, "input_summary" text, "message_id" integer, "name" varchar NOT NULL, "output_summary" text, "position" integer DEFAULT 0 NOT NULL, "status" varchar DEFAULT 'running' NOT NULL, "updated_at" datetime(6) NOT NULL);
+CREATE TABLE "agent_steps" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "agent_id" integer NOT NULL, "created_at" datetime(6) NOT NULL, "duration_ms" integer, "input_summary" text, "message_id" integer, "name" varchar NOT NULL, "output_summary" text, "position" integer DEFAULT 0 NOT NULL, "status" varchar DEFAULT 'running' NOT NULL, "updated_at" datetime(6) NOT NULL);
 CREATE INDEX "index_agent_steps_on_agent_id" ON "agent_steps" ("agent_id");
-CREATE INDEX "index_agent_steps_on_channel_thread_id" ON "agent_steps" ("channel_thread_id");
 CREATE INDEX "index_agent_steps_on_message_id" ON "agent_steps" ("message_id");
-CREATE TABLE "agents" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "created_at" datetime(6) NOT NULL, "daily_board_post_cap" integer, "daily_external_action_cap" integer, "daily_message_cap" integer, "description" text, "kind" varchar DEFAULT 'personal' NOT NULL, "last_seen_at" datetime(6), "owner_id" integer, "provider" varchar, "runtime" varchar, "status" varchar DEFAULT 'idle' NOT NULL, "status_changed_at" datetime(6), "status_note" varchar, "suspended_at" datetime(6), "updated_at" datetime(6) NOT NULL, "user_id" integer NOT NULL, "webhook_signing_secret" varchar, "working_presence" varchar, "working_presence_expires_at" datetime(6), wake_policy TEXT NOT NULL DEFAULT 'owner' CHECK (wake_policy IN ('owner','anyone')), paused_at datetime, paused_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL, chosen_capabilities TEXT);
+CREATE TABLE "agents" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "created_at" datetime(6) NOT NULL, "daily_external_action_cap" integer, "daily_message_cap" integer, "description" text, "kind" varchar DEFAULT 'personal' NOT NULL, "last_seen_at" datetime(6), "owner_id" integer, "provider" varchar, "runtime" varchar, "status" varchar DEFAULT 'idle' NOT NULL, "status_changed_at" datetime(6), "status_note" varchar, "suspended_at" datetime(6), "updated_at" datetime(6) NOT NULL, "user_id" integer NOT NULL, "webhook_signing_secret" varchar, "working_presence" varchar, "working_presence_expires_at" datetime(6), wake_policy TEXT NOT NULL DEFAULT 'owner' CHECK (wake_policy IN ('owner','anyone')), paused_at datetime, paused_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL, chosen_capabilities TEXT);
 CREATE INDEX "index_agents_on_owner_id_and_kind" ON "agents" ("owner_id", "kind");
 CREATE UNIQUE INDEX "index_agents_on_user_id" ON "agents" ("user_id");
 CREATE TABLE "audit_logs" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "action" varchar NOT NULL, "actor_id" bigint, "actor_label" varchar, "created_at" datetime(6) NOT NULL, "details" json, "ip_address" varchar, "target_id" bigint, "target_label" varchar, "target_type" varchar, "updated_at" datetime(6) NOT NULL, "user_agent" varchar);
@@ -82,15 +81,9 @@ CREATE INDEX "index_memberships_on_user_id" ON "memberships" ("user_id");
 CREATE TABLE "room_categories" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "collapsed" boolean DEFAULT FALSE NOT NULL, "created_at" datetime(6) NOT NULL, "name" varchar NOT NULL, "position" integer DEFAULT 0 NOT NULL, "updated_at" datetime(6) NOT NULL, "user_id" integer NOT NULL);
 CREATE INDEX "index_room_categories_on_user_and_position" ON "room_categories" ("user_id", "position");
 CREATE INDEX "index_room_categories_on_user_id" ON "room_categories" ("user_id");
-CREATE TABLE "rooms" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "created_at" datetime(6) NOT NULL, "creator_id" bigint NOT NULL, "deleted_at" datetime(6), "destroy_enqueued_at" datetime(6), "direct_member_key" varchar, "icon_name" varchar, "inbound_email_token" varchar, "name" varchar, "pins_changed_at" datetime(6), "type" varchar NOT NULL, "updated_at" datetime(6) NOT NULL, "client_room_id" varchar, topic TEXT, workspace_category_id INTEGER REFERENCES workspace_categories(id) ON DELETE SET NULL, workspace_position INTEGER, tags_required BOOLEAN NOT NULL DEFAULT 0, default_board_tag_id INTEGER REFERENCES board_tags(id) ON DELETE SET NULL, announcement INTEGER NOT NULL DEFAULT 0, voice_bitrate INTEGER, voice_user_limit INTEGER);
-CREATE UNIQUE INDEX "index_rooms_on_direct_member_key" ON "rooms" ("direct_member_key") WHERE direct_member_key IS NOT NULL AND deleted_at IS NULL;
-CREATE UNIQUE INDEX "index_rooms_on_inbound_email_token" ON "rooms" ("inbound_email_token");
 CREATE TABLE "streams" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "created_at" datetime(6) NOT NULL, "ended_at" datetime(6), "membership_id" integer NOT NULL, "quality" varchar NOT NULL, "room_id" integer NOT NULL, "started_at" datetime(6) NOT NULL, "updated_at" datetime(6) NOT NULL, "user_id" integer NOT NULL);
 CREATE INDEX "index_streams_on_membership_id" ON "streams" ("membership_id");
 CREATE UNIQUE INDEX "index_streams_on_room_id" ON "streams" ("room_id") WHERE ended_at IS NULL;
-CREATE TABLE "thread_tags" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "channel_thread_id" integer NOT NULL, "created_at" datetime(6) NOT NULL, "name" varchar NOT NULL, "updated_at" datetime(6) NOT NULL);
-CREATE UNIQUE INDEX "index_thread_tags_on_channel_thread_id_and_name" ON "thread_tags" ("channel_thread_id", "name");
-CREATE INDEX "index_thread_tags_on_name" ON "thread_tags" ("name");
 CREATE TABLE "twitter_posts" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "author_avatar_url" varchar, "author_handle" varchar, "author_name" varchar, "created_at" datetime(6) NOT NULL, "fetch_error" varchar, "fetch_requested_at" datetime(6), "fetched_at" datetime(6), "likes" integer, "media" json, "post_id" varchar NOT NULL, "posted_at" datetime(6), "quote" json, "replies" integer, "reposts" integer, "text" text, "updated_at" datetime(6) NOT NULL, "url" varchar);
 CREATE UNIQUE INDEX "index_twitter_posts_on_post_id" ON "twitter_posts" ("post_id");
 CREATE TABLE "users" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "bio" text, "bot_token" varchar, "bot_token_digest" varchar, "created_at" datetime(6) NOT NULL, "custom_status_emoji" varchar, "custom_status_expires_at" datetime(6), "custom_status_text" varchar, "dnd_enabled" boolean DEFAULT FALSE NOT NULL, "dnd_until" datetime(6), "email_address" varchar, "email_self_changed_at" datetime(6), "github_login" varchar, "google_email_link_allowed" boolean DEFAULT FALSE NOT NULL, "icon_name" varchar, "inbox_preferences" json DEFAULT '{}', "meeting_dnd_enabled" boolean DEFAULT FALSE NOT NULL, "meeting_status_enabled" boolean DEFAULT FALSE NOT NULL, "name" varchar NOT NULL, "ooo_broadcast" boolean, "ooo_calendar_enabled" boolean DEFAULT FALSE NOT NULL, "ooo_note" varchar(140), "ooo_notify_enabled" boolean DEFAULT FALSE NOT NULL, "ooo_until" datetime(6), "password_digest" varchar, "presence_setting" varchar DEFAULT 'auto' NOT NULL, "push_to_talk_key" varchar, "quiet_hours_enabled" boolean DEFAULT FALSE NOT NULL, "quiet_hours_end_minute" integer, "quiet_hours_start_minute" integer, "role" integer DEFAULT 0 NOT NULL, "status" integer DEFAULT 0 NOT NULL, "text_size" varchar DEFAULT 'default' NOT NULL, "theme" varchar DEFAULT 'system' NOT NULL, "time_zone" varchar, "time_zone_explicit" boolean DEFAULT FALSE NOT NULL, "tour_completed_at" datetime(6), "updated_at" datetime(6) NOT NULL, "voice_mode" varchar, activity_revision INTEGER NOT NULL DEFAULT 0, appearance_preferences TEXT, pronouns TEXT, nickname TEXT);
@@ -134,50 +127,6 @@ FOREIGN KEY ("user_id")
 );
 CREATE INDEX "index_bans_on_ip_address" ON "bans" ("ip_address");
 CREATE INDEX "index_bans_on_user_id" ON "bans" ("user_id");
-CREATE TABLE "board_sla_nudges" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "channel_thread_id" integer NOT NULL, "created_at" datetime(6) NOT NULL, "recipient_id" integer NOT NULL, "room_id" integer NOT NULL, "stage" varchar NOT NULL, "status_entered_at" datetime(6) NOT NULL, "updated_at" datetime(6) NOT NULL, "work_status" varchar NOT NULL, CONSTRAINT "fk_rails_3845fff888"
-FOREIGN KEY ("room_id")
-  REFERENCES "rooms" ("id")
-, CONSTRAINT "fk_rails_148462f2b1"
-FOREIGN KEY ("channel_thread_id")
-  REFERENCES "channel_threads" ("id")
-, CONSTRAINT "fk_rails_e4d13221ea"
-FOREIGN KEY ("recipient_id")
-  REFERENCES "users" ("id")
-);
-CREATE UNIQUE INDEX "index_board_sla_nudges_on_claim" ON "board_sla_nudges" ("channel_thread_id", "work_status", "stage", "status_entered_at");
-CREATE INDEX "index_board_sla_nudges_on_channel_thread_id" ON "board_sla_nudges" ("channel_thread_id");
-CREATE INDEX "index_board_sla_nudges_on_recipient_id" ON "board_sla_nudges" ("recipient_id");
-CREATE INDEX "index_board_sla_nudges_on_room_id" ON "board_sla_nudges" ("room_id");
-CREATE TABLE "board_sla_rules" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "created_at" datetime(6) NOT NULL, "escalate_after_minutes" integer NOT NULL, "nudge_after_minutes" integer NOT NULL, "room_id" integer NOT NULL, "updated_at" datetime(6) NOT NULL, "work_status" varchar NOT NULL, CONSTRAINT "fk_rails_1be46b603d"
-FOREIGN KEY ("room_id")
-  REFERENCES "rooms" ("id")
-);
-CREATE UNIQUE INDEX "index_board_sla_rules_on_room_id_and_work_status" ON "board_sla_rules" ("room_id", "work_status");
-CREATE INDEX "index_board_sla_rules_on_room_id" ON "board_sla_rules" ("room_id");
-CREATE TABLE "board_stale_digests" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "created_at" datetime(6) NOT NULL, "digest_on" date NOT NULL, "message_id" integer, "room_id" integer NOT NULL, "updated_at" datetime(6) NOT NULL, CONSTRAINT "fk_rails_fa8fba8d64"
-FOREIGN KEY ("message_id")
-  REFERENCES "messages" ("id")
-, CONSTRAINT "fk_rails_7076508035"
-FOREIGN KEY ("room_id")
-  REFERENCES "rooms" ("id")
-);
-CREATE INDEX "index_board_stale_digests_on_message_id" ON "board_stale_digests" ("message_id");
-CREATE UNIQUE INDEX "index_board_stale_digests_on_room_id_and_digest_on" ON "board_stale_digests" ("room_id", "digest_on");
-CREATE INDEX "index_board_stale_digests_on_room_id" ON "board_stale_digests" ("room_id");
-CREATE TABLE "board_tag_assignments" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "assignee_id" integer NOT NULL, "created_at" datetime(6) NOT NULL, "created_by_id" integer NOT NULL, "room_id" integer NOT NULL, "tag" varchar NOT NULL, "updated_at" datetime(6) NOT NULL, CONSTRAINT "fk_rails_5a6075b5d0"
-FOREIGN KEY ("assignee_id")
-  REFERENCES "users" ("id")
-, CONSTRAINT "fk_rails_4e0656e6be"
-FOREIGN KEY ("room_id")
-  REFERENCES "rooms" ("id")
-, CONSTRAINT "fk_rails_1e24e3b2b3"
-FOREIGN KEY ("created_by_id")
-  REFERENCES "users" ("id")
-);
-CREATE INDEX "index_board_tag_assignments_on_assignee_id" ON "board_tag_assignments" ("assignee_id");
-CREATE INDEX "index_board_tag_assignments_on_created_by_id" ON "board_tag_assignments" ("created_by_id");
-CREATE UNIQUE INDEX "index_board_tag_assignments_on_room_id_and_tag" ON "board_tag_assignments" ("room_id", "tag");
-CREATE INDEX "index_board_tag_assignments_on_room_id" ON "board_tag_assignments" ("room_id");
 CREATE TABLE "boosts" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "booster_id" integer NOT NULL, "content" varchar(16) NOT NULL, "created_at" datetime(6) NOT NULL, "message_id" integer NOT NULL, "updated_at" datetime(6) NOT NULL, CONSTRAINT "fk_rails_3539c52d73"
 FOREIGN KEY ("message_id")
   REFERENCES "messages" ("id")
@@ -195,25 +144,6 @@ FOREIGN KEY ("user_id")
 );
 CREATE UNIQUE INDEX "index_calendar_push_channels_on_channel_id" ON "calendar_push_channels" ("channel_id");
 CREATE UNIQUE INDEX "index_calendar_push_channels_on_user_id" ON "calendar_push_channels" ("user_id");
-CREATE TABLE "channel_threads" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "auto_archive_after_minutes" integer DEFAULT 4320 NOT NULL, "closed_at" datetime(6), "created_at" datetime(6) NOT NULL, "creator_id" integer NOT NULL, "last_activity_at" datetime(6) NOT NULL, "locked_at" datetime(6), "messages_count" integer DEFAULT 0 NOT NULL, "name" varchar NOT NULL, "parent_message_id" integer, "result_markdown" text, "result_updated_at" datetime(6), "result_updated_by_id" integer, "room_id" integer NOT NULL, "run_url" varchar, "updated_at" datetime(6) NOT NULL, "work_owner_id" integer, "work_status" varchar, "work_status_changed_at" datetime(6), "client_post_id" varchar, visibility TEXT NOT NULL DEFAULT 'public', CONSTRAINT "fk_rails_f494e709ed"
-FOREIGN KEY ("creator_id")
-  REFERENCES "users" ("id")
-, CONSTRAINT "fk_rails_bb889ed91c"
-FOREIGN KEY ("parent_message_id")
-  REFERENCES "messages" ("id")
- ON DELETE SET NULL, CONSTRAINT "fk_rails_f33ab22d2f"
-FOREIGN KEY ("room_id")
-  REFERENCES "rooms" ("id")
-, CONSTRAINT "fk_rails_4f89623244"
-FOREIGN KEY ("work_owner_id")
-  REFERENCES "users" ("id")
- ON DELETE SET NULL);
-CREATE INDEX "index_channel_threads_on_creator_id" ON "channel_threads" ("creator_id");
-CREATE UNIQUE INDEX "index_channel_threads_on_parent_message_id" ON "channel_threads" ("parent_message_id") WHERE parent_message_id IS NOT NULL;
-CREATE INDEX "index_channel_threads_on_room_id_and_closed_at_and_locked_at" ON "channel_threads" ("room_id", "closed_at", "locked_at");
-CREATE INDEX "index_channel_threads_on_room_id_and_last_activity_at" ON "channel_threads" ("room_id", "last_activity_at");
-CREATE INDEX "index_channel_threads_on_room_and_work_status_and_activity" ON "channel_threads" ("room_id", "work_status", "last_activity_at");
-CREATE INDEX "index_channel_threads_on_work_owner_id" ON "channel_threads" ("work_owner_id");
 CREATE TABLE "dnd_allowed_users" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "allowed_user_id" integer NOT NULL, "created_at" datetime(6) NOT NULL, "updated_at" datetime(6) NOT NULL, "user_id" integer NOT NULL, CONSTRAINT "fk_rails_aa536dbe6b"
 FOREIGN KEY ("user_id")
   REFERENCES "users" ("id")
@@ -377,7 +307,7 @@ FOREIGN KEY ("referenced_message_id")
 CREATE UNIQUE INDEX "index_message_references_on_message_and_referenced" ON "message_references" ("message_id", "referenced_message_id");
 CREATE INDEX "index_message_references_on_message_id" ON "message_references" ("message_id");
 CREATE INDEX "index_message_references_on_referenced_message_id" ON "message_references" ("referenced_message_id");
-CREATE TABLE "messages" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "action" boolean DEFAULT FALSE NOT NULL, "board_post_opener" boolean DEFAULT FALSE NOT NULL, "client_message_id" varchar NOT NULL, "created_at" datetime(6) NOT NULL, "creator_id" integer NOT NULL, "edited_at" datetime(6), "embeds_suppressed" boolean DEFAULT FALSE NOT NULL, "forward_note" text, "forwarded_at" datetime(6), "forwarded_from_message_id" integer, "forwarded_markdown" boolean DEFAULT FALSE NOT NULL, "markdown_source" text, "reply_notify_author" boolean DEFAULT TRUE NOT NULL, "reply_target_deleted_at" datetime(6), "reply_to_message_id" integer, "room_id" integer NOT NULL, "stream_broadcast_at" datetime(6), "streaming" boolean DEFAULT FALSE NOT NULL, "streaming_updated_at" datetime(6), "system_note" boolean DEFAULT FALSE NOT NULL, "thread_id" integer, "updated_at" datetime(6) NOT NULL, sticker_id INTEGER REFERENCES stickers(id) ON DELETE SET NULL, sticker_name TEXT, group_mentions_enabled boolean, CONSTRAINT "fk_rails_a8db0fb63a"
+CREATE TABLE "messages" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "action" boolean DEFAULT FALSE NOT NULL, "client_message_id" varchar NOT NULL, "created_at" datetime(6) NOT NULL, "creator_id" integer NOT NULL, "edited_at" datetime(6), "embeds_suppressed" boolean DEFAULT FALSE NOT NULL, "forward_note" text, "forwarded_at" datetime(6), "forwarded_from_message_id" integer, "forwarded_markdown" boolean DEFAULT FALSE NOT NULL, "markdown_source" text, "reply_notify_author" boolean DEFAULT TRUE NOT NULL, "reply_target_deleted_at" datetime(6), "reply_to_message_id" integer, "room_id" integer NOT NULL, "stream_broadcast_at" datetime(6), "streaming" boolean DEFAULT FALSE NOT NULL, "streaming_updated_at" datetime(6), "system_note" boolean DEFAULT FALSE NOT NULL, "thread_id" integer, "updated_at" datetime(6) NOT NULL, sticker_id INTEGER REFERENCES stickers(id) ON DELETE SET NULL, sticker_name TEXT, group_mentions_enabled boolean, CONSTRAINT "fk_rails_a8db0fb63a"
 FOREIGN KEY ("room_id")
   REFERENCES "rooms" ("id")
 , CONSTRAINT "fk_rails_6d240335a7"
@@ -592,51 +522,6 @@ FOREIGN KEY ("user_id")
   REFERENCES "users" ("id")
 );
 CREATE INDEX "index_webhooks_on_user_id" ON "webhooks" ("user_id");
-CREATE TABLE "work_handoffs" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "channel_thread_id" integer NOT NULL, "created_at" datetime(6) NOT NULL, "links" json DEFAULT '[]' NOT NULL, "open_questions" json DEFAULT '[]' NOT NULL, "receiver_agent_id" integer NOT NULL, "sender_id" integer NOT NULL, "summary" text NOT NULL, "updated_at" datetime(6) NOT NULL, CONSTRAINT "fk_rails_d07b7d12b4"
-FOREIGN KEY ("channel_thread_id")
-  REFERENCES "channel_threads" ("id")
-, CONSTRAINT "fk_rails_d6c5673495"
-FOREIGN KEY ("receiver_agent_id")
-  REFERENCES "agents" ("id")
-, CONSTRAINT "fk_rails_c128b56a79"
-FOREIGN KEY ("sender_id")
-  REFERENCES "users" ("id")
-);
-CREATE INDEX "index_work_handoffs_on_channel_thread_id_and_created_at" ON "work_handoffs" ("channel_thread_id", "created_at");
-CREATE INDEX "index_work_handoffs_on_channel_thread_id" ON "work_handoffs" ("channel_thread_id");
-CREATE INDEX "index_work_handoffs_on_receiver_agent_id" ON "work_handoffs" ("receiver_agent_id");
-CREATE INDEX "index_work_handoffs_on_sender_id" ON "work_handoffs" ("sender_id");
-CREATE TABLE "work_thread_events" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "actor_id" integer, "channel_thread_id" integer NOT NULL, "created_at" datetime(6) NOT NULL, "event_type" varchar NOT NULL, "from_owner_id" integer, "from_owner_name" varchar, "from_status" varchar, "metadata" json, "to_owner_id" integer, "to_owner_name" varchar, "to_status" varchar, "updated_at" datetime(6) NOT NULL, CONSTRAINT "fk_rails_b57380a040"
-FOREIGN KEY ("channel_thread_id")
-  REFERENCES "channel_threads" ("id")
- ON DELETE CASCADE, CONSTRAINT "fk_rails_8682a22e18"
-FOREIGN KEY ("actor_id")
-  REFERENCES "users" ("id")
- ON DELETE SET NULL);
-CREATE INDEX "index_work_thread_events_on_actor_id" ON "work_thread_events" ("actor_id");
-CREATE INDEX "index_work_thread_events_on_thread_and_created_at" ON "work_thread_events" ("channel_thread_id", "created_at");
-CREATE INDEX "index_work_thread_events_on_channel_thread_id" ON "work_thread_events" ("channel_thread_id");
-CREATE INDEX "index_work_thread_events_on_type_and_created_at" ON "work_thread_events" ("event_type", "created_at");
-CREATE TABLE "work_thread_links" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "channel_thread_id" integer NOT NULL, "created_at" datetime(6) NOT NULL, "created_by_id" integer NOT NULL, "event_id" integer, "github_pull_request_id" integer, "kind" varchar NOT NULL, "title" varchar, "updated_at" datetime(6) NOT NULL, "url" varchar, CONSTRAINT "fk_rails_b976dd70c0"
-FOREIGN KEY ("github_pull_request_id")
-  REFERENCES "github_pull_requests" ("id")
-, CONSTRAINT "fk_rails_e1e2ace780"
-FOREIGN KEY ("channel_thread_id")
-  REFERENCES "channel_threads" ("id")
- ON DELETE CASCADE, CONSTRAINT "fk_rails_258fd15cfa"
-FOREIGN KEY ("event_id")
-  REFERENCES "events" ("id")
- ON DELETE CASCADE, CONSTRAINT "fk_rails_ae8dcd3938"
-FOREIGN KEY ("created_by_id")
-  REFERENCES "users" ("id")
-);
-CREATE UNIQUE INDEX "index_work_thread_links_on_thread_and_event" ON "work_thread_links" ("channel_thread_id", "event_id") WHERE event_id IS NOT NULL;
-CREATE UNIQUE INDEX "index_work_thread_links_on_thread_kind_and_pr" ON "work_thread_links" ("channel_thread_id", "kind", "github_pull_request_id") WHERE github_pull_request_id IS NOT NULL;
-CREATE UNIQUE INDEX "index_work_thread_links_on_thread_and_url" ON "work_thread_links" ("channel_thread_id", "url") WHERE url IS NOT NULL;
-CREATE INDEX "index_work_thread_links_on_channel_thread_id" ON "work_thread_links" ("channel_thread_id");
-CREATE INDEX "index_work_thread_links_on_created_by_id" ON "work_thread_links" ("created_by_id");
-CREATE INDEX "index_work_thread_links_on_event_id" ON "work_thread_links" ("event_id");
-CREATE INDEX "index_work_thread_links_on_github_pull_request_id" ON "work_thread_links" ("github_pull_request_id");
 CREATE TABLE "workspace_icons" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "created_at" datetime(6) NOT NULL, "creator_id" integer NOT NULL, "name" varchar NOT NULL, "title" varchar NOT NULL, "updated_at" datetime(6) NOT NULL, CONSTRAINT "fk_rails_991036da9f"
 FOREIGN KEY ("creator_id")
   REFERENCES "users" ("id")
@@ -732,63 +617,6 @@ WHEN OLD.id IS NOT NEW.id OR OLD.message_id IS NOT NEW.message_id
 BEGIN
     UPDATE users SET activity_revision = activity_revision + 1
     WHERE (id IN (SELECT ai.user_id FROM activity_items ai WHERE (ai.source_type = 'SavedItem' AND ai.source_id = OLD.id))) OR (id IN (SELECT ai.user_id FROM activity_items ai WHERE (ai.source_type = 'SavedItem' AND ai.source_id = NEW.id)));
-END;
-CREATE TRIGGER activity_revision_work_thread_events_insert
-AFTER INSERT ON work_thread_events
-BEGIN
-    UPDATE users SET activity_revision = activity_revision + 1
-    WHERE id IN (SELECT ai.user_id FROM activity_items ai WHERE (ai.source_type = 'WorkThreadEvent' AND ai.source_id = NEW.id));
-END;
-CREATE TRIGGER activity_revision_work_thread_events_delete
-BEFORE DELETE ON work_thread_events
-BEGIN
-    UPDATE users SET activity_revision = activity_revision + 1
-    WHERE id IN (SELECT ai.user_id FROM activity_items ai WHERE (ai.source_type = 'WorkThreadEvent' AND ai.source_id = OLD.id));
-END;
-CREATE TRIGGER activity_revision_work_thread_events_update
-AFTER UPDATE OF id, channel_thread_id ON work_thread_events
-WHEN OLD.id IS NOT NEW.id OR OLD.channel_thread_id IS NOT NEW.channel_thread_id
-BEGIN
-    UPDATE users SET activity_revision = activity_revision + 1
-    WHERE (id IN (SELECT ai.user_id FROM activity_items ai WHERE (ai.source_type = 'WorkThreadEvent' AND ai.source_id = OLD.id))) OR (id IN (SELECT ai.user_id FROM activity_items ai WHERE (ai.source_type = 'WorkThreadEvent' AND ai.source_id = NEW.id)));
-END;
-CREATE TRIGGER activity_revision_channel_threads_insert
-AFTER INSERT ON channel_threads
-BEGIN
-    UPDATE users SET activity_revision = activity_revision + 1
-    WHERE id IN (SELECT ai.user_id FROM activity_items ai WHERE ai.source_type = 'WorkThreadEvent' AND ai.source_id IN (SELECT id FROM work_thread_events WHERE channel_thread_id = NEW.id));
-END;
-CREATE TRIGGER activity_revision_channel_threads_delete
-BEFORE DELETE ON channel_threads
-BEGIN
-    UPDATE users SET activity_revision = activity_revision + 1
-    WHERE id IN (SELECT ai.user_id FROM activity_items ai WHERE ai.source_type = 'WorkThreadEvent' AND ai.source_id IN (SELECT id FROM work_thread_events WHERE channel_thread_id = OLD.id));
-END;
-CREATE TRIGGER activity_revision_channel_threads_update
-AFTER UPDATE OF id, room_id ON channel_threads
-WHEN OLD.id IS NOT NEW.id OR OLD.room_id IS NOT NEW.room_id
-BEGIN
-    UPDATE users SET activity_revision = activity_revision + 1
-    WHERE (id IN (SELECT ai.user_id FROM activity_items ai WHERE ai.source_type = 'WorkThreadEvent' AND ai.source_id IN (SELECT id FROM work_thread_events WHERE channel_thread_id = OLD.id))) OR (id IN (SELECT ai.user_id FROM activity_items ai WHERE ai.source_type = 'WorkThreadEvent' AND ai.source_id IN (SELECT id FROM work_thread_events WHERE channel_thread_id = NEW.id)));
-END;
-CREATE TRIGGER activity_revision_board_sla_nudges_insert
-AFTER INSERT ON board_sla_nudges
-BEGIN
-    UPDATE users SET activity_revision = activity_revision + 1
-    WHERE id IN (SELECT ai.user_id FROM activity_items ai WHERE (ai.source_type = 'BoardSlaNudge' AND ai.source_id = NEW.id));
-END;
-CREATE TRIGGER activity_revision_board_sla_nudges_delete
-BEFORE DELETE ON board_sla_nudges
-BEGIN
-    UPDATE users SET activity_revision = activity_revision + 1
-    WHERE id IN (SELECT ai.user_id FROM activity_items ai WHERE (ai.source_type = 'BoardSlaNudge' AND ai.source_id = OLD.id));
-END;
-CREATE TRIGGER activity_revision_board_sla_nudges_update
-AFTER UPDATE OF id, room_id ON board_sla_nudges
-WHEN OLD.id IS NOT NEW.id OR OLD.room_id IS NOT NEW.room_id
-BEGIN
-    UPDATE users SET activity_revision = activity_revision + 1
-    WHERE (id IN (SELECT ai.user_id FROM activity_items ai WHERE (ai.source_type = 'BoardSlaNudge' AND ai.source_id = OLD.id))) OR (id IN (SELECT ai.user_id FROM activity_items ai WHERE (ai.source_type = 'BoardSlaNudge' AND ai.source_id = NEW.id)));
 END;
 CREATE TRIGGER activity_revision_huddle_grants_insert
 AFTER INSERT ON huddle_grants
@@ -961,8 +789,6 @@ BEGIN
     UPDATE users SET activity_revision = activity_revision + 1
     WHERE (id = OLD.id OR id IN (SELECT ai.user_id FROM activity_items ai WHERE ai.source_type = 'AgentApproval' AND ai.source_id IN (SELECT ap.id FROM agent_approvals ap JOIN agents ag ON ag.id = ap.agent_id WHERE ag.user_id = OLD.id))) OR (id = NEW.id OR id IN (SELECT ai.user_id FROM activity_items ai WHERE ai.source_type = 'AgentApproval' AND ai.source_id IN (SELECT ap.id FROM agent_approvals ap JOIN agents ag ON ag.id = ap.agent_id WHERE ag.user_id = NEW.id)));
 END;
-CREATE UNIQUE INDEX "index_rooms_on_creator_id_and_client_room_id" ON "rooms" ("creator_id", "client_room_id") WHERE client_room_id IS NOT NULL;
-CREATE UNIQUE INDEX "index_channel_threads_on_room_creator_client_post_id" ON "channel_threads" ("room_id", "creator_id", "client_post_id") WHERE client_post_id IS NOT NULL;
 CREATE INDEX "index_activity_items_on_unread_message_pings" ON "activity_items" ("user_id", "event_type") WHERE read_at IS NULL AND source_type = 'Message';
 CREATE TABLE workspace_categories (
     id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -972,17 +798,6 @@ CREATE TABLE workspace_categories (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX index_workspace_categories_on_position ON workspace_categories (position);
-CREATE INDEX index_rooms_on_workspace_category_id_and_position ON rooms (workspace_category_id, workspace_position);
-CREATE TABLE board_tags (
-  id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-  room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  emoji TEXT,
-  position INTEGER NOT NULL DEFAULT 0,
-  created_at DATETIME NOT NULL,
-  updated_at DATETIME NOT NULL
-);
-CREATE UNIQUE INDEX index_board_tags_on_room_id_and_name ON board_tags(room_id, lower(name));
 CREATE TABLE workspace_invites (
   id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
   creator_id INTEGER NOT NULL REFERENCES users(id),
@@ -1076,37 +891,6 @@ CREATE TABLE thread_access_memberships (
   PRIMARY KEY (thread_id, user_id)
 );
 CREATE INDEX index_thread_access_memberships_on_user_id ON thread_access_memberships(user_id);
-CREATE TRIGGER channel_thread_visibility_immutable
-BEFORE UPDATE OF visibility ON channel_threads
-WHEN NEW.visibility != OLD.visibility
-BEGIN
-  SELECT RAISE(ABORT, 'Thread visibility cannot change after creation');
-END;
-CREATE TRIGGER channel_thread_visibility_valid
-BEFORE INSERT ON channel_threads
-WHEN NEW.visibility NOT IN ('public', 'private')
-BEGIN
-  SELECT RAISE(ABORT, 'Invalid thread visibility');
-END;
-CREATE TRIGGER personal_agent_grant_insert
-BEFORE INSERT ON agent_grants
-WHEN EXISTS (SELECT 1 FROM agents WHERE id=NEW.agent_id AND kind='personal')
- AND (NEW.capability NOT IN ('read_messages','post_messages','react','manage_threads')
-      OR NEW.room_id IS NULL OR EXISTS (SELECT 1 FROM rooms WHERE id=NEW.room_id AND type='Rooms::Direct'))
-BEGIN SELECT RAISE(ABORT, 'Personal agent grants must name a non-direct room and a chat capability'); END;
-CREATE TRIGGER personal_agent_grant_update
-BEFORE UPDATE OF agent_id, capability, room_id ON agent_grants
-WHEN (NEW.agent_id IS NOT OLD.agent_id OR NEW.capability IS NOT OLD.capability OR NEW.room_id IS NOT OLD.room_id)
- AND EXISTS (SELECT 1 FROM agents WHERE id=NEW.agent_id AND kind='personal')
- AND (NEW.capability NOT IN ('read_messages','post_messages','react','manage_threads')
-      OR NEW.room_id IS NULL OR EXISTS (SELECT 1 FROM rooms WHERE id=NEW.room_id AND type='Rooms::Direct'))
-BEGIN SELECT RAISE(ABORT, 'Personal agent grants must name a non-direct room and a chat capability'); END;
-CREATE TRIGGER personal_agent_kind_update
-BEFORE UPDATE OF kind ON agents
-WHEN NEW.kind='personal' AND OLD.kind!='personal' AND EXISTS (
- SELECT 1 FROM agent_grants g LEFT JOIN rooms r ON r.id=g.room_id WHERE g.agent_id=NEW.id
- AND (g.capability NOT IN ('read_messages','post_messages','react','manage_threads') OR g.room_id IS NULL OR r.type='Rooms::Direct'))
-BEGIN SELECT RAISE(ABORT, 'Personal agent has incompatible grants'); END;
 CREATE TABLE oauth_clients (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
   client_id TEXT NOT NULL UNIQUE, registration TEXT NOT NULL CHECK (registration IN ('cimd','dcr')),
   client_name TEXT NOT NULL, client_uri TEXT, redirect_uris TEXT NOT NULL,
@@ -1326,3 +1110,81 @@ CREATE INDEX index_agent_approvals_on_agent_id_and_id ON agent_approvals (agent_
 CREATE INDEX index_agent_approvals_on_pending_expires_at ON agent_approvals (expires_at, id) WHERE status = 'pending';
 CREATE INDEX index_agent_events_on_agent_id_event_type_and_id ON agent_events (agent_id, event_type, id);
 CREATE INDEX index_push_subscriptions_on_session_id ON push_subscriptions (session_id);
+CREATE TABLE "rooms" (
+    "id" integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+    "created_at" datetime(6) NOT NULL,
+    "creator_id" bigint NOT NULL,
+    "deleted_at" datetime(6),
+    "destroy_enqueued_at" datetime(6),
+    "direct_member_key" varchar,
+    "icon_name" varchar,
+    "inbound_email_token" varchar,
+    "name" varchar,
+    "pins_changed_at" datetime(6),
+    "type" varchar NOT NULL,
+    "updated_at" datetime(6) NOT NULL,
+    "client_room_id" varchar,
+    topic TEXT,
+    workspace_category_id INTEGER REFERENCES workspace_categories(id) ON DELETE SET NULL,
+    workspace_position INTEGER,
+    announcement INTEGER NOT NULL DEFAULT 0,
+    voice_bitrate INTEGER,
+    voice_user_limit INTEGER
+);
+CREATE UNIQUE INDEX "index_rooms_on_direct_member_key" ON "rooms" ("direct_member_key") WHERE direct_member_key IS NOT NULL AND deleted_at IS NULL;
+CREATE UNIQUE INDEX "index_rooms_on_inbound_email_token" ON "rooms" ("inbound_email_token");
+CREATE UNIQUE INDEX "index_rooms_on_creator_id_and_client_room_id" ON "rooms" ("creator_id", "client_room_id") WHERE client_room_id IS NOT NULL;
+CREATE INDEX index_rooms_on_workspace_category_id_and_position ON rooms (workspace_category_id, workspace_position);
+CREATE TABLE "channel_threads" (
+    "id" integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+    "auto_archive_after_minutes" integer DEFAULT 4320 NOT NULL,
+    "closed_at" datetime(6),
+    "created_at" datetime(6) NOT NULL,
+    "creator_id" integer NOT NULL,
+    "last_activity_at" datetime(6) NOT NULL,
+    "locked_at" datetime(6),
+    "messages_count" integer DEFAULT 0 NOT NULL,
+    "name" varchar NOT NULL,
+    "parent_message_id" integer,
+    "room_id" integer NOT NULL,
+    "updated_at" datetime(6) NOT NULL,
+    visibility TEXT NOT NULL DEFAULT 'public',
+    CONSTRAINT "fk_rails_f494e709ed" FOREIGN KEY ("creator_id") REFERENCES "users" ("id"),
+    CONSTRAINT "fk_rails_bb889ed91c" FOREIGN KEY ("parent_message_id") REFERENCES "messages" ("id") ON DELETE SET NULL,
+    CONSTRAINT "fk_rails_f33ab22d2f" FOREIGN KEY ("room_id") REFERENCES "rooms" ("id")
+);
+CREATE INDEX "index_channel_threads_on_creator_id" ON "channel_threads" ("creator_id");
+CREATE UNIQUE INDEX "index_channel_threads_on_parent_message_id" ON "channel_threads" ("parent_message_id") WHERE parent_message_id IS NOT NULL;
+CREATE INDEX "index_channel_threads_on_room_id_and_closed_at_and_locked_at" ON "channel_threads" ("room_id", "closed_at", "locked_at");
+CREATE INDEX "index_channel_threads_on_room_id_and_last_activity_at" ON "channel_threads" ("room_id", "last_activity_at");
+CREATE TRIGGER channel_thread_visibility_immutable
+BEFORE UPDATE OF visibility ON channel_threads
+WHEN NEW.visibility != OLD.visibility
+BEGIN
+  SELECT RAISE(ABORT, 'Thread visibility cannot change after creation');
+END;
+CREATE TRIGGER channel_thread_visibility_valid
+BEFORE INSERT ON channel_threads
+WHEN NEW.visibility NOT IN ('public', 'private')
+BEGIN
+  SELECT RAISE(ABORT, 'Invalid thread visibility');
+END;
+CREATE TRIGGER personal_agent_grant_insert
+BEFORE INSERT ON agent_grants
+WHEN EXISTS (SELECT 1 FROM agents WHERE id=NEW.agent_id AND kind='personal')
+ AND (NEW.capability NOT IN ('read_messages','post_messages','react')
+      OR NEW.room_id IS NULL OR EXISTS (SELECT 1 FROM rooms WHERE id=NEW.room_id AND type='Rooms::Direct'))
+BEGIN SELECT RAISE(ABORT, 'Personal agent grants must name a non-direct room and a chat capability'); END;
+CREATE TRIGGER personal_agent_grant_update
+BEFORE UPDATE OF agent_id, capability, room_id ON agent_grants
+WHEN (NEW.agent_id IS NOT OLD.agent_id OR NEW.capability IS NOT OLD.capability OR NEW.room_id IS NOT OLD.room_id)
+ AND EXISTS (SELECT 1 FROM agents WHERE id=NEW.agent_id AND kind='personal')
+ AND (NEW.capability NOT IN ('read_messages','post_messages','react')
+      OR NEW.room_id IS NULL OR EXISTS (SELECT 1 FROM rooms WHERE id=NEW.room_id AND type='Rooms::Direct'))
+BEGIN SELECT RAISE(ABORT, 'Personal agent grants must name a non-direct room and a chat capability'); END;
+CREATE TRIGGER personal_agent_kind_update
+BEFORE UPDATE OF kind ON agents
+WHEN NEW.kind='personal' AND OLD.kind!='personal' AND EXISTS (
+ SELECT 1 FROM agent_grants g LEFT JOIN rooms r ON r.id=g.room_id WHERE g.agent_id=NEW.id
+ AND (g.capability NOT IN ('read_messages','post_messages','react') OR g.room_id IS NULL OR r.type='Rooms::Direct'))
+BEGIN SELECT RAISE(ABORT, 'Personal agent has incompatible grants'); END;

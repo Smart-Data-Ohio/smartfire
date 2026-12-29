@@ -2,8 +2,7 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Layer } from "effect";
 import { ServerError, ThreadAccess } from "../api/errors.ts";
 import { FakeApi, messageFixture, pageFixture, userFixture } from "../api/testing.ts";
-import { threadFixture } from "../features/threads/test-fixtures.ts";
-import { threadDetailFixture } from "../features/work/test-fixtures.ts";
+import { threadFixture, threadDetailFixture } from "../features/threads/test-fixtures.ts";
 import { mutations, store } from "../store/store.ts";
 import { SyncLink } from "./link.ts";
 import * as threads from "./thread-actions.ts";
@@ -31,7 +30,7 @@ describe("thread reply paging", () => {
     Effect.gen(function* () {
       const fake = yield* FakeApi;
       yield* fake.reply(`POST /rooms/${ROOM}/threads`, {
-        detail: threadDetailFixture(THREAD, null, null),
+        detail: threadDetailFixture(THREAD),
         message: reply(90),
       });
       yield* threads.create(ROOM, 1, "", { attachmentSignedIds: ["one", "two", "three"] });
@@ -45,7 +44,7 @@ describe("thread reply paging", () => {
     Effect.gen(function* () {
       const fake = yield* FakeApi;
       yield* fake.reply(`POST /rooms/${ROOM}/threads`, {
-        detail: threadDetailFixture(THREAD, null, null),
+        detail: threadDetailFixture(THREAD),
         message: reply(91),
       });
       // Flags covering only the (zero) uploads: the server counts the GIF as one more file
@@ -65,7 +64,7 @@ describe("thread reply paging", () => {
     Effect.gen(function* () {
       const fake = yield* FakeApi;
       yield* fake.reply(`POST /rooms/${ROOM}/threads`, {
-        detail: threadDetailFixture(THREAD, null, null),
+        detail: threadDetailFixture(THREAD),
         message: reply(91),
       });
       yield* threads.create(ROOM, 1, "", { stickerId: 2 });
@@ -84,7 +83,7 @@ describe("thread reply paging", () => {
       const fake = yield* FakeApi;
       let loadingWhileReplacing: boolean | undefined;
 
-      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD, null, null));
+      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD));
       yield* fake.route(`GET /threads/${THREAD}/messages`, (request) => {
         if (request.query?.around !== undefined) {
           loadingWhileReplacing = timeline()?.loadingNewer;
@@ -122,7 +121,7 @@ describe("thread reply paging", () => {
     Effect.gen(function* () {
       const fake = yield* FakeApi;
 
-      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD, null, null));
+      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD));
       yield* fake.route(`GET /threads/${THREAD}/messages`, () =>
         Effect.fail(new ServerError({ status: 500, message: "nope" })),
       );
@@ -140,7 +139,7 @@ describe("thread reply paging", () => {
       const started = yield* Deferred.make<void>();
       const gate = yield* Deferred.make<void>();
 
-      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD, null, null));
+      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD));
       yield* fake.route(`GET /threads/${THREAD}/messages`, () =>
         Deferred.succeed(started, undefined).pipe(
           Effect.andThen(Deferred.await(gate)),
@@ -274,7 +273,7 @@ describe("thread reply paging", () => {
       const release = yield* Deferred.make<void>();
 
       mutations.applyThreadPage(THREAD, pageFixture([reply(5)], 4, null), "replace");
-      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD, null, null));
+      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD));
       yield* fake.route(`GET /threads/${THREAD}/messages`, (request) => {
         if (request.query?.before !== undefined) {
           return Deferred.succeed(started, undefined).pipe(
@@ -313,7 +312,7 @@ describe("thread reply paging", () => {
       const releaseReturn = yield* Deferred.make<void>();
 
       mutations.applyThreadPage(THREAD, pageFixture([reply(5)], 4, null), "replace");
-      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD, null, null));
+      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD));
       yield* fake.route(`GET /threads/${THREAD}/messages`, (request) => {
         if (request.query?.before === "4") {
           return Deferred.succeed(started, undefined).pipe(
@@ -365,7 +364,7 @@ describe("thread reply paging", () => {
       const releaseReturn = yield* Deferred.make<void>();
 
       mutations.applyThreadPage(THREAD, pageFixture([reply(5)], 4, null), "replace");
-      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD, null, null));
+      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD));
       yield* fake.route(`GET /threads/${THREAD}/messages`, (request) => {
         if (request.query?.before === "4") {
           return Deferred.succeed(started, undefined).pipe(
@@ -415,8 +414,8 @@ describe("thread reply paging", () => {
       const releaseReturn = yield* Deferred.make<void>();
 
       mutations.applyThreadPage(THREAD, pageFixture([reply(5)], 4, null), "replace");
-      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD, null, null));
-      yield* fake.reply(`GET /threads/${OTHER}`, threadDetailFixture(OTHER, null, null));
+      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD));
+      yield* fake.reply(`GET /threads/${OTHER}`, threadDetailFixture(OTHER));
       yield* fake.reply(
         `GET /threads/${OTHER}/messages`,
         pageFixture([messageFixture(30, ROOM, { threadId: OTHER })], null, null),
@@ -475,7 +474,7 @@ describe("thread reply paging", () => {
       const releaseReturn = yield* Deferred.make<void>();
 
       mutations.applyThreadPage(THREAD, pageFixture([reply(5)], 4, null), "replace");
-      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD, null, null));
+      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD));
       yield* fake.route(`GET /threads/${THREAD}/messages`, (request) => {
         if (request.query?.before === "4") {
           return Deferred.succeed(started, undefined).pipe(
@@ -529,7 +528,7 @@ describe("thread reply paging", () => {
       const releaseReplace = yield* Deferred.make<void>();
 
       mutations.applyThreadPage(THREAD, pageFixture([reply(5)], 4, 5), "replace");
-      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD, null, null));
+      yield* fake.reply(`GET /threads/${THREAD}`, threadDetailFixture(THREAD));
       yield* fake.route(`GET /threads/${THREAD}/messages`, (request) => {
         if (request.query?.before !== undefined) {
           return Deferred.succeed(olderStarted, undefined).pipe(
@@ -712,7 +711,7 @@ describe("private threads", () => {
     Effect.gen(function* () {
       const fake = yield* FakeApi;
       yield* fake.reply(`POST /rooms/${ROOM}/threads`, {
-        detail: threadDetailFixture(THREAD, null, null),
+        detail: threadDetailFixture(THREAD),
         message: reply(90),
       });
       yield* threads.create(ROOM, 1, "Just us", { visibility: "private" });

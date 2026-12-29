@@ -154,7 +154,6 @@ const REMOTE_ROOM_KIND = {
   group: "direct",
   voice: "voice",
   stage: "stage",
-  board: "board",
 } as const satisfies Record<SwitcherRoomKind, RoomKind>;
 
 /**

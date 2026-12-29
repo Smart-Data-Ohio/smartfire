@@ -85,7 +85,6 @@ describe("the contract's guards", () => {
       roomKind: "open",
       title: "Launch",
       time: "2026-12-15T00:00:00Z",
-      workStatus: null,
       cancelled: false,
     };
 

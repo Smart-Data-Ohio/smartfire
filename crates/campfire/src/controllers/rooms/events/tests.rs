@@ -180,10 +180,7 @@ async fn event_create_keeps_commit_after_announcement_failure_and_jobs_reject_at
     };
     app.db()
         .write(|tx| {
-            tx.conn().execute(
-                "UPDATE rooms SET type='Rooms::Board' WHERE id=?",
-                [ALL_TALK],
-            )?;
+tx.conn().execute_batch("CREATE TRIGGER reject_announcement BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'rejected announcement'); END;")?;
             Ok(())
         })
         .await
@@ -216,12 +213,16 @@ async fn event_create_keeps_commit_after_announcement_failure_and_jobs_reject_at
         })
         .await
         .unwrap();
-    assert!(create("Committed despite board").await.is_err());
+    assert!(
+        create("Committed despite announcement failure")
+            .await
+            .is_err()
+    );
     let (events, attendances, invitations) = app
         .db()
         .read(|conn| {
             let id = conn.query_row(
-                "SELECT id FROM events WHERE title='Committed despite board'",
+                "SELECT id FROM events WHERE title='Committed despite announcement failure'",
                 [],
                 |r| r.get::<_, i64>(0),
             )?;

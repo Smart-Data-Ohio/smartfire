@@ -178,7 +178,7 @@ People can type or select `@channel` or `@everyone` to notify eligible human roo
 who are idle, offline, Invisible, out of office, or have turned on Do not disturb. Someone who
 is Online during their scheduled quiet hours still gets the mention in Activity, without push.
 The author, bots, agents, and muted rooms or categories are excluded, and people who ignore the
-author see nothing. Room involvement must be Mentions or Everything. In a thread or board post,
+author see nothing. Room involvement must be Mentions or Everything. In a thread,
 recipients must already follow that conversation (its involvement is Everything) and have
 access; group mentions never add or invite followers. The first message of a new thread or
 post therefore notifies nobody through a group word, except in a public thread of a direct

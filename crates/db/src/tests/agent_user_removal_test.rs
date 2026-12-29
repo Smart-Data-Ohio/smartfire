@@ -96,14 +96,9 @@ fn setup(t: &TestDb) -> Rows {
             NewChannelThread {
                 room_id: room.id,
                 creator_id: id("david"),
-                name: Some("Keep owner work".into()),
-                work_status: Some("planned".into()),
+                name: Some("Keep thread".into()),
                 ..Default::default()
             },
-        )?;
-        tx.conn().execute(
-            "UPDATE channel_threads SET work_owner_id=? WHERE id=?",
-            params![user.id, survivor.id],
         )?;
         Ok(Rows {
             user,
@@ -127,7 +122,7 @@ fn ws11_hard_user_removal_matches_rails_dependent_delete_and_pin_callbacks() {
     t.write(move |tx| rows.user.destroy(tx));
     t.read(move|conn| {
         let count=|table:&str,field:&str|->Result<i64>{Ok(conn.query_row(&format!("SELECT COUNT(*) FROM {table} WHERE {field}=?"),[uid],|r|r.get(0))?)};
-        let result=json!({"user":User::find_by_id(conn,uid)?.is_some(),"agent":Agent::find(conn,rows.agent)?.is_some(),"webhook":count("webhooks","user_id")?,"credential":AgentCredential::find(conn,rows.credential)?.is_some(),"grant":AgentGrant::find(conn,rows.grant)?.is_some(),"grant_revoked":AgentGrant::find(conn,rows.grant)?.unwrap().revoked_at.is_some(),"own_message":Message::find_by_id(conn,rows.own)?.is_some(),"other_message":Message::find_by_id(conn,rows.other)?.is_some(),"pins":count("message_pins","pinner_id")?,"boosts":count("boosts","booster_id")?,"saves":count("saved_items","user_id")?,"thread":ChannelThread::find_by_id(conn,rows.thread)?.is_some(),"survivor_owner":ChannelThread::find(conn,rows.survivor)?.work_owner_id,"memberships":count("memberships","user_id")?});
+        let result=json!({"user":User::find_by_id(conn,uid)?.is_some(),"agent":Agent::find(conn,rows.agent)?.is_some(),"webhook":count("webhooks","user_id")?,"credential":AgentCredential::find(conn,rows.credential)?.is_some(),"grant":AgentGrant::find(conn,rows.grant)?.is_some(),"grant_revoked":AgentGrant::find(conn,rows.grant)?.unwrap().revoked_at.is_some(),"own_message":Message::find_by_id(conn,rows.own)?.is_some(),"other_message":Message::find_by_id(conn,rows.other)?.is_some(),"pins":count("message_pins","pinner_id")?,"boosts":count("boosts","booster_id")?,"saves":count("saved_items","user_id")?,"thread":ChannelThread::find_by_id(conn,rows.thread)?.is_some(),"survivor":ChannelThread::find_by_id(conn,rows.survivor)?.is_some(),"memberships":count("memberships","user_id")?});
         let gold:Value=serde_json::from_str(include_str!("../../../../vectors/agents_user_removal_contract.json")).unwrap();assert_eq!(result,gold["results"]);
         Ok(())
     });

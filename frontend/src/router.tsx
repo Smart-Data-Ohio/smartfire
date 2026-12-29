@@ -28,11 +28,7 @@ import {
   RoutePending,
 } from "./features/shell/route-pending.tsx";
 import { parseRunSearch } from "./features/slack/slack-format.ts";
-import { parseWorkSearch } from "./features/work/work-search.ts";
-import { parseRoomSearch } from "./lib/board-search.ts";
 import { isModuleResourceLoadError, loadForUpdate } from "./service-worker/update-required.ts";
-
-export type { BoardSearch } from "./lib/board-search.ts";
 
 /** A path segment that must be a positive integer id; anything else is a 404. */
 function parseId(segment: string): number {
@@ -271,7 +267,8 @@ const sudoNewRoute = createRoute({
 const roomRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "r/$roomId",
-  validateSearch: parseRoomSearch,
+  validateSearch: (search): { call?: 1 } =>
+    search.call === 1 || search.call === "1" ? { call: 1 } : {},
   params: {
     parse: ({ roomId }) => ({ roomId: parseId(roomId) }),
     stringify: ({ roomId }) => ({ roomId: `${roomId}` }),
@@ -288,36 +285,6 @@ const permalinkRoute = createRoute({
     stringify: ({ messageId }) => ({ messageId: `${messageId}` }),
   },
   component: () => null,
-});
-
-/** The classic handoff page names only the thread: resolve its room, then open the dialog. */
-const handoffResolverRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: "t/$threadId/handoff",
-  params: {
-    parse: ({ threadId }) => ({ threadId: parseId(threadId) }),
-    stringify: ({ threadId }) => ({ threadId: `${threadId}` }),
-  },
-  ...chunked(() =>
-    import("./features/work/handoff-resolver.tsx").then((module) => ({
-      default: module.HandoffResolver,
-    })),
-  ),
-});
-
-/** The classic links page names only the thread: resolve its room, then open the form. */
-const linksResolverRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: "t/$threadId/links",
-  params: {
-    parse: ({ threadId }) => ({ threadId: parseId(threadId) }),
-    stringify: ({ threadId }) => ({ threadId: `${threadId}` }),
-  },
-  ...chunked(() =>
-    import("./features/work/handoff-resolver.tsx").then((module) => ({
-      default: module.LinksResolver,
-    })),
-  ),
 });
 
 /** Bare classic message links resolve their conversation before opening its permalink. */
@@ -340,18 +307,10 @@ const roomControlRoutes = [
   createRoute({ getParentRoute: () => roomRoute, path: "threads", component: () => null }),
   createRoute({ getParentRoute: () => roomRoute, path: "files", component: () => null }),
   createRoute({ getParentRoute: () => roomRoute, path: "pins", component: () => null }),
-  createRoute({ getParentRoute: () => roomRoute, path: "automations", component: () => null }),
   createRoute({ getParentRoute: () => roomRoute, path: "notifications", component: () => null }),
   // The room's settings dialog (`RoomSettingsHost`), over the conversation.
   createRoute({ getParentRoute: () => roomRoute, path: "settings", component: () => null }),
 ];
-
-/** The board owns its new-post dialog; this route opens no right pane. */
-const newBoardPostRoute = createRoute({
-  getParentRoute: () => roomRoute,
-  path: "posts/new",
-  component: () => null,
-});
 
 /** `/app/rooms/new/<kind>`: the create-a-room dialog, opened on that kind over the home screen. */
 const newRoomRoutes = NEW_ROOM_SLUGS.map((kind) =>
@@ -416,20 +375,6 @@ const threadRoute = createRoute({
     parse: ({ threadId }) => ({ threadId: parseId(threadId) }),
     stringify: ({ threadId }) => ({ threadId: `${threadId}` }),
   },
-  component: () => null,
-});
-
-/** `/app/r/$roomId/t/$threadId/handoff`: the thread pane with its handoff dialog open over it. */
-const handoffRoute = createRoute({
-  getParentRoute: () => threadRoute,
-  path: "handoff",
-  component: () => null,
-});
-
-/** `/app/r/$roomId/t/$threadId/links`: the thread pane with its link editor open. */
-const linksRoute = createRoute({
-  getParentRoute: () => threadRoute,
-  path: "links",
   component: () => null,
 });
 
@@ -853,18 +798,6 @@ const scheduledRoute = createRoute({
   ),
 });
 
-/** `/app/work?state=`: every work thread, by tab (its own chunk). */
-const workRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: "work",
-  validateSearch: parseWorkSearch,
-  ...chunked(() =>
-    import("./features/work/work-route.tsx").then((module) => ({
-      default: module.WorkRoute,
-    })),
-  ),
-});
-
 /** `/app/agents`: every agent in the workspace, with live status (S4). */
 const agentsRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -1052,7 +985,6 @@ const routeTree = rootRoute.addChildren([
     guideRoute,
     savedRoute,
     scheduledRoute,
-    workRoute,
     agentsRoute,
     agentNewRoute,
     agentRoute.addChildren([agentOverviewRoute, agentApprovalsRoute, agentEventsRoute]),
@@ -1060,16 +992,13 @@ const routeTree = rootRoute.addChildren([
     peopleRoute,
     personRoute,
     messageRoute,
-    handoffResolverRoute,
-    linksResolverRoute,
     ...newRoomRoutes,
     newDirectRoute,
     roomRoute.addChildren([
       permalinkRoute,
       fizzyCardRoute,
       newThreadRoute,
-      newBoardPostRoute,
-      threadRoute.addChildren([threadFizzyCardRoute, handoffRoute, linksRoute]),
+      threadRoute.addChildren([threadFizzyCardRoute]),
       ...roomControlRoutes,
     ]),
     eventsRoute.addChildren([newEventRoute]),

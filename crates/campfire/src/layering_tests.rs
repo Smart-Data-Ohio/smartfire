@@ -64,7 +64,7 @@ fn modules_name_only_their_own_layer_and_below() {
     let tree = ModuleTree::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
     // Keep the walk from passing vacuously as controllers and their tests are retired.
     assert!(
-        tree.modules.len() >= 480,
+        tree.modules.len() >= 460,
         "found only {} modules",
         tree.modules.len()
     );

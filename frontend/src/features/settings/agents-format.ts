@@ -164,7 +164,6 @@ const ABILITIES = new Map([
   ],
   ["post_messages", { label: "Post messages", hint: "Post, stream replies and attach files" }],
   ["react", { label: "React", hint: "Add and remove emoji reactions" }],
-  ["manage_threads", { label: "Manage threads", hint: "Start, rename and close threads" }],
 ]);
 
 /** An ability's name: "Read messages", or the capability itself spelled out. */

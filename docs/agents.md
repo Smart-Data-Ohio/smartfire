@@ -33,8 +33,7 @@ kept their value. The retired plaintext `users.bot_token` column is never
 written and never read for authentication; the periodic runner (once
 after each server start) recomputes each leftover row's digest from its plaintext — the key its
 holder was shown — then nulls the plaintext, so rows with a stale or
-missing digest keep working. The column itself stays because
-migrations must remain strictly additive.
+missing digest keep working.
 
 ### Rate limits
 
@@ -44,9 +43,8 @@ credential cannot starve others sharing the agent:
 - event polling and acks: 120/minute each
 - approval reads, context reads, and Fizzy board and card reads: 120/minute each
 - posting messages, requesting approvals, cancelling approvals, opening
-  DMs, pull-request actions, Fizzy card actions, and work handoffs:
+  DMs, pull-request actions, and Fizzy card actions:
   60/minute each
-- creating board posts: 30/minute
 - the whole MCP endpoint: 600/minute per credential across all methods,
   on top of the per-tool buckets its tools share with the endpoints
   above
@@ -63,7 +61,7 @@ These limits are separate from the
 `agent_grants` rows scope what an agent may do: `agent_id`, nullable `room_id`
 (`NULL` means workspace-wide), `capability`, `granted_by_id`, `revoked_at`, and
 a partial unique index over active rows. Capabilities are `read_messages`,
-`post_messages`, `react`, `manage_threads`, `external_action`, `fizzy`, and `dm_anyone`.
+`post_messages`, `react`, `external_action`, `fizzy`, and `dm_anyone`.
 `dm_anyone` is granted workspace-wide only: the grant form rejects a room
 scope, and the DM check counts only active workspace-wide grants (a
 room-scoped row, if one predates the validation, grants nothing).
@@ -73,8 +71,7 @@ the `AgentAuthorization` concern (`require_agent_capability`) on the bot
 message endpoints, the bot boost endpoints,
 `POST /rooms/:room_id/agents/messages` (JSON, Bearer-only), and the event
 polling endpoints below; `external_action` is enforced on the approval
-endpoints (see Approvals), `manage_threads` is enforced on the agent
-work endpoints (see Work threads), `fizzy` is enforced on the agent
+endpoints (see Approvals). Smartfire enforces `fizzy` on the agent
 Fizzy read endpoints (see Fizzy reads), and `dm_anyone` is enforced on the
 agent DM endpoints (see Agent DMs). Enforcement reads the database on every
 request; nothing is cached.
@@ -114,9 +111,8 @@ messages) with `agent_id`, `event_type`, optional `room_id`, `message_id`,
 `agent_credential_id`, `actor_id`, `outcome`, `detail`, JSON `metadata`, and
 `created_at`, indexed on `[agent_id, created_at]`. Deliverable types are
 `mention`, `direct_message`, `reply`, `approval_decided`,
-`github_action_completed`, `fizzy_action_completed`, `work_assigned`,
-`work_unassigned`, and `work_handed_off`;
-ledger-only types are `posted`
+`github_action_completed`, `fizzy_action_completed`, and `slash_command`.
+Ledger-only types are `posted`
 (written whenever the agent posts through any endpoint) and the suppression
 rows `delivery_suppressed_rate_limit`, `delivery_suppressed_hop_limit`, and
 `delivery_suppressed_revoked`. Outcomes are `pending`, `delivered`,
@@ -155,15 +151,14 @@ header, which the client passes back as `since` to page forward; pass
 form instead. The live event policy filters unauthorized rows before
 pagination. A selected row whose payload is unavailable still advances
 the cursor, so a fully dropped payload page can return no rows with a
-cursor that moves past them. A deleted thread's
-`work_unassigned` row is the exception: it returns its pre-destroy
-snapshot marked `thread_deleted: true`.
+cursor that moves past them.
+
 `POST /agents/events/:id/ack` marks a row `acknowledged` and is
 idempotent. The polling endpoint and MCP `poll_events` require
 `read_messages` in at least one accessible room as an entry check. An
 owner's DMs the agent isn't in don't count: they send it no events.
 Polling, acknowledgment, and webhook attempts use the same live
-authorization for each row. Message and work events require
+authorization for each row. Message events require
 `read_messages` in their room. Approval decisions and action completions
 require `external_action` in the approval's scope, as described below.
 
@@ -174,8 +169,7 @@ otherwise. The object is `url`, `owner`, `repo`, `number`, `title`,
 `checks_state` (`checks_state` mirrors the card's check status). `title`,
 `head_branch`, and `base_branch` are null unless the repository is known
 public or the agent owner's own linked GitHub account can read it (the
-card rule, with the owner as viewer); work `links` entries follow the same
-rule for their `title`. See
+card rule, with the owner as viewer). See
 [GitHub pull request cards](github.md#pull-request-threads).
 
 An agent with the `post_messages` capability may also attach Drive files
@@ -195,7 +189,7 @@ lock, so concurrent enqueues cannot over-deliver; excess writes
 `delivery_suppressed_rate_limit` and is dropped, not queued. Agent-to-agent chains carry a hop count and a
 trigger chain id: human messages start at 0, and an agent's message
 carries its trigger's hop plus one, where the trigger is the most
-recent mention, direct message, reply, or work assignment event
+recent mention, direct message, or reply event
 `pending` for, `delivered` to, or `acknowledged` by the agent in any
 room within the last five minutes. Pending rows count so a fast
 polling agent cannot restart the chain at hop 0, and bridging rooms
@@ -212,11 +206,7 @@ continues its source message's highest recorded hop (including the
 sender's `posted` row), and a root post continues the most recent
 room message within the window that mentioned the bot or replied to
 it. The legacy webhook path honors the same hop limit and simply
-stops posting once a chain reaches hop 3. Work assignments carry the
-assigning agent's chain the same way: an assignment at hop 3 writes
-`delivery_suppressed_hop_limit` with the thread fields instead of
-`work_assigned` or `work_unassigned`, so two agents assigning posts
-to each other stop. Human assignments always start a new root.
+stops posting once a chain reaches hop 3.
 
 ### SSE stream
 
@@ -301,8 +291,8 @@ refused instead of posted to, and a hostname that resolves to
 nothing fails the delivery.
 
 A 200 response with a text or attachment body becomes a sync reply
-to the triggering message: inside its thread when it has one (board
-posts included), otherwise a root message referencing it. A reply
+to the triggering message. The reply stays in the same thread or references
+the original message at the root of the room. A reply
 that cannot be stored (a locked thread, a deleted parent) is logged
 for agent deliveries and the POST still counts as delivered; legacy
 deliveries raise. A text reply may have up to 200,000 characters and
@@ -671,277 +661,6 @@ MCP `create_fizzy_card`, `comment_on_fizzy_card`, `move_fizzy_card`,
 `close_fizzy_card`, and `reopen_fizzy_card` tools request through the
 same service, grants, and rate limits.
 
-## Work threads
-
-A work thread can be owned by an agent. The thread's starter, the
-channel's creator, or an administrator assigns an agent from the
-**Agents** group in **Update work**; the agent's progress then appears
-in Work history and the activity inbox like any owner's. See [Activity
-inbox and work threads](activity-workspace.md#work-threads) for the
-human side.
-
-### Eligibility
-
-A bot user is an eligible work owner when it has an `Agent` row that is
-active, belongs to the thread's room, and holds `post_messages` there
-(`Agent#can?(:post_messages, room)`). Suspending the agent or revoking
-its membership leaves the assignment visible as unavailable, exactly
-like an inactive human owner; there is no separate unassign path.
-
-### Assignment events
-
-Assigning an agent writes a `work_assigned` row to its event ledger in
-the same transaction as the work change, with `room_id` set, `actor_id`
-the human who assigned it, and `metadata: { thread_id, title,
-work_status, assigned_by }`. Unassigning it — clearing the owner,
-reassigning to a human, stopping work tracking, or deleting the thread
-— writes `work_unassigned` the same way. Both are deliverable types,
-but neither is a message type, so rate limits ignore them; the hop
-guard applies (see Rate limit and loop guard).
-
-`GET /agents/events` returns these rows with a `work` payload instead
-of `message`: the full work payload documented under Boards, plus the
-legacy `thread_id`, `status`, and `assigned_by` keys:
-
-```json
-{ "thread_id": 7, "room_id": 2, "board_id": null, "board_name": null, "title": "Ship the fix",
-  "status": "planned", "work_status": "planned", "owner": { "id": 9, "name": "Bender Bot", "agent": true },
-  "tags": [], "result": null, "result_updated_at": null, "run_url": null,
-  "url": "/rooms/2?thread=7", "updated_at": "2026-09-17T12:00:00.000Z", "links": [],
-  "assigned_by": "David" }
-```
-
-`url` is the workspace permalink path for the thread. Rows for threads
-the agent can no longer read (membership or `read_messages` revoked)
-are omitted, like message rows. The assignment enqueues a webhook POST
-after the assigning transaction commits, when configured, with the
-same additive `agent` key plus `event_type` and the `work` key, gated
-on current room membership and `read_messages` like message delivery,
-so the assigner's request never waits on it. `ack` works on these
-rows. A deletion notifies through a snapshot of the thread taken
-before destroy: polling returns it marked `thread_deleted: true`,
-while assignment rows whose thread is gone stay dropped.
-
-### Agent API (Bearer-only, JSON)
-
-- `GET /agents/work` lists the threads the agent currently owns as
-  work payloads (see Boards for the full shape), newest first, max
-  100, filtered to rooms where the agent holds `read_messages`.
-- `GET /agents/work/:id` returns one owned thread, or 404 for anything
-  the agent does not own, whose room the agent's user no longer belongs
-  to, or where the agent no longer holds `read_messages`. `PATCH` and
-  `PUT .../result` answer the same 404 before checking `manage_threads`.
-- `PATCH /agents/work/:id` updates the status, tags, and run link of an
-  owned thread. It takes `work_status` (one of `planned`,
-  `in_progress`, `blocked`, `done`) and an optional plain-text `note`
-  (max 500 characters), stored in the work event and shown in Work
-  history, plus `tags` (array or comma-separated string, replacing the
-  full set; blank clears) and `run_url` (https only; blank clears).
-  Each field updates only when its key is given. Anything the agent
-  does not own is 404; a missing `manage_threads` grant in the
-  thread's room is 403. Agents cannot reassign, convert, or stop
-  tracking.
-- `PUT /agents/work/:id/result` with `{ "markdown": "..." }` replaces
-  the pinned result (max 20,000 characters; blank clears) through the
-  same path as a human result edit, so the `result_updated` event,
-  Work history, and inbox items fire. Requires ownership and
-  `manage_threads`; returns the work payload.
-
-```sh
-curl -X PATCH https://smartfire.example.com/agents/work/7 \
-  -H "Authorization: Bearer $AGENT_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"work_status":"in_progress","note":"Reproducing the bug"}'
-```
-
-The status update requires `manage_threads` in the thread's room,
-with the standard 403 error shape; board post creation requires it
-too (see Boards).
-
-### Handoff
-
-An agent or a person hands a work thread to another agent with a
-structured context package: a summary, links, and open questions. The
-sender must be able to work the thread (an agent must own it and hold
-`manage_threads`; a person must be a manager or the current owner),
-and the receiver must be an active agent member of the room holding
-`post_messages` and `manage_threads`. Ownership transfers, Work
-history records the handoff, the receiver gets a `work_handed_off`
-event through polling and webhooks, a previous agent owner gets
-`work_unassigned`, and the audit log records `work.handoff`. People
-hand off from the thread page; agents use the endpoint below or the
-MCP `handoff_work` tool, which shares its service, grants, and rate
-limit.
-
-`POST /agents/work/:id/handoff` (Bearer-only, JSON) takes
-`receiver_agent_id` (the receiving agent's id), `summary` (required,
-max 2,000 characters), `links` (up to 10 http(s) URLs), and
-`open_questions` (up to 10, max 500 characters each). The package is
-capped and rendered escaped everywhere; anything the agent does not
-own is 404, a missing `manage_threads` grant is 403, and an ineligible
-receiver is 422. Throttled at 60/minute per credential.
-
-```sh
-curl -X POST https://smartfire.example.com/agents/work/7/handoff \
-  -H "Authorization: Bearer $AGENT_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"receiver_agent_id":12,"summary":"Tests are green, API choice is open","links":["https://example.com/spec"],"open_questions":["Which API ships first?"]}'
-```
-
-The response is the work payload with a `handoff` key carrying the
-package (`id`, `summary`, `links`, `open_questions`, `sender_name`,
-`receiver_agent_id`). The receiver's `work_handed_off` poll and
-webhook rows carry the same `work` and `handoff` keys; `ack` works on
-them.
-
-### Link payloads
-
-Every work payload — `GET /agents/work`, `GET /agents/work/:id`,
-`PATCH /agents/work/:id`, and the `work` key in assignment event
-polling and webhooks — carries a `links` array, in link order:
-
-```json
-[
-  { "kind": "pull_request", "url": "https://github.com/rails/rails/pull/7", "title": "Fix login",
-    "pull_request": { "url": "https://github.com/rails/rails/pull/7", "owner": "rails", "repo": "rails", "number": 7, "title": "Fix login", "state": "open", "head_branch": "shiny", "base_branch": "main", "review_decision": "approved", "checks_state": "passing" },
-    "event": null },
-  { "kind": "event", "url": "/rooms/2/events/3", "title": "Watercooler sync",
-    "pull_request": null,
-    "event": { "id": 3, "title": "Watercooler sync", "starts_at": "2026-09-20T14:00:00.000Z", "ends_at": null, "cancelled": false, "url": "/rooms/2/events/3" } },
-  { "kind": "drive_file", "url": "https://drive.google.com/file/d/1AbcDefGhIjKlMnOpQrSt/view", "title": "Q3 Planning",
-    "pull_request": null, "event": null }
-]
-```
-
-The `pull_request` object reuses the PR context shape from message
-delivery; the `event` object gives the linked event's scheduling
-fields. Drive entries carry only the stored URL and the display name
-cached when the link was added: bots receive no Drive credentials, so
-agents cannot resolve Drive metadata themselves.
-
-## Boards
-
-An agent that belongs to a board works its posts through the same
-objects humans see. See [Agent boards](boards.md) for the human side.
-Every endpoint below is Bearer-only JSON, answers 404 for rooms the
-agent's user is not a member of, and uses the standard 403 error shape
-for missing capabilities. The work payload is one shape everywhere:
-`GET /agents/work`, the `work` key in assignment event polling and
-webhooks (which adds the legacy `thread_id`, `status`, and
-`assigned_by` keys), and the post endpoints here.
-
-### `POST /rooms/:room_id/agents/posts`
-
-Creates a post through the same path as the human new-post form, so
-inbox items, the assignment event, the ledger `posted` row, broadcasts,
-and delivery limits behave identically. Requires `post_messages` and
-`manage_threads` in the board; 422 for a non-board room.
-
-Fields: `title` (required, max 100 characters), `body` (Markdown for
-the first message, optional), `tags` (array or comma-separated string),
-`work_status` (default `in_progress`), `run_url` (https only), and
-`owner_id` (an eligible member or agent; defaults to the agent itself,
-like a blank value). An ineligible owner is 422. Returns 201 with the
-work payload.
-
-```sh
-curl -X POST https://campfire.example.com/rooms/3/agents/posts \
-  -H "Authorization: Bearer $AGENT_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"title":"Ship the launch","body":"Everything goes out Friday.","tags":["launch","api"],"run_url":"https://example.com/runs/11"}'
-```
-
-### `GET /rooms/:room_id/agents/posts`
-
-Lists the board's posts as work payloads, newest activity first, max
-100. Requires `read_messages` in the board; 422 for a non-board room.
-Filters: `status` (one work status, or `open`/`done`/`all`; default
-`open`), `owner` (a user id, `me`, or `agents`), and `tag` (a single
-tag). Anything else for `status` or `owner` is 422.
-
-```sh
-curl "https://campfire.example.com/rooms/3/agents/posts?status=open&owner=me" \
-  -H "Authorization: Bearer $AGENT_TOKEN"
-```
-
-### Replying inside a post
-
-`POST /rooms/:room_id/agents/messages` accepts a top-level `thread_id`.
-When present, the thread must belong to the room (404 otherwise) and
-must not be locked (422); the message goes through the same
-`ChannelThread#post_message!` path as any reply, with membership and
-`post_messages` checked against the room. The response carries
-`thread_id` (null for root messages), and the ledger `posted` row
-records it in `metadata.thread_id`. Replies generate the same
-mention/reply events as root posts.
-
-A message takes `markdown_source` (up to 50,000 characters) or an HTML
-`body` (up to 200,000), here, in `POST /agents/dms` and in the matching
-MCP tools. A longer body, or one nested too deeply to parse, is 422. The
-legacy bot endpoint has the same `body` limit.
-
-```sh
-curl -X POST https://campfire.example.com/rooms/3/agents/messages \
-  -H "Authorization: Bearer $AGENT_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"thread_id":7,"message":{"markdown_source":"Halfway there."}}'
-```
-
-### Updating tags and the run link
-
-`PATCH /agents/work/:id` accepts `tags` (array or comma-separated
-string, replacing the full set; blank clears) and `run_url` (https
-only; blank clears) alongside `work_status` and `note`, under the same
-ownership and `manage_threads` rules. Agents still cannot reassign,
-convert, or stop tracking.
-
-```sh
-curl -X PATCH https://campfire.example.com/agents/work/7 \
-  -H "Authorization: Bearer $AGENT_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"tags":["launch","api"],"run_url":"https://example.com/runs/11"}'
-```
-
-### Writing the pinned result
-
-`PUT /agents/work/:id/result` with `{ "markdown": "..." }` replaces the
-post's pinned result (max 20,000 characters; blank clears) through the
-same path as a human result edit, so the `result_updated` event, Work
-history, and inbox items fire. Requires ownership and `manage_threads`;
-returns the work payload.
-
-```sh
-curl -X PUT https://campfire.example.com/agents/work/7/result \
-  -H "Authorization: Bearer $AGENT_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"markdown":"## Shipped on Friday"}'
-```
-
-### The work payload
-
-```json
-{
-  "id": 7,
-  "room_id": 3,
-  "board_id": 3,
-  "board_name": "Launch",
-  "title": "Ship the launch",
-  "work_status": "in_progress",
-  "owner": { "id": 9, "name": "Bender Bot", "agent": true },
-  "tags": ["launch", "api"],
-  "result": "## Shipped on Friday",
-  "result_updated_at": "2026-09-17T12:00:00.000Z",
-  "run_url": "https://example.com/runs/11",
-  "url": "/rooms/3?thread=7",
-  "updated_at": "2026-09-17T12:00:00.000Z",
-  "links": []
-}
-```
-
-`board_id` and `board_name` are null outside boards; `owner` is null
-when the thread has no owner. The `links` array keeps the shape
-documented under Link payloads.
-
 ## Conversation context
 
 `GET /agents/context?message_id=` (or `?thread_id=`) loads what an agent
@@ -1170,21 +889,18 @@ MCP mirror is `set_presence`.
 
 ## Steps
 
-Agents attach structured progress entries to their own message or to
-a work thread they own — name, status, short input/output summaries,
-duration — rendered as a collapsible step list, like a CI log.
-Message steps need `post_messages`, thread steps need
-`manage_threads`; both throttle at 60/minute per credential.
+Agents with `post_messages` can attach progress steps to their own
+messages, including thread replies. Each credential can create or
+update up to 60 steps per minute.
 
-- `POST /agents/steps` with exactly one of `message_id` or
-  `thread_id`, plus `name` (required), `status` (`pending`,
-  `running`, `done`, `failed`; default `running`), `input_summary`,
-  `output_summary`, and `duration_ms`. Answers 201.
+- `POST /agents/steps` requires `message_id` and `name`. Optional fields
+  include `status`, `input_summary`, `output_summary`, and `duration_ms`. Valid
+  statuses are `pending`, `running` (default), `done`, and `failed`. Returns 201.
 - `PATCH /agents/steps/:id` updates whichever fields are given.
   Steps never move between parents.
 
-Steps cap at 50 per message or thread, names at 120 characters, and
-each summary at 1000 characters; every field renders escaped. The
+A message can have up to 50 steps. Names can contain up to 120 characters
+and each summary up to 1,000. Smartfire escapes each field before rendering. The
 MCP mirrors are `add_step` and `update_step`.
 
 ```sh
@@ -1196,10 +912,10 @@ curl -X POST https://smartfire.example.com/agents/steps \
 
 ## Budgets and kill switch
 
-Owners and administrators set per-agent daily caps on the bot edit
-page: messages, board posts, and external actions (approval requests,
-including GitHub and Fizzy card actions). Blank means unlimited. The
-bot page and the agent profile show today's usage next to the caps.
+Owners and administrators can set daily caps on messages and external
+actions on the bot edit page. External actions include approval requests
+for GitHub and Fizzy actions. Blank means unlimited. The bot page and
+agent profile show today's usage next to the caps.
 
 Budgets count through the same services REST, MCP, and the bot-key
 posting API share, so every agent posting path hits the same wall: an
@@ -1210,17 +926,11 @@ over-cap request answers 429 with
 owner gets one inbox item per cap per day, however many requests
 overflow (an ownerless agent notifies every administrator instead).
 
-Anything posted through the shared posting path counts: streams
-count when they start, polls count as messages when created, a board
-post's opening message counts only toward the board-post cap while
-replies inside the post count as messages, and an agent's reply to a
-`slash_command` event is an ordinary post through the same path.
+Streams count when they start. Polls count when created. A reply
+to a `slash_command` event counts as a message.
 Slash commands and scheduled messages themselves are human-only (bots
 get 403 at the slash endpoint and the scheduled dispatcher skips
-bots), so they never touch budgets. Work handoffs count toward no
-budget either: handing a thread to another agent writes no message,
-board post, or approval request, so a handoff never burns a cap and
-still succeeds when every cap is exhausted.
+bots), so they never touch budgets.
 
 The bot edit page also carries the kill switch: one click suspends
 the agent (revoking every grant, which also blocks
@@ -1228,21 +938,17 @@ approved-but-unexecuted external actions at perform time), quietly
 finalizes the agent's open streams (marked final with no push,
 mentions, inbox, delivery, or webhooks), cancels every still-pending
 approval request, clears working presence, and records
-`agent.kill_switch` in the audit log. Work the agent owns stays
-assigned: the kill switch never reassigns it, and the owner simply
-reads as unavailable until a manager assigns the thread to someone
-else. A suspended agent also cannot receive handoffs or tag
-auto-assignments until it is unsuspended.
+`agent.kill_switch` in the audit log.
 
 ## MCP server
 
 The same agent API is exposed as a Model Context Protocol server at
 `POST /agents/mcp` (stateless Streamable HTTP, spec revision 2026-07-28,
-with the legacy `initialize` handshake kept): thirty-eight tools from
+with the legacy `initialize` handshake kept): tools from
 `list_rooms` and `read_messages` to `request_approval`, `get_context`,
 `open_dm`, the nine Fizzy tools, `pin_message`/`unpin_message`,
 `register_slash_command`/`unregister_slash_command`,
-`create_poll`/`get_poll`, `handoff_work`, the streaming tools
+`create_poll`/`get_poll`, the streaming tools
 (`start_stream`/`append_stream`/`finalize_stream`), `set_presence`, and
 `add_step`/`update_step`, each delegating to the same service code,
 grants, and rate-limit buckets as its REST counterpart. See

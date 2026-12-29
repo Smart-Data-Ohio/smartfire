@@ -211,7 +211,6 @@ test("the ledger skips unknown entries, keeps a short page's cursor, and links t
   expect(first.nextCursor).not.toBeNull();
   expect(first.events.map((event) => event.eventType)).not.toContain("budget_threshold_crossed");
 
-  await scrollUntil(page, page.getByText("Handoff:").first());
   await expect(page.getByText("Budget threshold crossed")).toHaveCount(0);
   await scrollUntil(page, page.getByText("Webhook failed · 3 attempts", { exact: false }).first());
   await scrollUntil(page, page.getByText("ops-oncall").first());

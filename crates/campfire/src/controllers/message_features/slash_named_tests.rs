@@ -199,11 +199,6 @@ named!(
 );
 named!(builtin_shrug_posts_with_the_shrug, 24);
 named!(
-    builtin_posting_commands_in_a_board_answer_an_error_without_posting,
-    25
-);
-named!(builtin_posting_commands_in_a_board_thread_still_post, 26);
-named!(
     builtin_slash_posts_in_threads_skip_the_legacy_webhook_fanout,
     27
 );

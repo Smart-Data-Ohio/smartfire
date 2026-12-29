@@ -404,9 +404,9 @@
       "token": "ws11api-fixture-credential",
       "status": 422,
       "response": {
-        "error": "Exactly one of message_id or thread_id is required"
+        "error": "message_id is required"
       },
-      "response_body": "{\"error\":\"Exactly one of message_id or thread_id is required\"}",
+      "response_body": "{\"error\":\"message_id is required\"}",
       "response_headers": {
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-store",

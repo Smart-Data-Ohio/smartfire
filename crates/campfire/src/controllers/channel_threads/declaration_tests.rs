@@ -38,7 +38,6 @@ async fn closed_listing_uses_one_thread_query_including_locked_and_stale_without
     }).await.unwrap();
     let path = format!("/rooms/{ALL_TALK}/threads.json?state=closed");
     let captured = queries(&app, &path).await;
-    // Count thread-row loads, excluding board unread EXISTS clauses in membership projections.
     let selects = captured
         .iter()
         .filter(|sql| {

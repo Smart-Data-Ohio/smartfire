@@ -61,7 +61,6 @@ impl AgentBudgetNotice {
     pub fn cap_label(&self) -> &str {
         match self.cap.as_str() {
             "messages" => "messages",
-            "board_posts" => "board posts",
             "external_actions" => "external actions",
             other => other,
         }
@@ -75,7 +74,6 @@ impl AgentBudgetNotice {
         }
         Ok(match self.cap.as_str() {
             "messages" => agent.daily_message_cap,
-            "board_posts" => agent.daily_board_post_cap,
             "external_actions" => agent.daily_external_action_cap,
             _ => return Err(Error::Other("Unknown agent budget cap".into())),
         })

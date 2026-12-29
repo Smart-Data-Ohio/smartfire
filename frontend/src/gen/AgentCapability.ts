@@ -3,4 +3,4 @@
 /**
  * One of the seven grantable capabilities (`agent_access::CAPABILITIES`).
  */
-export type AgentCapability = "read_messages" | "post_messages" | "react" | "manage_threads" | "external_action" | "fizzy" | "dm_anyone";
+export type AgentCapability = "read_messages" | "post_messages" | "react" | "external_action" | "fizzy" | "dm_anyone";

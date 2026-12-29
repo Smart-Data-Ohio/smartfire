@@ -42620,40 +42620,6 @@
       "broadcasts": []
     },
     {
-      "text": "/poll",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "open_poll",
-        "message": null,
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/poll ignored",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -42762,40 +42728,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/poll ignored",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "open_poll",
-        "message": null,
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -42912,40 +42844,6 @@
       "broadcasts": []
     },
     {
-      "text": "/wat",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Unknown command “/wat”. Available: /huddle, /event, /poll, /remind, /status, /dnd, /ooo, /shrug, /me, /play.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "//poll",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -43054,40 +42952,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "//poll",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Type / to see available commands.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -43204,40 +43068,6 @@
       "broadcasts": []
     },
     {
-      "text": "/huddle",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Huddles are not configured in this workspace.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/event",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -43346,40 +43176,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/event",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "open_url",
-        "message": null,
-        "notice": null,
-        "url": "/rooms/486777696/events/new"
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -43496,40 +43292,6 @@
       "broadcasts": []
     },
     {
-      "text": "/event Launch party friday 5pm",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "open_url",
-        "message": null,
-        "notice": null,
-        "url": "/rooms/486777696/events/new?event%5Bstarts_at%5D=2026-09-25T21%3A00%3A00Z&event%5Btime_zone%5D=America%2FNew_York&event%5Btitle%5D=Launch+party"
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/event Launch party",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -43638,40 +43400,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/event Launch party",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "open_url",
-        "message": null,
-        "notice": null,
-        "url": "/rooms/486777696/events/new?event%5Btime_zone%5D=America%2FNew_York&event%5Btitle%5D=Launch+party"
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -43788,40 +43516,6 @@
       "broadcasts": []
     },
     {
-      "text": "/event ~!*()+ café friday 5pm",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "open_url",
-        "message": null,
-        "notice": null,
-        "url": "/rooms/486777696/events/new?event%5Bstarts_at%5D=2026-09-25T21%3A00%3A00Z&event%5Btime_zone%5D=America%2FNew_York&event%5Btitle%5D=~%21%2A%28%29%2B+caf%C3%A9"
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/event Retro 2026-09-01 15:00",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -43930,40 +43624,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/event Retro 2026-09-01 15:00",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "“September 01, 2026 15:00” is in the past.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -44151,40 +43811,6 @@
       "broadcasts": []
     },
     {
-      "text": "/shrug",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Thread must be present in a board",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/shrug ship it",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -44364,40 +43990,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/shrug ship it",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Thread must be present in a board",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -44585,40 +44177,6 @@
       "broadcasts": []
     },
     {
-      "text": "/me waves",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Thread must be present in a board",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/me",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -44727,40 +44285,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/me",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Usage: /me <action> — for example “/me is reviewing the deploy”.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -44877,40 +44401,6 @@
       "broadcasts": []
     },
     {
-      "text": "/remind",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Usage: /remind <when> <text> — for example “/remind in 20 minutes review the deploy”.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/remind sometime review",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -45023,40 +44513,6 @@
       "broadcasts": []
     },
     {
-      "text": "/remind sometime review",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Usage: /remind <when> <text> — for example “/remind tomorrow 9am file expenses”.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/remind in 20 minutes",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -45165,40 +44621,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/remind in 20 minutes",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Usage: /remind <when> <text> — for example “/remind tomorrow 9am file expenses”.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -45398,40 +44820,6 @@
       "broadcasts": []
     },
     {
-      "text": "/remind in 20 minutes review deploy",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Thread must be present in a board",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/remind 2026-09-01 15:00 old",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -45540,40 +44928,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/remind 2026-09-01 15:00 old",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "“September 01, 2026 15:00” is in the past.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -45690,40 +45044,6 @@
       "broadcasts": []
     },
     {
-      "text": "/status 🚂 On a train",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Status set to “🚂 On a train”.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": "🚂",
-        "custom_status_text": "On a train",
-        "custom_status_expires_at": "2026-09-24 03:59:59.999999",
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/status",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -45832,40 +45152,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/status",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Usage: /status <emoji> <text> — for example “/status 🚂 On a train”.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -45982,40 +45268,6 @@
       "broadcasts": []
     },
     {
-      "text": "/status abcdefghi Too long",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Custom status emoji is too long (maximum is 8 characters)",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/status 🚂 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -46124,40 +45376,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/status 🚂 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Custom status text is too long (maximum is 100 characters)",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -46274,40 +45492,6 @@
       "broadcasts": []
     },
     {
-      "text": "/dnd",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Do Not Disturb is on.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": true,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/dnd off",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -46416,40 +45600,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/dnd off",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Do Not Disturb is off.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -46566,40 +45716,6 @@
       "broadcasts": []
     },
     {
-      "text": "/dnd ON",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Do Not Disturb is on.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": true,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/dnd 2h",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -46708,40 +45824,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/dnd 2h",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Do Not Disturb is on until September 23, 2026 10:00.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": true,
-        "dnd_until": "2026-09-23 14:00:00",
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -46858,40 +45940,6 @@
       "broadcasts": []
     },
     {
-      "text": "/dnd 3d",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Do Not Disturb is on until September 26, 2026 08:00.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": true,
-        "dnd_until": "2026-09-26 12:00:00",
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/dnd 0m",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -47000,40 +46048,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/dnd 0m",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Usage: /dnd [30m|2h|until 5pm|off] — bare /dnd toggles.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -47150,40 +46164,6 @@
       "broadcasts": []
     },
     {
-      "text": "/dnd until 5pm",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Do Not Disturb is on until September 23, 2026 17:00.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": true,
-        "dnd_until": "2026-09-23 21:00:00",
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/dnd until at 5pm",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -47296,40 +46276,6 @@
       "broadcasts": []
     },
     {
-      "text": "/dnd until at 5pm",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Do Not Disturb is on until September 23, 2026 17:00.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": true,
-        "dnd_until": "2026-09-23 21:00:00",
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/dnd eventually",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -47438,40 +46384,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/dnd eventually",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Usage: /dnd [30m|2h|until 5pm|off] — bare /dnd toggles.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -47622,59 +46534,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": [
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "status"
-          ],
-          "target": "status_badge_user_127326141",
-          "partial": "users/statuses/badge"
-        },
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "ooo_notice"
-          ],
-          "target": "ooo_notice_user_127326141",
-          "partial": "rooms/show/ooo_notice_line"
-        }
-      ]
-    },
-    {
-      "text": "/ooo 2h Back soon",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Out of office until September 23, 2026. Note: “Back soon”.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": "2026-09-23 14:00:00",
-        "ooo_note": "Back soon",
-        "ooo_broadcast": true,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": [
         {
@@ -47867,59 +46726,6 @@
       ]
     },
     {
-      "text": "/ooo 1 week",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Out of office until September 30, 2026.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": "2026-09-30 12:00:00",
-        "ooo_note": null,
-        "ooo_broadcast": true,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": [
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "status"
-          ],
-          "target": "status_badge_user_127326141",
-          "partial": "users/statuses/badge"
-        },
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "ooo_notice"
-          ],
-          "target": "ooo_notice_user_127326141",
-          "partial": "rooms/show/ooo_notice_line"
-        }
-      ]
-    },
-    {
       "text": "/ooo friday 5pm Wrapping up",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -48066,59 +46872,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": [
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "status"
-          ],
-          "target": "status_badge_user_127326141",
-          "partial": "users/statuses/badge"
-        },
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "ooo_notice"
-          ],
-          "target": "ooo_notice_user_127326141",
-          "partial": "rooms/show/ooo_notice_line"
-        }
-      ]
-    },
-    {
-      "text": "/ooo friday 5pm Wrapping up",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Out of office until September 25, 2026. Note: “Wrapping up”.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": "2026-09-25 21:00:00",
-        "ooo_note": "Wrapping up",
-        "ooo_broadcast": true,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": [
         {
@@ -48311,59 +47064,6 @@
       ]
     },
     {
-      "text": "/ooo tomorrow Back soon",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Out of office until September 24, 2026. Note: “Back soon”.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": "2026-09-25 03:59:59.999999",
-        "ooo_note": "Back soon",
-        "ooo_broadcast": true,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": [
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "status"
-          ],
-          "target": "status_badge_user_127326141",
-          "partial": "users/statuses/badge"
-        },
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "ooo_notice"
-          ],
-          "target": "ooo_notice_user_127326141",
-          "partial": "rooms/show/ooo_notice_line"
-        }
-      ]
-    },
-    {
       "text": "/ooo today",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -48510,59 +47210,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": [
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "status"
-          ],
-          "target": "status_badge_user_127326141",
-          "partial": "users/statuses/badge"
-        },
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "ooo_notice"
-          ],
-          "target": "ooo_notice_user_127326141",
-          "partial": "rooms/show/ooo_notice_line"
-        }
-      ]
-    },
-    {
-      "text": "/ooo today",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Out of office until September 23, 2026.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": "2026-09-24 03:59:59.999999",
-        "ooo_note": null,
-        "ooo_broadcast": true,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": [
         {
@@ -48755,59 +47402,6 @@
       ]
     },
     {
-      "text": "/ooo friday",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Out of office until September 25, 2026.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": "2026-09-26 03:59:59.999999",
-        "ooo_note": null,
-        "ooo_broadcast": true,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": [
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "status"
-          ],
-          "target": "status_badge_user_127326141",
-          "partial": "users/statuses/badge"
-        },
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "ooo_notice"
-          ],
-          "target": "ooo_notice_user_127326141",
-          "partial": "rooms/show/ooo_notice_line"
-        }
-      ]
-    },
-    {
       "text": "/ooo next wednesday",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -48954,59 +47548,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": [
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "status"
-          ],
-          "target": "status_badge_user_127326141",
-          "partial": "users/statuses/badge"
-        },
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "ooo_notice"
-          ],
-          "target": "ooo_notice_user_127326141",
-          "partial": "rooms/show/ooo_notice_line"
-        }
-      ]
-    },
-    {
-      "text": "/ooo next wednesday",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Out of office until October 07, 2026.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": "2026-10-08 03:59:59.999999",
-        "ooo_note": null,
-        "ooo_broadcast": true,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": [
         {
@@ -49199,59 +47740,6 @@
       ]
     },
     {
-      "text": "/ooo 2026-10-05",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Out of office until October 05, 2026.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": "2026-10-06 03:59:59.999999",
-        "ooo_note": null,
-        "ooo_broadcast": true,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": [
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "status"
-          ],
-          "target": "status_badge_user_127326141",
-          "partial": "users/statuses/badge"
-        },
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "ooo_notice"
-          ],
-          "target": "ooo_notice_user_127326141",
-          "partial": "rooms/show/ooo_notice_line"
-        }
-      ]
-    },
-    {
       "text": "/ooo oct 8 Back soon",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -49398,59 +47886,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": [
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "status"
-          ],
-          "target": "status_badge_user_127326141",
-          "partial": "users/statuses/badge"
-        },
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "ooo_notice"
-          ],
-          "target": "ooo_notice_user_127326141",
-          "partial": "rooms/show/ooo_notice_line"
-        }
-      ]
-    },
-    {
-      "text": "/ooo oct 8 Back soon",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Out of office until October 08, 2026. Note: “Back soon”.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": "2026-10-09 03:59:59.999999",
-        "ooo_note": "Back soon",
-        "ooo_broadcast": true,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": [
         {
@@ -49643,59 +48078,6 @@
       ]
     },
     {
-      "text": "/ooo sep 1",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Out of office until September 01, 2027.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": "2027-09-02 03:59:59.999999",
-        "ooo_note": null,
-        "ooo_broadcast": true,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": [
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "status"
-          ],
-          "target": "status_badge_user_127326141",
-          "partial": "users/statuses/badge"
-        },
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "ooo_notice"
-          ],
-          "target": "ooo_notice_user_127326141",
-          "partial": "rooms/show/ooo_notice_line"
-        }
-      ]
-    },
-    {
       "text": "/ooo feb 30",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -49808,40 +48190,6 @@
       "broadcasts": []
     },
     {
-      "text": "/ooo feb 30",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Usage: /ooo <when> [note] — for example “/ooo tomorrow Back soon”, “/ooo friday”, “/ooo 2026-10-05”, or “/ooo 3d”. Bare days and dates run to the end of the day; “/ooo friday 5pm” keeps the time. “/ooo off” clears it.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/ooo feb 29",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -49950,40 +48298,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/ooo feb 29",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Usage: /ooo <when> [note] — for example “/ooo tomorrow Back soon”, “/ooo friday”, “/ooo 2026-10-05”, or “/ooo 3d”. Bare days and dates run to the end of the day; “/ooo friday 5pm” keeps the time. “/ooo off” clears it.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -50157,59 +48471,6 @@
       ]
     },
     {
-      "text": "/ooo 3d",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Out of office until September 26, 2026.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": "2026-09-26 12:00:00",
-        "ooo_note": null,
-        "ooo_broadcast": true,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": [
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "status"
-          ],
-          "target": "status_badge_user_127326141",
-          "partial": "users/statuses/badge"
-        },
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "ooo_notice"
-          ],
-          "target": "ooo_notice_user_127326141",
-          "partial": "rooms/show/ooo_notice_line"
-        }
-      ]
-    },
-    {
       "text": "/ooo 0m",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -50322,40 +48583,6 @@
       "broadcasts": []
     },
     {
-      "text": "/ooo 0m",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Usage: /ooo <when> [note] — for example “/ooo tomorrow Back soon”, “/ooo friday”, “/ooo 2026-10-05”, or “/ooo 3d”. Bare days and dates run to the end of the day; “/ooo friday 5pm” keeps the time. “/ooo off” clears it.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/ooo tomorrow xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -50464,40 +48691,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/ooo tomorrow xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Ooo note is too long (maximum is 140 characters)",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },
@@ -50648,59 +48841,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": [
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "status"
-          ],
-          "target": "status_badge_user_127326141",
-          "partial": "users/statuses/badge"
-        },
-        {
-          "method": "broadcast_update_to",
-          "streams": [
-            "gid://campfire/User/127326141",
-            "ooo_notice"
-          ],
-          "target": "ooo_notice_user_127326141",
-          "partial": "rooms/show/ooo_notice_line"
-        }
-      ]
-    },
-    {
-      "text": "/ooo off",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "ephemeral",
-        "message": "Out of office is off.",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": false,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": [
         {
@@ -50907,40 +49047,6 @@
       "broadcasts": []
     },
     {
-      "text": "/play rimshot",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Thread must be present in a board",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/play",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -51124,40 +49230,6 @@
       "broadcasts": []
     },
     {
-      "text": "/play",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Thread must be present in a board",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
       "text": "/SHRUG hi\nthere",
       "place": "root",
       "now": "2026-09-23 12:00:00",
@@ -51337,40 +49409,6 @@
         "last_activity_at": "2026-09-23 12:00:00",
         "updated_at": "2026-09-23 12:00:00"
       },
-      "jobs": [],
-      "broadcasts": []
-    },
-    {
-      "text": "/SHRUG hi\nthere",
-      "place": "board",
-      "now": "2026-09-23 12:00:00",
-      "zone": "America/New_York",
-      "initial": {},
-      "intervals": null,
-      "huddles": false,
-      "stateful": false,
-      "result": {
-        "kind": "error",
-        "message": "Thread must be present in a board",
-        "notice": null,
-        "url": null
-      },
-      "user": {
-        "custom_status_emoji": null,
-        "custom_status_text": null,
-        "custom_status_expires_at": null,
-        "dnd_enabled": false,
-        "dnd_until": null,
-        "ooo_until": null,
-        "ooo_note": null,
-        "ooo_broadcast": null,
-        "updated_at": "2026-09-23 12:00:00"
-      },
-      "message": null,
-      "saved": null,
-      "rich_text": null,
-      "index": null,
-      "thread": null,
       "jobs": [],
       "broadcasts": []
     },

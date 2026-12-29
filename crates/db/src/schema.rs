@@ -449,7 +449,7 @@ mod tests {
 
     /// `db:prepare` leaves a zeroed `sqlite_sequence` row for each table whose foreign keys
     /// schema.rb adds after `create_table` (the adapter rebuilds those tables by copying them):
-    /// 59 of them in our schema.
+    /// 53 of them in our schema.
     #[test]
     fn a_prepared_database_has_rails_sqlite_sequence_rows() {
         let conn = prepared();
@@ -460,7 +460,7 @@ mod tests {
             .unwrap()
             .map(|r| r.unwrap())
             .collect();
-        assert_eq!(rows.len(), 59);
+        assert_eq!(rows.len(), 53);
         assert!(rows.iter().all(|(_, seq)| *seq == 0));
         assert_eq!(rows[0].0, "active_storage_attachments");
     }

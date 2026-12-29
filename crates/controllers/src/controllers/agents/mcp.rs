@@ -14,19 +14,13 @@ use crate::concerns::agent_api;
 static METADATA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("mcp_metadata.json")).expect("vendored MCP metadata")
 });
-pub const PERSONAL_TOOLS: [&str; 24] = [
+pub const PERSONAL_TOOLS: [&str; 18] = [
     "list_rooms",
     "read_messages",
     "post_message",
     "react",
     "poll_events",
     "ack_events",
-    "list_board_posts",
-    "create_board_post",
-    "update_board_post",
-    "set_result",
-    "list_work",
-    "update_work",
     "get_context",
     "open_dm",
     "pin_message",
@@ -40,7 +34,7 @@ pub const PERSONAL_TOOLS: [&str; 24] = [
     "add_step",
     "update_step",
 ];
-pub const PERSONAL_DENIED_TOOLS: [&str; 14] = [
+pub const PERSONAL_DENIED_TOOLS: [&str; 13] = [
     "request_approval",
     "get_approval",
     "list_fizzy_boards",
@@ -54,7 +48,6 @@ pub const PERSONAL_DENIED_TOOLS: [&str; 14] = [
     "reopen_fizzy_card",
     "register_slash_command",
     "unregister_slash_command",
-    "handoff_work",
 ];
 async fn personal(c: &Ctx, agent_id: i64) -> Result<bool> {
     c.app()
@@ -584,6 +577,7 @@ async fn execute(
             Ok(result)
         }
         "add_step" => {
+            required(&args, "message_id")?;
             required(&args, "name")?;
             Ok(c.app()
                 .db
@@ -658,37 +652,6 @@ async fn execute(
                 ));
             }
             Ok(super::pending::operation(c, agent_id, "open_dm", args).await?)
-        }
-        "list_board_posts" => {
-            required(&args, "room_id")?;
-            Ok(super::pending::operation(c, agent_id, "list_board_posts", args).await?)
-        }
-        "create_board_post" => {
-            required(&args, "room_id")?;
-            Ok(super::pending::operation(c, agent_id, "create_board_post", args).await?)
-        }
-        "update_board_post" => {
-            required(&args, "post_id")?;
-            let mut args = args;
-            args["work_id"] = args["post_id"].clone();
-            Ok(super::pending::operation(c, agent_id, "update_board_post", args).await?)
-        }
-        "set_result" => {
-            required(&args, "post_id")?;
-            let mut args = args;
-            args["work_id"] = args["post_id"].clone();
-            Ok(super::pending::operation(c, agent_id, "set_result", args).await?)
-        }
-        "list_work" => Ok(super::pending::operation(c, agent_id, "list_work", args).await?),
-        "update_work" => {
-            required(&args, "work_id")?;
-            Ok(super::pending::operation(c, agent_id, "update_work", args).await?)
-        }
-        "handoff_work" => {
-            required(&args, "work_id")?;
-            required(&args, "receiver_agent_id")?;
-            required(&args, "summary")?;
-            Ok(super::pending::operation(c, agent_id, "handoff_work", args).await?)
         }
         "post_message" => {
             required(&args, "room_id")?;

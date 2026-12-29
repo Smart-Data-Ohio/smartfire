@@ -4171,7 +4171,7 @@ describe("activity actions", () => {
       }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 
-  it("unignoring a user invalidates loaded handled and read lists, and board_sla_nudge rows respect creatorId ignore filtering", () => {
+  it("unignoring a user invalidates loaded handled and read lists, and reply rows respect creatorId ignore filtering", () => {
     mutations.reset();
     mutations.setBlocks({
       viewerId: 1,
@@ -4239,13 +4239,11 @@ describe("activity actions", () => {
 
     expect(activityListOf(store.getState(), "mentions", "handled").stale).toBe(true);
 
-    // A board_sla_nudge item carrying the thread's creatorId is stripped on ignore and triggers
-    // reload on unignore.
-    const slaNudge: ActivityItem = {
-      ...item(88, 30, "unread", "work_sla"),
+    const reply: ActivityItem = {
+      ...item(88, 30, "unread", "reply"),
       source: {
-        ...item(88, 30, "unread", "work_sla").source,
-        sourceType: "board_sla_nudge",
+        ...item(88, 30, "unread", "reply").source,
+        sourceType: "message",
         creatorId: 2,
       },
     };
@@ -4254,7 +4252,7 @@ describe("activity actions", () => {
       "all",
       "unread",
       {
-        items: [slaNudge],
+        items: [reply],
         users: [userFixture(2)],
         unreadCount: 1,
         unreadRevision: 3,

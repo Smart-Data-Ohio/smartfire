@@ -6,7 +6,6 @@
  */
 import { useMatchRoute, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { type RefObject, useEffect, useRef } from "react";
-import { parseBoardSearch, type RoomSearch } from "../../lib/board-search.ts";
 import { usePhoneLayout } from "../panes/use-right-pane.ts";
 import { type CallState, useCall } from "./call-store.ts";
 
@@ -50,7 +49,7 @@ export interface CallViewNavigation {
   readonly close: (how: "user" | "replace") => void;
 }
 
-/** This search less `call`, whatever else it holds (board filters, a reply's `m`, ...). */
+/** This search less `call`, whatever else it holds (a reply's `m`, ...). */
 function withoutCall<Search extends { readonly call?: unknown }>(
   search: Search,
 ): Omit<Search, "call"> {
@@ -77,8 +76,7 @@ export function useCallViewNavigation(): CallViewNavigation {
       void navigate({
         to: "/r/$roomId",
         params: { roomId },
-        search: (previous): RoomSearch =>
-          onRoomPage ? { ...parseBoardSearch(previous), call: 1 } : { call: 1 },
+        search: { call: 1 },
         state: onRoomPage ? { smartfireCallOver: true } : {},
       });
     },

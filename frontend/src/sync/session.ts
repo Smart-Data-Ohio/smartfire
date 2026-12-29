@@ -311,13 +311,13 @@ function sameCursor(expected: PageCursor, cursor: PageCursor): boolean {
 /**
  * Where a chat room's first page will be, when it's known before its detail arrives: around the
  * visit's focused message, or at the end when the sidebar row has too few unread messages to open
- * at the divider. `undefined` when only the detail can say (a board, a room without a row, many
+ * at the divider. `undefined` when only the detail can say (a room without a row, many
  * unread).
  */
 function expectedCursor(roomId: number, focusMessageId: number | null): PageCursor | undefined {
   const row = store.getState().sidebar.rows[roomId];
 
-  if (row === undefined || row.room.kind === "board") return undefined;
+  if (row === undefined) return undefined;
 
   if (focusMessageId !== null) return { around: focusMessageId };
 
@@ -504,7 +504,7 @@ const replacementSettled = (roomId: number, current: () => boolean) =>
   });
 
 /**
- * Boards keep their posts. A chat room replaces the window with this visit's first page. `load`
+ * A chat room replaces the window with this visit's first page. `load`
  * is the visit load of the read that landed `detail` (`null` for a join's), so a newer read's
  * page wins; `landedBefore` is the room's `landedPageVersion` when the read began.
  */
@@ -516,10 +516,6 @@ const loadTimeline = Effect.fnUntraced(function* (
   landedBefore: number,
   early: EarlyPage | null = null,
 ) {
-  if (detail.room.kind === "board") {
-    return;
-  }
-
   yield* loadFirstPage(roomId, token, detail.unread, load, landedBefore, early);
 });
 
@@ -1071,7 +1067,6 @@ export const closeRoom = Effect.fn("session.closeRoom")(function* (roomId: numbe
 });
 
 const loadPage = Effect.fnUntraced(function* (roomId: number, direction: "older" | "newer") {
-  if (store.getState().rooms[roomId]?.detail?.room.kind === "board") return;
   const timeline = store.getState().timelines[roomId];
 
   if (timeline === undefined) {
@@ -1202,8 +1197,6 @@ export const loadAround = Effect.fn("session.loadAround")(function* (
   roomId: number,
   messageId: number,
 ) {
-  if (store.getState().rooms[roomId]?.detail?.room.kind === "board") return;
-
   yield* replaceWindow(
     roomId,
     messages(roomId, { around: messageId }),
@@ -1223,8 +1216,6 @@ export const loadNewer = Effect.fn("session.loadNewer")(function* (roomId: numbe
 
 /** Replaces the window with the newest page. */
 export const jumpToPresent = Effect.fn("session.jumpToPresent")(function* (roomId: number) {
-  if (store.getState().rooms[roomId]?.detail?.room.kind === "board") return;
-
   yield* replaceWindow(roomId, messages(roomId, null), (timeline) => timeline.after !== null).pipe(
     Effect.ignore,
   );

@@ -1,7 +1,7 @@
 use crate::controllers::presenters::test_support::*;
 use axum::http::{Method, StatusCode};
+use campfire_db::ThreadMembership;
 use campfire_db::{ChannelThread, Message, NewChannelThread, NewMessage};
-use campfire_db::{Room, RoomType, ThreadMembership};
 use campfire_kit::clock::FrozenClock;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -24,11 +24,10 @@ async fn fixture() -> TestApp {
         let stale = ChannelThread::create(tx, NewChannelThread {room_id: ALL_TALK, creator_id: DAVID, name: Some("Forward stale".into()), ..Default::default()})?;
         tx.conn().execute("UPDATE channel_threads SET last_activity_at = ?, auto_archive_after_minutes = 60 WHERE id = ?", (tx.now().since(jiff::SignedDuration::from_hours(-2)), stale.id))?;
         let child = Message::create(tx, NewMessage {room_id: ALL_TALK, thread_id: Some(open.id), creator_id: DAVID, markdown_source: Some("Nested source".into()), client_message_id: Some("forward-child".into()), ..Default::default()})?;
-        let board = Room::create_for(tx, RoomType::Board, Some("Forward board"), DAVID, &[DAVID])?;
         let copy = Message::create(tx, NewMessage {room_id: QUIET_CORNER, creator_id: DAVID, body: source.body_html(tx.conn())?, forwarded_from_message_id: Some(source.id), forwarded_at: Some(tx.now()), forwarded_markdown: true, client_message_id: Some("forward-copy".into()), ..Default::default()})?;
         let nested_copy = Message::create(tx, NewMessage {room_id: ALL_TALK, thread_id: Some(open.id), creator_id: DAVID, body: child.body_html(tx.conn())?, forwarded_from_message_id: Some(child.id), forwarded_at: Some(tx.now()), forwarded_markdown: true, client_message_id: Some("forward-nested-copy".into()), ..Default::default()})?;
         tx.conn().execute("UPDATE channel_threads SET closed_at = NULL, last_activity_at = ? WHERE id = ?", (tx.now().since(jiff::SignedDuration::from_hours(-2)), stale.id))?;
-        for (key, id) in [("source_id",source.id),("thread_id",open.id),("locked_id",locked.id),("stale_id",stale.id),("child_id",child.id),("board_id",board.id),("copy_id",copy.id),("nested_copy_id",nested_copy.id)] {assert_eq!(oracle()[key],id);}
+        for (key, id) in [("source_id",source.id),("thread_id",open.id),("locked_id",locked.id),("stale_id",stale.id),("child_id",child.id),("copy_id",copy.id),("nested_copy_id",nested_copy.id)] {assert_eq!(oracle()[key],id);}
         Ok(())
     }).await.unwrap();
     app

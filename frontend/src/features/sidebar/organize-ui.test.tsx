@@ -258,7 +258,7 @@ describe("DeleteCategoryDialog", () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
 
-  it("names the return destination for DM, board, voice, shared-category and mixed personal categories", () => {
+  it("names the return destination for DM, channel, voice, shared-category and mixed personal categories", () => {
     const cases: readonly {
       readonly destinations: readonly DeleteDestination[];
       readonly expected: string;
@@ -275,26 +275,22 @@ describe("DeleteCategoryDialog", () => {
         expected: "Its conversation goes back to Direct messages",
       },
       {
-        destinations: [{ key: "boards", home: "boards", label: "Boards" }],
-        expected: "Its board goes back to Boards",
-      },
-      {
-        destinations: [{ key: "shared-30", home: "boards", label: "Product" }],
-        expected: "Its board goes back to Product",
+        destinations: [{ key: "shared-30", home: "channels", label: "Product" }],
+        expected: "Its channel goes back to Product",
       },
       {
         destinations: [
-          { key: "shared-30", home: "boards", label: "Product" },
-          { key: "shared-31", home: "boards", label: "Product" },
+          { key: "shared-30", home: "channels", label: "Product" },
+          { key: "shared-31", home: "channels", label: "Product" },
         ],
-        expected: "Its 2 boards go back to their sections",
+        expected: "Its 2 channels go back to their sections",
       },
       {
         destinations: [
-          { key: "shared-30", home: "boards", label: "Product" },
-          { key: "boards", home: "boards", label: "Boards" },
+          { key: "shared-30", home: "channels", label: "Product" },
+          { key: "channels", home: "channels", label: "Channels" },
         ],
-        expected: "Its 2 boards go back to their sections",
+        expected: "Its 2 channels go back to their sections",
       },
       {
         destinations: [
@@ -607,29 +603,6 @@ describe("a room's menu", () => {
     expect(seeded(QUIET).membership.involvement).toBe(previous);
   });
 
-  it("offers an administrator Boards, not Voice, as a board's place outside a shared category", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <Menu label="Roadmap options" trigger={(props) => <Button {...props}>Open</Button>}>
-        <RoomMenuItems
-          row={row("Roadmap", { kind: "board" })}
-          categories={CATEGORIES}
-          shared={{ admin: true, categories: [], home: null, siblings: null }}
-          onNewCategory={() => {}}
-        />
-      </Menu>,
-    );
-    await user.click(screen.getByRole("button", { name: "Open" }));
-    await user.click(screen.getByRole("menuitem", { name: "Move for everyone" }));
-
-    expect(
-      screen
-        .getAllByRole("menuitemradio")
-        .map((item) => [item.textContent, item.getAttribute("aria-checked")]),
-    ).toEqual([["Boards", "true"]]);
-  });
-
   it("offers Move to (with Direct messages as home) for a direct message, plus Unmute and Mark as read", async () => {
     const user = await open(
       row("Maya Okafor", { kind: "direct", favorite: 0, muted: true, unread: true }),
@@ -683,9 +656,8 @@ describe("a room's menu", () => {
     );
   });
 
-  it("names Boards and Voice as the home option in Move to for boards and voice channels", async () => {
+  it("names Voice as the home option in Move to for voice channels", async () => {
     for (const [kind, home] of [
-      ["board", "Boards"],
       ["voice", "Voice"],
       ["stage", "Voice"],
     ] as const) {
@@ -926,15 +898,15 @@ describe("sidebar personal categories in DMs tab and shared-category delete dial
   it("names a room's shared workspace category when deleting a personal category holding it", async () => {
     const current = store.getState().sidebar;
     const TEAM = SEED_IDS.categories.team;
-    const boardRow = Object.values(current.rows).find((entry) => entry.room.kind === "board");
+    const channelRow = Object.values(current.rows).find((entry) => entry.room.kind === "closed");
 
-    if (boardRow === undefined) throw new Error("Missing seeded board");
+    if (channelRow === undefined) throw new Error("Missing seeded closed channel");
 
-    // Put only the board inside Team, while its shared home is workspace category "Product".
+    // Put only the channel inside Team, while its shared home is workspace category "Product".
     mutations.loadSidebar(
       {
         rows: Object.values(current.rows).map((entry) => {
-          if (entry.room.id === boardRow.room.id) {
+          if (entry.room.id === channelRow.room.id) {
             return { ...entry, membership: { ...entry.membership, roomCategoryId: TEAM } };
           }
 
@@ -947,7 +919,7 @@ describe("sidebar personal categories in DMs tab and shared-category delete dial
         categories: [...current.categories],
         workspaceLayout: {
           categories: [{ id: 30, name: "Product", position: 0 }],
-          rooms: [{ roomId: boardRow.room.id, workspaceCategoryId: 30, position: 0 }],
+          rooms: [{ roomId: channelRow.room.id, workspaceCategoryId: 30, position: 0 }],
         },
         directPlaceholderUserIds: [...current.placeholderUserIds],
         users: [],
@@ -963,7 +935,7 @@ describe("sidebar personal categories in DMs tab and shared-category delete dial
 
     const dialog = screen.getByRole("alertdialog", { name: "Delete Team?" });
 
-    expect(dialog.textContent).toContain("Its board goes back to Product");
+    expect(dialog.textContent).toContain("Its channel goes back to Product");
   });
 });
 

@@ -18,7 +18,6 @@ mod pins;
 mod polls;
 mod reactions;
 mod reads;
-mod work_writes;
 
 pub async fn me(c: &mut Ctx) -> Result {
     concerns::before_actions(c, concerns::Before::default().allow_agent_access()).await?;
@@ -307,13 +306,16 @@ pub fn create_step_service(
     use campfire_db::models::agent_step::{self, NewAgentStep};
     let mut fields = fields.clone();
     id_args::normalize(tx.conn(), agent_id, "add_step", &mut fields)?;
+    let Some(message_id) = integer(fields.get("message_id").filter(|value| !mcp::blank(value)))
+    else {
+        return Ok(ServiceResult::fail("message_id is required", 422));
+    };
     let (duration_ms, input_errors) = duration_input(fields.get("duration_ms"));
     agent_step::create_with_input_errors(
         tx,
         agent_id,
         NewAgentStep {
-            message_id: integer(fields.get("message_id").filter(|value| !mcp::blank(value))),
-            channel_thread_id: integer(fields.get("thread_id").filter(|value| !mcp::blank(value))),
+            message_id,
             name: attribute_string(fields.get("name")).unwrap_or_default(),
             status: attribute_string(fields.get("status")).unwrap_or_else(|| "running".into()),
             input_summary: attribute_string(fields.get("input_summary")),
@@ -425,7 +427,6 @@ fn fields(c: &Ctx) -> Value {
     Value::Object(
         [
             "message_id",
-            "thread_id",
             "name",
             "status",
             "input_summary",

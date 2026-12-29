@@ -6,7 +6,7 @@ import type { ForwardTarget } from "./ForwardTarget";
  * (`message_forwards#create`). Each destination gets a new message with a frozen copy of the
  * body, the attachment and the note, published as `message.created` there.
  *
- * 422 when: not 1 to 5 destinations, a room isn't the viewer's or is a board, a thread doesn't
+ * 422 when: not 1 to 5 destinations, a room isn't the viewer's, a thread doesn't
  * belong to its room or is locked, a destination repeats, or the note is
  * over 50 000 characters.
  */

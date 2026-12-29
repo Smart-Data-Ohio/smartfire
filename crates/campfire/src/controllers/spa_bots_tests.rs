@@ -584,7 +584,6 @@ async fn an_edit_through_the_api() {
                     "runtime": "claude",
                     "description": "Bends things",
                     "dailyMessageCap": "50",
-                    "dailyBoardPostCap": "",
                     "dailyExternalActionCap": "5"
                 }
             }),
@@ -592,7 +591,6 @@ async fn an_edit_through_the_api() {
         .await;
         let agent = change.bot.agent.unwrap();
         assert_eq!(agent.daily_message_cap, Some(50));
-        assert_eq!(agent.daily_board_post_cap, None);
     })
     .await;
     let Some(outcome) = outcome else { return };
@@ -771,7 +769,7 @@ async fn opening_a_legacy_bots_credentials_gives_it_an_agent_as_classic_does() {
                 .await,
         );
         assert!(list.legacy);
-        assert_eq!(list.capabilities.len(), 7);
+        assert_eq!(list.capabilities.len(), 6);
     })
     .await;
 }
@@ -1393,7 +1391,7 @@ async fn workspace_agent_creation_grants_selected_rooms_and_issues_secrets_once(
     let a = a.without_job_runner().await;
     let mut admin = a.sign_in(DAVID).await;
     admin.grant_sudo().await;
-    const BOARD: i64 = 699448332;
+    const RELEASE_ROOM: i64 = 699448332;
     a.db()
         .write(|tx| {
             tx.conn().execute(
@@ -1413,7 +1411,7 @@ async fn workspace_agent_creation_grants_selected_rooms_and_issues_secrets_once(
         setup
             .rooms
             .iter()
-            .any(|r| r.id == BOARD && r.private && !r.open)
+            .any(|r| r.id == RELEASE_ROOM && r.private && !r.open)
     );
     assert!(
         setup
@@ -1448,7 +1446,7 @@ async fn workspace_agent_creation_grants_selected_rooms_and_issues_secrets_once(
         "provider": "  vendor ",
         "description":"  Room assistant  ",
         "runtime": " ",
-        "roomIds": [BOARD, ALL_TALK, BOARD],
+        "roomIds": [RELEASE_ROOM, ALL_TALK, RELEASE_ROOM],
         "capabilities": ["read_messages", "dm_anyone", "read_messages"],
         "grantScope": "rooms",
         "tokenName": " ",
@@ -1490,7 +1488,7 @@ async fn workspace_agent_creation_grants_selected_rooms_and_issues_secrets_once(
             assert_eq!(grants.len(), 3);
             assert!(grants.iter().any(|g| g.capability == "dm_anyone" && g.room_id.is_none()));
             let memberships = campfire_db::Membership::for_user(conn, bot_id)?;
-            for room in [BOARD, ALL_TALK] {
+            for room in [RELEASE_ROOM, ALL_TALK] {
                 assert!(grants.iter().any(|g| g.room_id == Some(room) && g.capability == "read_messages"));
                 assert!(memberships.iter().any(|m| m.room_id == room));
             }

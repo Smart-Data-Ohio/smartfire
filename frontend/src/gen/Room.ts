@@ -2,7 +2,7 @@
 import type { RoomKind } from "./RoomKind";
 
 /**
- * A conversation: channel, direct message, voice or stage room, or board.
+ * A conversation: channel, direct message, voice or stage room.
  */
 export type Room = { id: number, kind: RoomKind,
 /**

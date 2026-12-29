@@ -2,11 +2,10 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import type { MessageDTO } from "../../store/model.ts";
 import { useStore } from "../../store/store.ts";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { WorkLinks, WorkSummary } from "../work/work-facts.tsx";
 import { AvatarGroup } from "./avatar-group.tsx";
 import { useEnsureUsers } from "./ensure-users.ts";
 import { PrivateGlyph } from "./private-thread.tsx";
-import { lastReplyLabel, replyCountLabel, threadTitle } from "./thread-format.ts";
+import { lastReplyLabel, replyCountLabel } from "./thread-format.ts";
 import { useNow } from "./use-now.ts";
 import "./thread-marks.css";
 
@@ -31,10 +30,6 @@ export function ThreadIndicator({ message }: { readonly message: MessageDTO }) {
     threadId === null ? false : (state.threadMemberships[threadId]?.unreadAt ?? null) !== null,
   );
 
-  // The indicator carries no work facts: they come with the thread (the room's active threads
-  // are fetched when it opens, others once listed or opened).
-  const thread = useStore((state) => (threadId === null ? undefined : state.threads[threadId]));
-  const work = thread?.work ?? null;
   const secret = indicator?.visibility === "private";
 
   if (indicator === null || indicator.replyCount === 0) {
@@ -77,16 +72,6 @@ export function ThreadIndicator({ message }: { readonly message: MessageDTO }) {
           </span>
         </span>
       </button>
-      {work === null ? null : (
-        <span className="thread-indicator-work">
-          <WorkSummary facts={work} />
-          <WorkLinks
-            links={work.links}
-            runUrl={work.runUrl}
-            label={`Links for ${threadTitle(thread)}`}
-          />
-        </span>
-      )}
     </div>
   );
 }

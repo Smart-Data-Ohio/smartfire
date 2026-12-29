@@ -1,10 +1,8 @@
 /** File templates mirror the admin API, using the mock's normal room creator. */
-import type { TemplateBoard } from "../../src/gen/TemplateBoard.ts";
 import type { TemplatePreview } from "../../src/gen/TemplatePreview.ts";
 import type { TemplateRoom } from "../../src/gen/TemplateRoom.ts";
 import type { TemplateRoomKind } from "../../src/gen/TemplateRoomKind.ts";
 import type { WorkspaceTemplate } from "../../src/gen/WorkspaceTemplate.ts";
-import { caseFold } from "../../src/lib/case-fold.ts";
 import { conflict, forbidden, ok, validation } from "../http.ts";
 import { field, isBoolean, isNumber, isRecord, isString, type Json, parseJson } from "../json.ts";
 import type { AdminModule } from "../s2/admin.ts";
@@ -12,13 +10,12 @@ import { route, type S2Context } from "../s2/context.ts";
 import { lookupIcon } from "../s2/emoji.ts";
 import { memberRooms } from "../s2/model.ts";
 import { workspaceLayoutOf } from "../s3/workspace-layout.ts";
-import { boardTagCatalog } from "../s6/board-tags.ts";
 import { VIEWER_ID } from "../seed.ts";
 import type { createRoomManagement } from "./rooms.ts";
 
 const FILE_LIMIT = 1024 * 1024;
 
-const KINDS: readonly TemplateRoomKind[] = ["open", "closed", "voice", "stage", "board"];
+const KINDS: readonly TemplateRoomKind[] = ["open", "closed", "voice", "stage"];
 
 const BITRATES = [48000, 64000, 96000, 128000, 256000, 384000];
 
@@ -64,21 +61,6 @@ function boolean(value: Json | undefined): boolean {
   return value;
 }
 
-function boardOf(value: Json | undefined): TemplateBoard | null {
-  if (value === undefined || value === null) return null;
-  const board = object(value, ["tags", "tagsRequired", "defaultTag"]);
-
-  return {
-    tags: list(board.tags).map((value) => {
-      const tag = object(value, ["name", "emoji"]);
-
-      return { name: text(tag.name).trim(), emoji: nullableText(tag.emoji) };
-    }),
-    tagsRequired: boolean(board.tagsRequired),
-    defaultTag: nullableInteger(board.defaultTag),
-  };
-}
-
 function roomOf(value: Json): TemplateRoom {
   const room = object(value, [
     "kind",
@@ -88,13 +70,12 @@ function roomOf(value: Json): TemplateRoom {
     "announcement",
     "voiceBitrate",
     "voiceUserLimit",
-    "board",
   ]);
 
   const kind = KINDS.find((kind) => kind === room.kind);
 
   if (kind === undefined)
-    throw fileError("Unknown room kind. Expected open, closed, voice, stage or board.");
+    throw fileError("Unknown room kind. Expected open, closed, voice or stage.");
 
   const iconName =
     nullableText(room.iconName)
@@ -109,7 +90,6 @@ function roomOf(value: Json): TemplateRoom {
     announcement: boolean(room.announcement),
     voiceBitrate: nullableInteger(room.voiceBitrate),
     voiceUserLimit: nullableInteger(room.voiceUserLimit),
-    board: boardOf(room.board),
   };
 }
 
@@ -146,18 +126,6 @@ function documentOf(value: Json | undefined): WorkspaceTemplate {
 
   for (const value of [...groups.flatMap((category) => category.rooms), ...rooms]) {
     const label = JSON.stringify(nullableText(field(value, "name")) ?? "Unnamed room");
-    const rawBoard = field(value, "board");
-
-    if (rawBoard !== null && rawBoard !== undefined) {
-      const tags = list(field(rawBoard, "tags"));
-
-      if (tags.length > 20) throw fileError(`Room ${label}: board tags are limited to 20.`);
-
-      for (const tag of tags) {
-        if (Array.from(text(field(tag, "name")).trim()).length > 20)
-          throw fileError(`Room ${label}: board tag names must contain 1 to 20 characters.`);
-      }
-    }
 
     const topic = nullableText(field(value, "topic"));
 
@@ -218,8 +186,6 @@ export function createTemplates(
     if (record === undefined || record.room.kind === "direct")
       throw new Error("Missing template room");
     const room = record.room;
-    const catalog = room.kind === "board" ? boardTagCatalog(ctx.world(), id) : null;
-    const index = catalog?.tags.findIndex((tag) => tag.id === catalog.defaultBoardTagId) ?? -1;
 
     return {
       kind: record.room.kind,
@@ -229,14 +195,6 @@ export function createTemplates(
       announcement: room.announcement ?? false,
       voiceBitrate: room.voiceBitrate ?? null,
       voiceUserLimit: room.voiceUserLimit ?? null,
-      board:
-        catalog === null
-          ? null
-          : {
-              tags: catalog.tags.map((tag) => ({ name: tag.name, emoji: tag.emoji })),
-              tagsRequired: catalog.tagsRequired,
-              defaultTag: index < 0 ? null : index,
-            },
     };
   };
 
@@ -319,39 +277,6 @@ export function createTemplates(
           result.errors.push(
             `Room ${room.name}: icon ${room.iconName} is not available in this workspace.`,
           );
-
-        if ((room.kind === "board") !== (room.board !== null))
-          result.errors.push(
-            `Room ${room.name}: board settings must be present only for board rooms.`,
-          );
-        const board = room.board;
-
-        if (board !== null) {
-          if (
-            (board.tagsRequired && board.tags.length === 0) ||
-            (board.defaultTag !== null &&
-              (board.defaultTag < 0 || board.defaultTag >= board.tags.length))
-          )
-            result.errors.push(
-              `Room ${room.name}: invalid board tag count, required tags or default tag index.`,
-            );
-
-          const names = new Set<string>();
-
-          if (
-            board.tags.some((tag) => {
-              const folded = caseFold(tag.name);
-
-              if (tag.name === "" || names.has(folded)) return true;
-              names.add(folded);
-
-              return false;
-            })
-          )
-            result.errors.push(
-              `Room ${room.name}: board tag names must be unique and contain 1 to 20 characters.`,
-            );
-        }
 
         const createdName = uniqueName(room.name, roomNames);
         result.changes.push({ entity: "room", name: room.name, createdName });
@@ -460,17 +385,6 @@ export function createTemplates(
             voiceUserLimit: room.voiceUserLimit,
           };
 
-          if (room.board !== null)
-            record.boardTags = {
-              tags: room.board.tags.map((tag, position) => ({
-                ...tag,
-                id: position + 1,
-                position,
-              })),
-              tagsRequired: room.board.tagsRequired,
-              defaultBoardTagId: room.board.defaultTag === null ? null : room.board.defaultTag + 1,
-              nextId: room.board.tags.length + 1,
-            };
           world.workspacePlacements.set(record.room.id, { categoryId, position });
           ctx.publish([
             { topic: "user", type: "sidebar.row.upserted", data: ctx.sidebarRow(record) },

@@ -1,4 +1,4 @@
-//! Portable workspace structure. Array order defines category, room and board-tag order.
+//! Portable workspace structure. Array order defines category and room order.
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -17,7 +17,6 @@ pub enum TemplateRoomKind {
     Closed,
     Voice,
     Stage,
-    Board,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -50,26 +49,6 @@ pub struct TemplateRoom {
     pub announcement: bool,
     pub voice_bitrate: Option<i64>,
     pub voice_user_limit: Option<i64>,
-    /// Present exactly for boards. Catalog structure only, never post tags or assignments.
-    pub board: Option<TemplateBoard>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[ts(export)]
-pub struct TemplateBoard {
-    pub tags: Vec<TemplateBoardTag>,
-    pub tags_required: bool,
-    /// Zero-based index in `tags`, never a persisted id.
-    pub default_tag: Option<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[ts(export)]
-pub struct TemplateBoardTag {
-    pub name: String,
-    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -131,8 +110,7 @@ mod tests {
         }
         for kind in ["direct", "forum", "unknown"] {
             let mut input = base.clone();
-            input["rooms"] =
-                serde_json::json!([{"kind":kind,"name":"No","announcement":false,"board":null}]);
+            input["rooms"] = serde_json::json!([{"kind":kind,"name":"No","announcement":false}]);
             assert!(serde_json::from_value::<WorkspaceTemplate>(input).is_err());
         }
     }

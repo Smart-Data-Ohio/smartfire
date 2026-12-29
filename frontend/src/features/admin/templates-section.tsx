@@ -36,23 +36,6 @@ function RoomSettings({ room }: { readonly room: TemplateRoom }) {
           <dd>{room.voiceBitrate === null ? "Default" : `${room.voiceBitrate} bps`}</dd>
           <dt>Voice user limit</dt>
           <dd>{room.voiceUserLimit ?? "Unlimited"}</dd>
-          {room.board === null ? null : (
-            <>
-              <dt>Tags</dt>
-              <dd>
-                {room.board.tags.map((tag) => `${tag.emoji ?? ""} ${tag.name}`.trim()).join(", ") ||
-                  "None"}
-              </dd>
-              <dt>Tags required</dt>
-              <dd>{room.board.tagsRequired ? "Yes" : "No"}</dd>
-              <dt>Default tag</dt>
-              <dd>
-                {room.board.defaultTag === null
-                  ? "None"
-                  : room.board.tags[room.board.defaultTag]?.name}
-              </dd>
-            </>
-          )}
         </dl>
       </details>
     </li>

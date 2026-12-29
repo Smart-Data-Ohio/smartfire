@@ -4,4 +4,4 @@
  * `activity_items.event_type` (`ActivityItem::EVENT_TYPES`, `crates/db/src/models/activity_item.rs`).
  * The label is what the classic inbox shows (`presenters/activity.rs`).
  */
-export type ActivityEventType = "mention" | "reply" | "thread_activity" | "keyword_alert" | "work_update" | "work_assignment" | "work_sla" | "huddle_started" | "huddle_missed" | "event_invitation" | "event_update" | "event_cancelled" | "event_reminder" | "pr_review_request" | "agent_approval_request" | "agent_budget_exceeded" | "message_reminder" | "scheduled_message_dropped" | "two_factor_lockout" | "new_sign_in";
+export type ActivityEventType = "mention" | "reply" | "thread_activity" | "keyword_alert" | "huddle_started" | "huddle_missed" | "event_invitation" | "event_update" | "event_cancelled" | "event_reminder" | "pr_review_request" | "agent_approval_request" | "agent_budget_exceeded" | "message_reminder" | "scheduled_message_dropped" | "two_factor_lockout" | "new_sign_in";

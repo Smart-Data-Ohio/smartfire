@@ -1463,7 +1463,7 @@ async fn boot_installs_owner_repository_reader_and_reuses_its_permission_cache()
         })?;
         let thread=ChannelThread::create(tx,NewChannelThread {room_id:ALL_TALK,creator_id:DAVID,name:Some("Private owner read".into()),..Default::default()})?;
         tx.conn().execute("INSERT INTO github_pull_requests(id,owner,repo,number,title,private,created_at,updated_at) VALUES (900130009,'Mixed','Repo',12,'Private fixture',1,?,?)",rusqlite::params![tx.now(),tx.now()])?;
-        tx.conn().execute("INSERT INTO work_thread_links(channel_thread_id,kind,github_pull_request_id,created_by_id,created_at,updated_at) VALUES (?,'pull_request',900130009,?,?,?)",rusqlite::params![thread.id,DAVID,tx.now(),tx.now()])?;
+tx.conn().execute("INSERT INTO github_pull_request_threads(github_pull_request_id,channel_thread_id,room_id,created_at,updated_at) VALUES (900130009,?,?,?,?)",rusqlite::params![thread.id,ALL_TALK,tx.now(),tx.now()])?;
         Ok((agent.id,thread.id))
     }).await.unwrap();
     for _ in 0..2 {
@@ -1471,7 +1471,7 @@ async fn boot_installs_owner_repository_reader_and_reuses_its_permission_cache()
             .booted
             .app
             .agent_repositories
-            .resolve_threads(&test.booted.app.db, agent, vec![thread])
+            .resolve_messages(&test.booted.app.db, agent, vec![thread])
             .await
             .unwrap();
         assert!(access.contains(&(DAVID, "mixed".into(), "repo".into())));
@@ -1500,7 +1500,7 @@ async fn boot_installs_owner_repository_reader_and_reuses_its_permission_cache()
         test.booted
             .app
             .agent_repositories
-            .resolve_threads(&test.booted.app.db, agent, vec![thread])
+            .resolve_messages(&test.booted.app.db, agent, vec![thread])
             .await
             .unwrap()
             .is_empty()
