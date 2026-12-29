@@ -118,7 +118,6 @@ import { createHuddles } from "./s5/huddles.ts";
 import { createSoundboard } from "./s5/soundboard.ts";
 import { createBoards } from "./s6/boards.ts";
 import { BOARD_POST_IDS, BOARD_ROOM_ID } from "./s6/seed.ts";
-import { createSwarm } from "./s6/swarm.ts";
 import { createWorkLinks } from "./s6/work-links.ts";
 import { createAnnouncements } from "./s8/announcements.ts";
 import { createChannelWebhooks } from "./s8/channel-webhooks.ts";
@@ -1446,10 +1445,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     activity,
     createRandom(seed * 67_867_967 + 11),
     () => simulation.paused(),
-    (roomId, id, decision) => swarm.decide(roomId, id, decision),
   );
-
-  const swarm = createSwarm(ctx, agents, approvals, threads);
 
   const ledger = createLedger(ctx, agents);
 
@@ -1498,7 +1494,6 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     ...uploads.routes,
     ...threads.routes,
     ...boards.routes,
-    ...swarm.routes,
     ...createWorkLinks(ctx, threads).routes,
     ...messageActions.routes,
     ...createDrive().routes,
@@ -1752,18 +1747,6 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     const ok = { status: 200, json: { ok: true } };
 
     switch (action) {
-      case "swarm-claim":
-        swarm.claim(int("taskId"), int("agentId"));
-
-        return ok;
-      case "swarm-talk":
-        swarm.talk(int("taskId"), int("agentId"));
-
-        return ok;
-      case "swarm-report":
-        swarm.report(int("taskId"), int("agentId"), body);
-
-        return ok;
       case "state":
         return { status: 200, json: state() };
       case "tour":

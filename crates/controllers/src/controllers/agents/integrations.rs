@@ -41,7 +41,7 @@ pub async fn operation(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<
         let crypto = c.app().ar_encryption.clone();
         let credential = c.current::<CurrentAgent>().map(|a| a.credential_id);
         let user = concerns::require_current_user(c)?.id;
-        let result = c
+        return c
             .app()
             .db
             .write(move |tx| {
@@ -57,8 +57,8 @@ pub async fn operation(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<
                     tx, &crypto, agent_id, args, credential, &zone,
                 )
             })
-            .await;
-        return super::commit_operation(c, agent_id, result).await;
+            .await
+            .map_err(db_error);
     }
     Err(campfire_kit::Error::internal(anyhow::anyhow!(
         "Unknown Fizzy operation: {op}"

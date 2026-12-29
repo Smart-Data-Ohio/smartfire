@@ -189,7 +189,7 @@ pub fn work_response(
     agent_id: i64,
     thread_id: i64,
     creating: bool,
-) -> Result<(ChannelThread, bool)> {
+) -> Result<ChannelThread> {
     let readable =
         super::channel_thread::readable_by_sql("response_thread.id", "response_agent.user_id");
     let primary = super::agent_access::capability_sql(
@@ -204,12 +204,11 @@ pub fn work_response(
     );
     query_one(
         conn,
-        &format!("SELECT response_thread.*,
-           EXISTS(SELECT 1 FROM swarm_boards b WHERE b.room_id=response_thread.room_id AND b.enabled=1) AS managed_board
-           FROM channel_threads response_thread JOIN agents response_agent ON response_agent.id=?1
+        &format!("SELECT response_thread.* FROM channel_threads response_thread
+           JOIN agents response_agent ON response_agent.id=?1
            WHERE response_thread.id=?2 AND (response_agent.kind!='personal' OR (({readable}) AND ({primary}) AND ({manage})))"),
         params![agent_id, thread_id, creating],
-        |row| Ok((ChannelThread::from_row(row)?, row.get("managed_board")?)),
+        ChannelThread::from_row,
     )?.ok_or(crate::Error::RecordNotFound("Work"))
 }
 

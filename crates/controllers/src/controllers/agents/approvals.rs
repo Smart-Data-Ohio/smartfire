@@ -2,6 +2,7 @@
 use super::{attribute_string, field, id, integer, render_result, text};
 use crate::app::AppCtx;
 use crate::concerns::{CurrentAgent, agent_api};
+use crate::controllers::presenters::page::db_error;
 use campfire_db::models::{agent_approvals, agent_service::ServiceResult};
 use campfire_db::{AgentApproval, Connection, Timestamp};
 use campfire_kit::{Ctx, Result};
@@ -17,7 +18,7 @@ pub async fn index(c: &mut Ctx) -> Result {
     let identity = before(c, 120, "index").await?;
     let status = text(field(c, "status").as_ref());
     let agent_id = identity.agent_id;
-    let result = read_operation(c, agent_id, move |conn, now, overdue| {
+    let result = read_operation(c, move |conn, now, overdue| {
         agent_approvals::list(conn, now, agent_id, status.as_deref(), overdue)
     })
     .await?;
@@ -31,7 +32,7 @@ pub async fn show(c: &mut Ctx) -> Result {
 }
 
 pub(super) async fn show_operation(c: &Ctx, agent_id: i64, id: i64) -> Result<ServiceResult> {
-    read_operation(c, agent_id, move |conn, now, overdue| {
+    read_operation(c, move |conn, now, overdue| {
         agent_approvals::show(conn, now, agent_id, id, overdue)
     })
     .await
@@ -41,8 +42,7 @@ pub(super) async fn show_operation(c: &Ctx, agent_id: i64, id: i64) -> Result<Se
 /// read again after that: a decision may have reached one of them just in time.
 async fn read_operation(
     c: &Ctx,
-    agent_id: i64,
-    read: impl Fn(&Connection, Timestamp, &mut Vec<i64>) -> agent_approvals::ReadResult
+    read: impl Fn(&Connection, Timestamp, &mut Vec<i64>) -> campfire_db::Result<ServiceResult>
     + Clone
     + Send
     + 'static,
@@ -57,19 +57,15 @@ async fn read_operation(
         })
         .await
     };
-    let result: agent_approvals::ReadResult = async {
-        let (answer, overdue) = snapshot().await?;
-        if overdue.is_empty() {
-            return Ok(answer);
-        }
-        db.write(move |tx| AgentApproval::settle_overdue(tx, &overdue))
-            .await?;
-        Ok(snapshot().await?.0)
+    let (answer, overdue) = snapshot().await.map_err(db_error)?;
+    if overdue.is_empty() {
+        return Ok(answer);
     }
-    .await;
-    super::commit_operation(c, agent_id, result).await
+    db.write(move |tx| AgentApproval::settle_overdue(tx, &overdue))
+        .await
+        .map_err(db_error)?;
+    Ok(snapshot().await.map_err(db_error)?.0)
 }
-
 pub async fn destroy(c: &mut Ctx) -> Result {
     let identity = before(c, 60, "destroy").await?;
     let id = id(c, "id");
@@ -77,11 +73,9 @@ pub async fn destroy(c: &mut Ctx) -> Result {
         .app()
         .db
         .write(move |tx| agent_approvals::cancel(tx, identity.agent_id, id))
-        .await;
-    render_result(
-        c,
-        super::commit_operation(c, identity.agent_id, result).await?,
-    )
+        .await
+        .map_err(db_error)?;
+    render_result(c, result)
 }
 pub async fn create(c: &mut Ctx) -> Result {
     let identity = before(c, 60, "create").await?;
@@ -137,9 +131,7 @@ pub async fn create_operation(
     fields: Value,
 ) -> Result<ServiceResult> {
     let zone = crate::controllers::message_features::user_zone(c).await?;
-    let agent_id = identity.agent_id;
-    let result = c
-        .app()
+    c.app()
         .db
         .write(move |tx| {
             let mut fields = fields;
@@ -207,6 +199,6 @@ pub async fn create_operation(
                 input_error,
             )
         })
-        .await;
-    super::commit_operation(c, agent_id, result).await
+        .await
+        .map_err(db_error)
 }

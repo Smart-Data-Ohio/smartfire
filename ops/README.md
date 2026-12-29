@@ -34,9 +34,13 @@ Use `--immutable` only for a standalone frozen snapshot on a read-only mount. It
 refuses a nonempty WAL sidecar, because ignoring a live WAL would lose committed
 data.
 
-The additive verifier compares before and after backups. Preexisting columns,
-indexes, foreign keys, triggers and typed row values must survive; extra tables
-and columns are allowed. A mismatch exits 1; usage errors or unreadable input exit 2.
+The additive verifier compares before and after backups. It allows new tables and
+columns and checks existing columns, indexes, foreign keys, triggers and typed
+row values. A migration can retire specific tables or triggers listed by version
+in `crates/db/src/additive.rs`. The exception applies only when the version is
+new in the after backup. Objects that remain must still match.
+
+A mismatch exits 1. Usage errors or unreadable input exit 2.
 
 ### Writing a migration
 

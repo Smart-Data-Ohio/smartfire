@@ -6,6 +6,44 @@ use rusqlite::{
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};
 
+struct Retirement {
+    version: &'static str,
+    tables: &'static [&'static str],
+    triggers: &'static [(&'static str, &'static str)],
+}
+
+const RETIREMENTS: &[Retirement] = &[Retirement {
+    version: "20261228235000",
+    tables: &[
+        // Both foreign keys on this ledger point into the retired schema.
+        "agent_exposures",
+        "swarm_agent_epochs",
+        "swarm_board_agents",
+        "swarm_boards",
+        "swarm_budget_entries",
+        "swarm_budgets",
+        "swarm_dependencies",
+        "swarm_item_links",
+        "swarm_item_payloads",
+        "swarm_items",
+        "swarm_leases",
+        "swarm_output_counters",
+        "swarm_receipts",
+        "swarm_reports",
+        "swarm_review_approvals",
+        "swarm_task_attempts",
+        "swarm_task_events",
+        "swarm_tasks",
+    ],
+    triggers: &[
+        ("agents", "agents_personal_block_enrolled"),
+        ("agents", "swarm_agent_authority_lost"),
+        ("agents", "swarm_agent_deleted"),
+        ("memberships", "swarm_membership_removed"),
+        ("users", "swarm_user_authority_lost"),
+    ],
+}];
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{0}")]
@@ -19,7 +57,7 @@ pub enum Error {
 }
 
 /// Both inputs are opened read-only. Output follows our Ruby verifier's MATCH/ADDITIVE contract.
-/// Internal metadata and migration versions are intentionally excluded, as in the reference.
+/// Only migrations applied between these snapshots can retire schema objects.
 pub fn verify(before: &Path, after: &Path) -> Result<String, Error> {
     let before_meta = std::fs::metadata(before)?;
     let after_meta = std::fs::metadata(after)?;
@@ -54,17 +92,27 @@ pub fn verify(before: &Path, after: &Path) -> Result<String, Error> {
     }
     let before_tables = table_names(&before)?;
     let after_tables = table_names(&after)?;
-    for table in before_tables
-        .iter()
-        .filter(|table| !after_tables.contains(table))
-    {
-        mismatch(&mut output, &mut mismatches, table, "table is missing");
-    }
+    let before_versions = crate::schema::applied_versions(&before)?;
+    let after_versions = crate::schema::applied_versions(&after)?;
+    let retirements: Vec<_> = after_versions
+        .difference(&before_versions)
+        .filter_map(|version| RETIREMENTS.iter().find(|entry| entry.version == version))
+        .collect();
+    let mut preserved = 0;
     let mut additive_columns = 0;
     for table in &before_tables {
         if !after_tables.contains(table) {
+            if retirements
+                .iter()
+                .any(|entry| entry.tables.contains(&table.as_str()))
+            {
+                output.push_str(&format!("{table}: retired\n"));
+            } else {
+                mismatch(&mut output, &mut mismatches, table, "table is missing");
+            }
             continue;
         }
+        preserved += 1;
         let columns = rows(&before, &format!("PRAGMA table_xinfo({})", quote(table)))?;
         let after_columns = rows(&after, &format!("PRAGMA table_xinfo({})", quote(table)))?;
         let mut schema_matches = columns.iter().all(|column| after_columns.contains(column));
@@ -80,9 +128,15 @@ pub fn verify(before: &Path, after: &Path) -> Result<String, Error> {
             .all(|(key, count)| after_foreign_keys.get(key).copied().unwrap_or(0) >= *count);
         let before_triggers = triggers(&before, table)?;
         let after_triggers = triggers(&after, table)?;
-        schema_matches &= before_triggers
-            .iter()
-            .all(|row| after_triggers.contains(row));
+        schema_matches &=
+            before_triggers
+                .iter()
+                .all(|(name, sql)| match after_triggers.get(name) {
+                    Some(current) => current == sql,
+                    None => retirements
+                        .iter()
+                        .any(|entry| entry.triggers.contains(&(table.as_str(), name.as_str()))),
+                });
         if !schema_matches {
             mismatch(
                 &mut output,
@@ -122,8 +176,7 @@ pub fn verify(before: &Path, after: &Path) -> Result<String, Error> {
     }
     if mismatches == 0 {
         output.push_str(&format!(
-            "MATCH: {} preexisting tables preserved\nADDITIVE: {} tables, {additive_columns} columns\n",
-            before_tables.len(),
+            "MATCH: {preserved} preexisting tables preserved\nADDITIVE: {} tables, {additive_columns} columns\n",
             after_tables.iter().filter(|t| !before_tables.contains(t)).count()
         ));
         Ok(output)
@@ -203,12 +256,10 @@ fn foreign_keys(conn: &Connection, table: &str) -> rusqlite::Result<BTreeMap<Str
     Ok(counts)
 }
 
-fn triggers(conn: &Connection, table: &str) -> rusqlite::Result<Vec<(String, String)>> {
-    conn.prepare(
-        "SELECT name, sql FROM sqlite_schema WHERE type='trigger' AND tbl_name=? ORDER BY name",
-    )?
-    .query_map([table], |r| Ok((r.get(0)?, r.get(1)?)))?
-    .collect()
+fn triggers(conn: &Connection, table: &str) -> rusqlite::Result<BTreeMap<String, String>> {
+    conn.prepare("SELECT name, sql FROM sqlite_schema WHERE type='trigger' AND tbl_name=?")?
+        .query_map([table], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
 }
 
 fn fingerprints(conn: &Connection, sql: &str) -> rusqlite::Result<Vec<[u8; 32]>> {
@@ -255,6 +306,106 @@ mod tests {
         drop(conn);
         std::fs::copy(&before, &after).unwrap();
         (dir, before, after)
+    }
+
+    fn retirement() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let (dir, before, after) = databases();
+        let conn = Connection::open(&before).unwrap();
+        for migration in crate::migrations::catalog() {
+            if matches!(
+                migration.version.as_str(),
+                "20261203033000" | "20261203083000"
+            ) {
+                conn.execute_batch(&migration.sql).unwrap();
+            }
+        }
+        conn.execute(
+            "DELETE FROM schema_migrations WHERE version='20261228235000'",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        std::fs::copy(&before, &after).unwrap();
+        let mut conn = Connection::open(&after).unwrap();
+        assert_eq!(
+            crate::migrations::migrate(&mut conn).unwrap(),
+            ["20261228235000"]
+        );
+        (dir, before, after)
+    }
+
+    #[test]
+    fn accepts_only_the_objects_retired_by_the_migration() {
+        let (_dir, before, after) = retirement();
+        let report = verify(&before, &after).unwrap();
+        assert_eq!(report.matches(": retired\n").count(), 18);
+        assert!(report.contains("ws18_data: rows 1 -> 1, schema MATCH, data MATCH"));
+    }
+
+    #[test]
+    fn rejects_retirement_without_a_newly_applied_version() {
+        let (_dir, before, after) = retirement();
+        for (path, sql) in [
+            (
+                &before,
+                "INSERT INTO schema_migrations VALUES ('20261228235000')",
+            ),
+            (
+                &after,
+                "DELETE FROM schema_migrations WHERE version='20261228235000'",
+            ),
+            (
+                &before,
+                "DELETE FROM schema_migrations WHERE version='20261228235000'",
+            ),
+            (
+                &after,
+                "INSERT INTO schema_migrations VALUES ('29990101000000')",
+            ),
+        ] {
+            Connection::open(path).unwrap().execute(sql, []).unwrap();
+            let Err(Error::Mismatch(report)) = verify(&before, &after) else {
+                panic!("accepted retirement after {sql}");
+            };
+            assert!(report.contains("swarm_boards: table is missing"));
+            assert!(report.contains("agents: preexisting schema changed"));
+        }
+    }
+
+    #[test]
+    fn retirement_still_checks_live_tables_and_their_triggers() {
+        let (_dir, before, after) = retirement();
+        Connection::open(&before)
+            .unwrap()
+            .execute_batch("CREATE TRIGGER keep_agent AFTER INSERT ON agents BEGIN SELECT 1; END;")
+            .unwrap();
+        Connection::open(&after)
+            .unwrap()
+            .execute_batch("DROP TABLE ws18_data;")
+            .unwrap();
+        let Err(Error::Mismatch(report)) = verify(&before, &after) else {
+            panic!("accepted loss of a live table and trigger");
+        };
+        assert!(report.contains("ws18_data: table is missing"));
+        assert!(report.contains("agents: preexisting schema changed"));
+        assert!(report.contains("MISMATCH: 2 preservation checks failed"));
+    }
+
+    #[test]
+    fn retired_objects_that_remain_must_still_match() {
+        let (_dir, before, after) = retirement();
+        Connection::open(&after)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE swarm_boards(id INTEGER);
+                 CREATE TRIGGER swarm_agent_deleted AFTER DELETE ON agents BEGIN SELECT 1; END;",
+            )
+            .unwrap();
+        let Err(Error::Mismatch(report)) = verify(&before, &after) else {
+            panic!("accepted changes to retained objects");
+        };
+        assert!(report.contains("swarm_boards: preexisting schema changed"));
+        assert!(report.contains("agents: preexisting schema changed"));
     }
 
     #[test]

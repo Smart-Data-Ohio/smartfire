@@ -540,37 +540,6 @@ fn ws11_approval_rollback_keeps_pending_inbox_and_emits_no_decision_job() {
     });
 }
 
-fn admitted_approval_read(
-    db: &crate::Database,
-    result: std::result::Result<
-        (crate::models::swarm::exposures::Exposed<Value>, u16),
-        crate::models::agent_service::ServiceResult,
-    >,
-) -> crate::models::agent_service::ServiceResult {
-    use crate::models::swarm::exposures::{ExposureLog, ExposureSource};
-    match result {
-        Ok((exposed, status)) => {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_time()
-                .build()
-                .unwrap();
-            let committed = runtime
-                .block_on(ExposureLog::commit_batch(
-                    db,
-                    id("bender_agent"),
-                    ExposureSource::Read,
-                    exposed,
-                ))
-                .unwrap();
-            crate::models::agent_service::ServiceResult::ok(
-                serde_json::to_value(committed).unwrap(),
-                status,
-            )
-        }
-        Err(denial) => denial,
-    }
-}
-
 #[test]
 fn ws11_approvals_service_replay_grants_budgets_and_payloads_match_rails() {
     use crate::models::agent_approvals::{self as service, ApprovalRequest};
@@ -715,7 +684,6 @@ fn ws11_approvals_service_replay_grants_budgets_and_payloads_match_rails() {
         Ok(writes)
     });
     for (key, result) in results {
-        let result = admitted_approval_read(&t.db, result);
         assert_eq!(
             json!({"status":result.status,"error":result.error,"payload":result.payload}),
             gold["results"][key],
@@ -768,14 +736,14 @@ fn ws11_approvals_effective_filter_precedes_limit_and_scoped_grant_show() {
         let archived = show_settling(tx, agent, fresh.id)?;
         Ok((fresh.id, pending, expired, shown, unscoped, archived))
     });
-    let pending = admitted_approval_read(&t.db, pending).payload.unwrap();
+    let pending = pending.payload.unwrap();
     assert_eq!(pending.as_array().unwrap().len(), 1);
     assert_eq!(pending[0]["id"], fresh);
-    let expired = admitted_approval_read(&t.db, expired).payload.unwrap();
+    let expired = expired.payload.unwrap();
     assert_eq!(expired.as_array().unwrap().len(), 100);
-    assert_eq!(admitted_approval_read(&t.db, shown).status, 200);
-    assert_eq!(admitted_approval_read(&t.db, unscoped).status, 403);
-    assert_eq!(admitted_approval_read(&t.db, archived).status, 403);
+    assert_eq!(shown.status, 200);
+    assert_eq!(unscoped.status, 403);
+    assert_eq!(archived.status, 403);
 }
 
 /// The reads as the agent API runs them: the overdue requests they saw are settled afterwards.
@@ -783,7 +751,7 @@ fn list_settling(
     tx: &mut crate::Tx<'_>,
     agent: i64,
     status: Option<&str>,
-) -> crate::models::agent_approvals::ReadResult {
+) -> crate::Result<crate::models::agent_service::ServiceResult> {
     let mut overdue = Vec::new();
     let result =
         crate::models::agent_approvals::list(tx.conn(), tx.now(), agent, status, &mut overdue);
@@ -794,7 +762,7 @@ fn show_settling(
     tx: &mut crate::Tx<'_>,
     agent: i64,
     approval: i64,
-) -> crate::models::agent_approvals::ReadResult {
+) -> crate::Result<crate::models::agent_service::ServiceResult> {
     let mut overdue = Vec::new();
     let result =
         crate::models::agent_approvals::show(tx.conn(), tx.now(), agent, approval, &mut overdue);
@@ -806,18 +774,19 @@ fn show_settling(
 fn listed(t: &TestDb, status: Option<&'static str>) -> (Vec<(i64, String)>, Vec<i64>) {
     t.write(move |tx| {
         let mut overdue = Vec::new();
-        let (exposed, code) = crate::models::agent_approvals::list(
+        let answer = crate::models::agent_approvals::list(
             tx.conn(),
             tx.now(),
             id("bender_agent"),
             status,
             &mut overdue,
-        )?
-        .unwrap_or_else(|failure| panic!("{failure:?}"));
-        assert_eq!(code, 200);
-        let rows = exposed.into_undisclosed().as_array().unwrap().clone();
+        )?;
+        assert_eq!(answer.status, 200);
+        let rows = answer.payload.unwrap();
         Ok((
-            rows.iter()
+            rows.as_array()
+                .unwrap()
+                .iter()
                 .map(|row| {
                     (
                         row["id"].as_i64().unwrap(),
@@ -908,22 +877,11 @@ fn an_agents_list_reads_newest_first_and_leaves_overdue_requests_to_the_caller()
     assert_eq!(listed(&t, Some("denied")), (vec![], vec![]));
 }
 
-/// Requests the agent may not see don't use up the list's 100 places.
 #[test]
-fn an_agents_list_counts_only_the_requests_it_shows() {
+fn an_agents_list_returns_the_newest_hundred_requests() {
     let t = setup();
     allow_external_actions(&t);
     let shown = requests(&t, 101, false);
-    let review = requests(&t, 120, false);
-    let first = review[0];
-    t.write(move |tx| {
-        // A task review with no task behind it belongs to nobody.
-        tx.conn().execute(
-            "UPDATE agent_approvals SET action='swarm.review_report' WHERE id>=?",
-            [first],
-        )?;
-        Ok(())
-    });
     let (rows, _) = listed(&t, Some("pending"));
     let ids: Vec<i64> = rows.into_iter().map(|(id, _)| id).collect();
     let mut newest = shown[1..].to_vec();

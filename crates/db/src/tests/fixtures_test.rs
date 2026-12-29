@@ -185,34 +185,12 @@ fn dump(conn: &Connection, table: &str) -> Vec<String> {
     out
 }
 
-const SWARM_TABLES: [&str; 18] = [
-    "agent_exposures",
-    "swarm_agent_epochs",
-    "swarm_board_agents",
-    "swarm_boards",
-    "swarm_budget_entries",
-    "swarm_budgets",
-    "swarm_dependencies",
-    "swarm_item_links",
-    "swarm_item_payloads",
-    "swarm_items",
-    "swarm_leases",
-    "swarm_output_counters",
-    "swarm_receipts",
-    "swarm_reports",
-    "swarm_review_approvals",
-    "swarm_task_attempts",
-    "swarm_task_events",
-    "swarm_tasks",
-];
-
 fn tables(conn: &Connection) -> Vec<String> {
     // These port-only tables have no table in the frozen Rails schema.
     crate::sql::query_all(
         conn,
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('ar_internal_metadata', 'message_group_mentions', 'board_tags', 'user_blocks', 'workspace_categories', 'workspace_invites', 'channel_webhooks', 'channel_webhook_messages', 'announcement_follows', 'announcement_publications', 'announcement_deliveries', 'soundboard_sounds', 'notification_sounds', 'stickers', 'thread_access_memberships', 'oauth_clients', 'oauth_connections', 'oauth_authorizations', 'oauth_tokens', 'oauth_assertion_jtis', 'bot_avatars', 'mcp_event_subscriptions', 'mcp_event_deliveries', 'user_email_addresses', 'email_address_deactivations', 'slack_workspace_users', 'slack_catalog_scans', 'slack_import_coverages', 'direct_agent_requests', 'direct_agent_approvals')
-           AND name NOT IN (SELECT value FROM json_each(?)) ORDER BY name",
-        [serde_json::json!(SWARM_TABLES).to_string()],
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('ar_internal_metadata', 'message_group_mentions', 'board_tags', 'user_blocks', 'workspace_categories', 'workspace_invites', 'channel_webhooks', 'channel_webhook_messages', 'announcement_follows', 'announcement_publications', 'announcement_deliveries', 'soundboard_sounds', 'notification_sounds', 'stickers', 'thread_access_memberships', 'oauth_clients', 'oauth_connections', 'oauth_authorizations', 'oauth_tokens', 'oauth_assertion_jtis', 'bot_avatars', 'mcp_event_subscriptions', 'mcp_event_deliveries', 'user_email_addresses', 'email_address_deactivations', 'slack_workspace_users', 'slack_catalog_scans', 'slack_import_coverages', 'direct_agent_requests', 'direct_agent_approvals') ORDER BY name",
+        [],
         |r| r.get(0),
     )
     .unwrap()
@@ -289,10 +267,7 @@ fn fixtures_match_frozen_rails_rows() {
             "slack_import_coverages",
             "direct_agent_requests",
             "direct_agent_approvals",
-        ]
-        .into_iter()
-        .chain(SWARM_TABLES)
-        {
+        ] {
             let count: i64 =
                 conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
             assert_eq!(count, 0, "{table} has no Rails fixtures");

@@ -306,16 +306,16 @@ async fn github_claim_registered_periodic_task_executes_and_obeys_its_interval()
                 "out of office",
                 "board sla nudges",
                 "board stale digests",
-                "streaming messages",
-                "swarm expiry sweep"
+                "streaming messages"
             ]
         );
         assert_eq!(snapshot(db).await["metadata"]["status"], "failed");
         clock.advance(jiff::SignedDuration::from_secs(29));
-        // Only the five-second Swarm sweep comes due before the 30-second tasks.
-        assert_eq!(
-            periodic.tick(booted.app.clone(), db.env().now()).await,
-            ["swarm expiry sweep"]
+        assert!(
+            periodic
+                .tick(booted.app.clone(), db.env().now())
+                .await
+                .is_empty()
         );
         clock.advance(jiff::SignedDuration::from_secs(1));
         assert_eq!(

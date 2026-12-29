@@ -12,7 +12,6 @@ import type { EventPrefill, EventSection } from "../api/event-endpoints.ts";
 import type { FizzyMessageScope } from "../api/fizzy-endpoints.ts";
 import { prepareGooglePicker } from "../api/google-picker.ts";
 import { type ForwardSearch, readMessage } from "../api/message-endpoints.ts";
-import * as swarmApi from "../api/swarm-endpoints.ts";
 import { welcome as readWelcome } from "../api/welcome-endpoints.ts";
 import type { ActivityItem } from "../gen/ActivityItem.ts";
 import type { ActivityState } from "../gen/ActivityState.ts";
@@ -37,7 +36,6 @@ import type { CreateFizzyCard } from "../gen/CreateFizzyCard.ts";
 import type { CreatePoll } from "../gen/CreatePoll.ts";
 import type { CreateRoom } from "../gen/CreateRoom.ts";
 import type { CreateScheduledMessage } from "../gen/CreateScheduledMessage.ts";
-import type { CreateSwarmTask } from "../gen/CreateSwarmTask.ts";
 import type { CreateUpload } from "../gen/CreateUpload.ts";
 import type { CreateWorkHandoff } from "../gen/CreateWorkHandoff.ts";
 import type { CreateWorkLink } from "../gen/CreateWorkLink.ts";
@@ -79,7 +77,6 @@ import type { SavedStatus } from "../gen/SavedStatus.ts";
 import type { ScheduledMessage } from "../gen/ScheduledMessage.ts";
 import type { SubscribeGithubRepository } from "../gen/SubscribeGithubRepository.ts";
 import type { SudoSubmission } from "../gen/SudoSubmission.ts";
-import type { SwarmBudgetInput } from "../gen/SwarmBudgetInput.ts";
 import type { ThreadAccessMembers } from "../gen/ThreadAccessMembers.ts";
 import type { ThreadDetail } from "../gen/ThreadDetail.ts";
 import type { ThreadFilter } from "../gen/ThreadFilter.ts";
@@ -821,21 +818,6 @@ export function onWelcomeStale(listener: () => void): () => void {
 }
 
 export const actions = {
-  swarm: {
-    board: (roomId: number, signal?: AbortSignal) => runAction(swarmApi.board(roomId), signal),
-    enable: (roomId: number, enabled: boolean) => runAction(swarmApi.enable(roomId, enabled)),
-    enroll: (roomId: number, agentId: number, enrolled: boolean) =>
-      runAction(swarmApi.enroll(roomId, agentId, enrolled)),
-    work: (taskId: number, signal?: AbortSignal) => runAction(swarmApi.work(taskId), signal),
-    create: (taskId: number, input: CreateSwarmTask) => runAction(swarmApi.create(taskId, input)),
-    reopen: (taskId: number, expectedAttempt: number) =>
-      runAction(swarmApi.reopen(taskId, { expectedAttempt })),
-    replaceDependencies: (taskId: number, requiresIds: number[]) =>
-      runAction(swarmApi.replaceDependencies(taskId, { requiresIds })),
-    updateBudget: (taskId: number, budget: SwarmBudgetInput) =>
-      runAction(swarmApi.updateBudget(taskId, budget)),
-    clearHold: (taskId: number) => runAction(swarmApi.clearHold(taskId)),
-  },
   chatSounds: { listen: listenForChatSounds, play: playChatSound },
   messageChimes: { follow: followMessageChimes, view: holdChimeView },
   boards: {

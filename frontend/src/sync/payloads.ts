@@ -298,7 +298,6 @@ const workFacts = fieldsOf<WorkFacts>({
   links: arrayOf(object),
   tags: strings,
   messageCount: isInt,
-  unresolvedBlockerCount: optional(isInt),
   updatedAt: isString,
 });
 

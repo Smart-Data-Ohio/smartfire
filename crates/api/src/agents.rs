@@ -280,20 +280,14 @@ async fn show_agent(c: &mut Ctx) -> Result {
     c.json(StatusCode::OK, &profile)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum ApprovalScope {
-    Agent(i64),
-    SwarmBoard(Option<i64>),
-}
-
 /// Builds [`api::AgentApproval`]s for one viewer: their room names and their right to approve
 /// (`approvable_by`, read once per kind of action) and deny (`decidable_by`).
 pub(crate) struct ApprovalCards<'a> {
     conn: &'a Connection,
     viewer: &'a User,
     rooms: HashMap<i64, Option<String>>,
-    approvable: HashMap<(ApprovalScope, bool), bool>,
-    deniable: HashMap<ApprovalScope, bool>,
+    approvable: HashMap<(i64, bool), bool>,
+    deniable: HashMap<i64, bool>,
 }
 
 impl<'a> ApprovalCards<'a> {
@@ -334,24 +328,20 @@ impl<'a> ApprovalCards<'a> {
         now: Timestamp,
     ) -> campfire_db::Result<api::AgentApproval> {
         let admin_only = approval.github_action() || approval.fizzy_action();
-        let scope = if approval.swarm_review() {
-            ApprovalScope::SwarmBoard(approval.room_id)
-        } else {
-            ApprovalScope::Agent(approval.agent_id)
-        };
-        let approvable = match self.approvable.get(&(scope, admin_only)) {
+        let agent_id = approval.agent_id;
+        let approvable = match self.approvable.get(&(agent_id, admin_only)) {
             Some(allowed) => *allowed,
             None => {
                 let allowed = approval.approvable_by(self.conn, self.viewer)?;
-                self.approvable.insert((scope, admin_only), allowed);
+                self.approvable.insert((agent_id, admin_only), allowed);
                 allowed
             }
         };
-        let deniable = match self.deniable.get(&scope) {
+        let deniable = match self.deniable.get(&agent_id) {
             Some(allowed) => *allowed,
             None => {
                 let allowed = approval.decidable_by(self.conn, self.viewer)?;
-                self.deniable.insert(scope, allowed);
+                self.deniable.insert(agent_id, allowed);
                 allowed
             }
         };
@@ -403,9 +393,6 @@ impl<'a> ApprovalCards<'a> {
 /// The approvals page's audience: an active human administrator or the agent's owner, while the
 /// agent's user is active. Anyone else gets a 404, as in the classic app.
 fn manages_approvals(conn: &Connection, agent: &Agent, viewer: &User) -> campfire_db::Result<bool> {
-    if AgentApproval::has_reviews_for_manager(conn, agent.id, viewer.id)? {
-        return Ok(true);
-    }
     let Some(bot) = User::find_by_id(conn, agent.user_id)? else {
         return Ok(false);
     };
@@ -444,13 +431,12 @@ async fn list_approvals(c: &mut Ctx) -> Result {
             if !manages_approvals(conn, &agent, &viewer)? {
                 return Ok(None);
             }
-            let rows = AgentApproval::history_page_for_viewer(
+            let rows = AgentApproval::history_page_before(
                 conn,
                 id,
                 status.as_deref(),
                 selected_at,
                 before,
-                viewer_id,
             )?;
             Ok(Some(
                 rows.into_iter()
@@ -477,8 +463,6 @@ async fn list_approvals(c: &mut Ctx) -> Result {
         .await
         .map_err(db_error)?;
     }
-    #[cfg(feature = "test-support")]
-    crate::test_hooks::before_approval_page_snapshot(db.path(), id).await;
     let secrets = c.app().secrets.clone();
     let page = db
         .read_snapshot(move |conn| {
@@ -490,13 +474,12 @@ async fn list_approvals(c: &mut Ctx) -> Result {
             if !manages_approvals(conn, &agent, &viewer)? {
                 return Ok(None);
             }
-            let mut rows = AgentApproval::history_page_for_viewer(
+            let mut rows = AgentApproval::history_page_before(
                 conn,
                 id,
                 filter.as_deref(),
                 selected_at,
                 before,
-                viewer_id,
             )?;
             let more = rows.len() > PAGE;
             rows.truncate(PAGE);
@@ -543,21 +526,10 @@ pub(crate) fn approval_update(
     if !approval.decidable_by(snapshot, &viewer)? {
         return Ok(None);
     }
-    let agent_user_id = match Agent::find(snapshot, approval.agent_id)? {
-        Some(agent) => agent.user_id,
-        None if approval.swarm_review() => {
-            let Some(id) = approval
-                .payload
-                .as_deref()
-                .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
-                .and_then(|payload| payload["agent_user_id"].as_i64())
-            else {
-                return Ok(None);
-            };
-            id
-        }
-        None => return Ok(None),
+    let Some(agent) = Agent::find(snapshot, approval.agent_id)? else {
+        return Ok(None);
     };
+    let agent_user_id = agent.user_id;
     let card = ApprovalCards::new(snapshot, &viewer).card(&approval, agent_user_id, now)?;
     Ok(Some(api::ApprovalUpdated {
         users: dto::users(
