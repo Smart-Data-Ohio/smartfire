@@ -37,6 +37,13 @@ fn ws11_poll_payload_matrix_and_dropped_page_cursor_match_rails() {
         let check = |key:&str,since:Value,limit:Value|->crate::Result<()> {
             let mut calls=vec![];
             let mut actual=poll(tx.conn(),agent,Some(&since),Some(&limit),tx.now(),&Default::default(),|message|{calls.push(message.id);Ok(json!({"presented_message_id":message.id}))})?;
+            if let Some(events) = actual["events"].as_array_mut() {
+                for event in events {
+                    if matches!(event["event_type"].as_str(), Some("mention" | "reply" | "direct_message")) {
+                        assert_eq!(event.as_object_mut().unwrap().remove("suggested_responder"), Some(json!(false)));
+                    }
+                }
+            }
             actual["presenter_calls"]=json!(calls);
             assert_eq!(actual,gold["pages"][key],"{key}");
             Ok(())

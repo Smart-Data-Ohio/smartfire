@@ -21,7 +21,7 @@ function agentFixture(id = 9, name = "Ember"): User {
   return {
     ...userFixture(id, name),
     role: "bot",
-    agent: { agentId: id, kind: "workspace", status: "idle", suspended: false },
+    agent: { agentId: id, kind: "workspace", status: "idle", suspended: false, ownerName: null },
   };
 }
 

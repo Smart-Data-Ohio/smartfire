@@ -6,6 +6,7 @@ pub struct ServiceResult {
     pub payload: Option<Value>,
     pub error: Option<String>,
     pub status: u16,
+    pub replayed: bool,
 }
 impl ServiceResult {
     pub fn ok(payload: Value, status: u16) -> Self {
@@ -13,6 +14,15 @@ impl ServiceResult {
             payload: Some(payload),
             error: None,
             status,
+            replayed: false,
+        }
+    }
+    pub fn replayed(payload: Value) -> Self {
+        Self {
+            payload: Some(payload),
+            error: None,
+            status: 200,
+            replayed: true,
         }
     }
     pub fn fail(error: impl Into<String>, status: u16) -> Self {
@@ -20,6 +30,7 @@ impl ServiceResult {
             payload: None,
             error: Some(error.into()),
             status,
+            replayed: false,
         }
     }
     pub fn budget(payload: Value) -> Self {
@@ -27,6 +38,7 @@ impl ServiceResult {
             error: payload["error"].as_str().map(str::to_owned),
             payload: Some(payload),
             status: 429,
+            replayed: false,
         }
     }
     pub fn is_ok(&self) -> bool {
@@ -56,5 +68,6 @@ pub fn invalid(errors: crate::Errors) -> ServiceResult {
         payload: Some(json!({"errors":fields})),
         error: Some(error),
         status: 422,
+        replayed: false,
     }
 }

@@ -38,7 +38,14 @@ function agent(id: number, name: string, change: Partial<NonNullable<User["agent
   return {
     ...userFixture(id, name),
     role: "bot",
-    agent: { agentId: id, kind: "workspace", status: "idle", suspended: false, ...change },
+    agent: {
+      agentId: id,
+      kind: "workspace",
+      status: "idle",
+      suspended: false,
+      ownerName: null,
+      ...change,
+    },
   };
 }
 
@@ -131,6 +138,24 @@ describe("the agent badge", () => {
 
     rerender(<AgentBadgeFor user={userFixture(2)} />);
     expect(container.textContent).toBe("");
+  });
+
+  it("shows Agent · Owner for personal agents and Agent for workspace agents or missing owner", () => {
+    const { container, rerender } = render(
+      <AgentBadgeFor user={agent(40, "Scout", { kind: "personal", ownerName: "Riel" })} />,
+    );
+
+    expect(container.textContent).toBe("Agent · Riel (personal assistant)");
+    expect(container.querySelector(".agent-badge")?.getAttribute("title")).toBe(
+      "Personal assistant of Riel",
+    );
+
+    rerender(<AgentBadgeFor user={agent(40, "Scout", { kind: "personal", ownerName: null })} />);
+    expect(container.textContent).toBe("Agent (personal assistant)");
+
+    rerender(<AgentBadgeFor user={agent(40, "Ada", { kind: "workspace", ownerName: "Riel" })} />);
+    expect(container.textContent).toBe("Agent (workspace agent)");
+    expect(container.querySelector(".agent-badge")?.getAttribute("title")).toBe("Workspace agent");
   });
 
   it("falls back to the plain badge for a kind it doesn't know, and says Bot without an agent row", () => {

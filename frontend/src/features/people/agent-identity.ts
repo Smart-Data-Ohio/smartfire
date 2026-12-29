@@ -20,6 +20,7 @@ export type Identity =
       readonly agentKind: string;
       readonly status: string;
       readonly suspended: boolean;
+      readonly ownerName: string | null;
       readonly inactive: boolean;
     };
 
@@ -41,6 +42,7 @@ export function identityOf(user: User | undefined): Identity {
     agentKind: user.agent.kind,
     status: user.agent.status,
     suspended: user.agent.suspended,
+    ownerName: user.agent.ownerName,
     inactive,
   };
 }

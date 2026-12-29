@@ -24,7 +24,9 @@ async fn agent_attachments_bot_bytes() {
     group(true).await;
 }
 
-fn stored_files(root: &std::path::Path) -> std::collections::BTreeSet<std::path::PathBuf> {
+pub(super) fn stored_files(
+    root: &std::path::Path,
+) -> std::collections::BTreeSet<std::path::PathBuf> {
     let mut files = std::collections::BTreeSet::new();
     for entry in std::fs::read_dir(root).unwrap() {
         let entry = entry.unwrap();
@@ -36,7 +38,7 @@ fn stored_files(root: &std::path::Path) -> std::collections::BTreeSet<std::path:
     }
     files
 }
-async fn row_counts(app: &super::presenters::test_support::TestApp) -> Vec<i64> {
+pub(super) async fn row_counts(app: &super::presenters::test_support::TestApp) -> Vec<i64> {
     app.db()
         .read(|conn| {
             [

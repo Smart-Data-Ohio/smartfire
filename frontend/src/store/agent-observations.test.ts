@@ -104,7 +104,7 @@ describe("agent badge observations with cached revision-bearing status", () => {
   const bot = (status: AgentStatus, suspended: boolean): User => ({
     ...userFixture(40),
     role: "bot",
-    agent: { agentId: 40, kind: "workspace", status, suspended },
+    agent: { agentId: 40, kind: "workspace", status, suspended, ownerName: null },
   });
 
   function directory(at: number) {

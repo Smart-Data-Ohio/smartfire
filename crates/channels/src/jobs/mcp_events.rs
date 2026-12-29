@@ -75,8 +75,8 @@ pub async fn post_with_network(app: &App, job: DeliveryJob, net: &Network) -> an
         presenter.cache_base_url=Some(tx.env().default_url_origin.clone());
         presenter.current_user_id=Some(campfire_db::Agent::find(tx.conn(),s.agent_id)?.expect("live agent").user_id);
         presenter.use_viewer_zone(presenter.current_user_id.expect("agent viewer"))?;
-        let Some(data)=campfire_db::models::agent_event_polling::event_payload(tx.conn(),&event,tx.now(),&access,|m|presenter.agent_message_payload(m))? else {domain::suppress(tx,&d)?;return Ok(None)};
-        if cached.as_ref().is_some_and(|body| body["data"] != data) {
+        let Some(data)=campfire_db::models::agent_event_polling::event_payload_with_rich_text(tx.conn(),&event,tx.now(),&access,tx.rich_text(),|m|presenter.agent_message_payload(m))? else {domain::suppress(tx,&d)?;return Ok(None)};
+        if cached.as_ref().is_some_and(|body| !same_event_data(&body["data"], &data)) {
             domain::suppress_access_changed(tx, &d)?;
             return Ok(None);
         }
@@ -138,4 +138,20 @@ pub async fn post_with_network(app: &App, job: DeliveryJob, net: &Network) -> an
         .write(move |tx| domain::finish(tx, &delivery, outcome))
         .await?;
     Ok(())
+}
+
+/// Ignore the advisory `suggested_responder` hint when verifying immutable delivery data on retry,
+/// so a third-party agent losing write access doesn't falsely suppress this delivery.
+fn same_event_data(cached: &serde_json::Value, fresh: &serde_json::Value) -> bool {
+    if cached == fresh {
+        return true;
+    }
+    let (Some(mut left), Some(mut right)) =
+        (cached.as_object().cloned(), fresh.as_object().cloned())
+    else {
+        return false;
+    };
+    left.remove("suggested_responder");
+    right.remove("suggested_responder");
+    left == right
 }

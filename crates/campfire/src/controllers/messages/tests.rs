@@ -729,7 +729,10 @@ async fn ws11_webhook_payloads_match_rails_bytes() {
         actual.0,
         vectors["payloads"]["agent_backed_legacy_delivery"]
     );
-    assert_eq!(actual.1, vectors["payloads"]["agent_delivery"]);
+    assert_eq!(
+        crate::controllers::presenters::test_support::without_suggested_responder(&actual.1),
+        vectors["payloads"]["agent_delivery"]
+    );
     let secrets = app.booted.app.secrets.clone();
     let now = vectors["now"].as_str().unwrap().parse().unwrap();
     let rich_text = app.db().env().rich_text.clone();

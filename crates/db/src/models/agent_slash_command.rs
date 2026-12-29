@@ -402,5 +402,6 @@ fn schema_invalid(fields: campfire_slash_schema::FieldErrors) -> ServiceResult {
         payload: Some(json!({"errors":fields})),
         error: Some("Invalid option schema".into()),
         status: 422,
+        replayed: false,
     }
 }

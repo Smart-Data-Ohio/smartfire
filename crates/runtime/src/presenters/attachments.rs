@@ -43,6 +43,15 @@ impl Upload {
         })
     }
 
+    /// The checksum the file's blob gets once staged.
+    pub async fn checksum(&self) -> Result<String> {
+        let file = self.file.clone();
+        tokio::task::spawn_blocking(move || campfire_storage::key::checksum_file(file.path()))
+            .await
+            .map_err(Error::internal)?
+            .map_err(Error::internal)
+    }
+
     /// Uploads the file to storage for a blob whose row is saved next, off the async threads.
     pub async fn stage(self, app: &App) -> Result<Staged> {
         let path = self.file.path().to_path_buf();
@@ -146,6 +155,12 @@ impl Assignment {
     }
 }
 
+/// The id a signed blob id names. The blob itself may be gone or off limits.
+pub fn signed_blob_id(app: &App, signed: &str) -> Result<i64> {
+    campfire_storage::paths::verify_signed_blob_id(&*app.storage.verifier, signed, app.clock.now())
+        .ok_or_else(|| Error::internal(anyhow::anyhow!("invalid blob signature")))
+}
+
 /// Only the scheduler may resolve a pending upload for its draft. Public attachment slots
 /// pass no scheduler, so they cannot publish a scheduled original or one of its derivatives.
 pub async fn resolve_signed_blob(
@@ -153,12 +168,7 @@ pub async fn resolve_signed_blob(
     signed: &str,
     scheduled_owner: Option<i64>,
 ) -> Result<Blob> {
-    let id = campfire_storage::paths::verify_signed_blob_id(
-        &*app.storage.verifier,
-        signed,
-        app.clock.now(),
-    )
-    .ok_or_else(|| Error::internal(anyhow::anyhow!("invalid blob signature")))?;
+    let id = signed_blob_id(app, signed)?;
     let (blob, owners, notification_sound) = app
         .db
         .read_snapshot(move |conn| {

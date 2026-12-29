@@ -5,7 +5,8 @@ server, so Claude, Cursor, Codex, and similar clients can use the workspace as
 a tool. The endpoint is `POST /agents/mcp`. Members can connect a client by URL
 and sign in with OAuth, or use an agent token as with the [REST agent API](agents.md).
 Every tool uses the same service code, capability grants, and rate limits as its
-REST counterpart. OAuth connections authenticate only at the MCP endpoint.
+REST counterpart. OAuth connections authenticate only at the MCP endpoint and the
+[agent guide](agents.md#agent-guide).
 
 ## Protocol
 
@@ -179,6 +180,7 @@ curl https://smartfire.example.com/agents/mcp \
 
 | Tool | Capability | REST equivalent |
 | ---- | ---------- | --------------- |
+| `get_guide` | the agent itself | `GET /agents/guide` |
 | `list_rooms` | member rooms with a granted capability (legacy: all), plus owner DMs with a chat ability | — |
 | `read_messages` | `read_messages` in the room | bot message listing for member rooms |
 | `post_message` | `post_messages` in the room | `POST /rooms/:id/agents/messages` |
@@ -195,6 +197,14 @@ curl https://smartfire.example.com/agents/mcp \
 | `start_stream`, `append_stream`, `finalize_stream` | `post_messages` in the room | streaming messages endpoints |
 | `set_presence` | the agent itself | `PATCH /agents/me` (`working_presence`) |
 | `add_step`, `update_step` | `post_messages` on the agent's own message | `POST /agents/steps`, `PATCH /agents/steps/:id` |
+
+`get_guide` returns the [agent guide](agents.md#agent-guide) with the workspace's guidelines.
+`initialize` and `server/discover` include the same guidelines in `instructions`, except for a
+paused agent.
+
+`post_message` and `open_dm` accept `idempotency_key`, which works as the REST
+[`Idempotency-Key`](agents.md#idempotent-posting) header does. A replay returns the original
+message. Reusing the key for anything else answers `isError` with `idempotency_conflict`.
 
 `add_step` requires the agent’s own `message_id` and a `name`. A thread reply
 uses its message ID. See [Steps](agents.md#steps) for fields and limits.
@@ -261,8 +271,8 @@ MCP Events yet and can call `poll_events`.
 `events/list` returns `mention`, `reply`, and `direct_message`. Each descriptor
 supports only webhook delivery. A reply that also mentions the agent produces
 one `reply` event. The occurrence's `data` is the same row object that REST event
-polling returns. `data.id` is the original ledger ID. Absolute payload links use
-the configured app origin.
+polling returns, including [`suggested_responder`](agents.md#suggested-responder).
+`data.id` is the original ledger ID. Absolute payload links use the configured app origin.
 
 `arguments` accepts an optional `roomIds` array of 1 to 50 distinct positive
 integers. Every listed room requires current `read_messages` access and agent

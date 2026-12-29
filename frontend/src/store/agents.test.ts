@@ -34,7 +34,7 @@ function bot(id: number, name: string, change: Partial<User> = {}): User {
   return {
     ...userFixture(id, name),
     role: "bot",
-    agent: { agentId: id, kind: "workspace", status: "idle", suspended: false },
+    agent: { agentId: id, kind: "workspace", status: "idle", suspended: false, ownerName: null },
     ...change,
   };
 }

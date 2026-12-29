@@ -171,7 +171,7 @@ pub fn profile_banners(conn: &Connection, ids: &[i64]) -> Result<HashMap<i64, Ba
 pub fn agent_badges(conn: &Connection, user_ids: &[i64]) -> Result<HashMap<i64, api::AgentBadge>> {
     Ok(ids_query(
         conn,
-        r#"SELECT "agents"."user_id", "agents"."id", "agents"."kind", "agents"."status", "agents"."suspended_at" IS NOT NULL FROM "agents" WHERE "agents"."user_id" IN ({})"#,
+        r#"SELECT "agents"."user_id", "agents"."id", "agents"."kind", "agents"."status", "agents"."suspended_at" IS NOT NULL, CASE WHEN "agents"."kind" = 'workspace' THEN NULL ELSE COALESCE("owner"."nickname", "owner"."name") END FROM "agents" LEFT JOIN "users" "owner" ON "owner"."id" = "agents"."owner_id" WHERE "agents"."user_id" IN ({})"#,
         user_ids,
         |row| {
             Ok((
@@ -181,6 +181,7 @@ pub fn agent_badges(conn: &Connection, user_ids: &[i64]) -> Result<HashMap<i64, 
                     kind: agent_kind(&row.get::<_, String>(2)?),
                     status: agent_status(&row.get::<_, String>(3)?),
                     suspended: row.get(4)?,
+                    owner_name: row.get(5)?,
                 },
             ))
         },

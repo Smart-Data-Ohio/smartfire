@@ -26,6 +26,7 @@ pub fn set(tx: &mut Tx<'_>, agent_id: i64, text: Option<&str>) -> Result<Service
                 payload: Some(json!({"errors":fields})),
                 error: Some(message),
                 status: 422,
+                replayed: false,
             })
         }
         Err(error) => Err(error),

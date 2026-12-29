@@ -37,6 +37,7 @@ const workspace: Workspace = {
   memberAgentLimit: 3,
   version: "test",
   description: "",
+  agentGuidelines: "",
   vanitySlug: null,
   vanityUrl: null,
 };

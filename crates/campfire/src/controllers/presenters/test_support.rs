@@ -931,6 +931,18 @@ pub fn spa_auth_locations(value: &mut serde_json::Value) {
     }
 }
 
+/// An agent webhook body without `suggested_responder`, which the pinned Rails payloads predate.
+pub fn without_suggested_responder(body: &str) -> String {
+    let payload: serde_json::Value = serde_json::from_str(body).unwrap();
+    let hint = payload["suggested_responder"]
+        .as_bool()
+        .expect("a boolean suggested_responder");
+    let fields = body
+        .strip_suffix(&format!(r#","suggested_responder":{hint}}}"#))
+        .expect("suggested_responder is the last field");
+    format!("{fields}}}")
+}
+
 pub fn encode(value: &str) -> String {
     percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
 }

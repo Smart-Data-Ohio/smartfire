@@ -35,6 +35,7 @@ pub async fn operation(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<
             payload: result.payload,
             error: result.error,
             status: result.status,
+            replayed: false,
         });
     }
     if op == "fizzy_card_action" {

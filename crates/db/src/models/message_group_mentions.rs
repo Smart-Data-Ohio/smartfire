@@ -293,6 +293,16 @@ pub fn reconcile(tx: &mut Tx<'_>, message: &Message, previous_source: Option<&st
     Ok(())
 }
 
+/// Whether the message mentions a group, even one that reached nobody.
+pub fn used(conn: &Connection, message: &Message) -> Result<bool> {
+    Ok(crate::sql::exists(
+        conn,
+        "SELECT 1 FROM message_group_mentions WHERE message_id=?",
+        [message.id],
+    )? || (!kinds(message.markdown_source.as_deref().unwrap_or(""))?.is_empty()
+        && enabled(conn, message.id)?))
+}
+
 /// The saved audience still in the room, as for a personal mention. For a push, only what the
 /// message was sent with: an edit adds a group mention quietly, even before the push goes out.
 pub fn recipients(conn: &Connection, message: &Message, push: bool) -> Result<Vec<User>> {

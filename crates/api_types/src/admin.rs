@@ -46,6 +46,8 @@ pub struct Workspace {
     pub version: String,
     /// Plain-text workspace description, empty when unset.
     pub description: String,
+    /// Markdown guidelines for agents, empty when unset.
+    pub agent_guidelines: String,
     /// The optional single-instance invite alias.
     pub vanity_slug: Option<String>,
     pub vanity_url: Option<String>,
@@ -66,6 +68,8 @@ pub struct UpdateWorkspace {
     pub member_agent_limit: Option<i64>,
     /// An empty string clears the description; null leaves it unchanged.
     pub description: Option<String>,
+    /// An empty string clears the agent guidelines; null leaves them unchanged.
+    pub agent_guidelines: Option<String>,
     /// An empty string removes the alias; null leaves it unchanged.
     pub vanity_slug: Option<String>,
 }

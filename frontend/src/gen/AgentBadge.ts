@@ -10,4 +10,8 @@ export type AgentBadge = { agentId: number, kind: AgentKind, status: AgentStatus
 /**
  * `agents.suspended_at` is set: the badge reads "Suspended" whatever `status` says.
  */
-suspended: boolean, };
+suspended: boolean,
+/**
+ * Display name of the owner for personal agents; `null` for workspace agents or missing owner.
+ */
+ownerName: string | null, };

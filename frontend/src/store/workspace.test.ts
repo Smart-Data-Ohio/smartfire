@@ -55,6 +55,7 @@ function workspace(extra: Partial<Workspace> = {}): Workspace {
     memberAgentLimit: 3,
     version: "2.0.0",
     description: "",
+    agentGuidelines: "",
     vanitySlug: null,
     vanityUrl: null,
     ...extra,

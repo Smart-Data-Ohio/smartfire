@@ -2,7 +2,7 @@
 use super::audit_log::{AuditLog, NewAuditLog};
 use super::{
     agent_access,
-    agent_posting::{DriveInput, PostResult},
+    agent_posting::{self, DriveInput, IdempotencyMode, PostResult},
     agent_service::ServiceResult,
 };
 use crate::broadcasts::Broadcast;
@@ -16,6 +16,7 @@ pub enum DirectMessageResult {
     Posted {
         room: Box<Room>,
         message: Box<Message>,
+        replayed: bool,
     },
     Denied(ServiceResult),
 }
@@ -41,8 +42,28 @@ pub fn open_and_post(
     tx: &mut Tx<'_>,
     agent_id: i64,
     target_id: i64,
+    attributes: NewMessage,
+    drive: DriveInput,
+    audit: &super::audit_log::Context,
+) -> Result<DirectMessageResult> {
+    open_and_post_with_mode(
+        tx,
+        agent_id,
+        target_id,
+        attributes,
+        drive,
+        IdempotencyMode::Legacy,
+        audit,
+    )
+}
+
+pub fn open_and_post_with_mode(
+    tx: &mut Tx<'_>,
+    agent_id: i64,
+    target_id: i64,
     mut attributes: NewMessage,
     drive: DriveInput,
+    mode: IdempotencyMode,
     audit: &super::audit_log::Context,
 ) -> Result<DirectMessageResult> {
     let fail =
@@ -93,6 +114,15 @@ pub fn open_and_post(
     let room = if let Some(room) = existing {
         room
     } else {
+        // The key named a message elsewhere, so this post can only conflict: don't open a DM for it.
+        if matches!(mode, IdempotencyMode::Strict { .. })
+            && agent_posting::find_strict_duplicate(tx.conn(), agent.id, None, &attributes)?
+                .is_some()
+        {
+            return Ok(DirectMessageResult::Denied(
+                agent_posting::idempotency_conflict(),
+            ));
+        }
         Room::find_or_create_direct_for(tx, &members, agent.user_id)?
     };
     if (!new_room || agent.kind == crate::AgentKind::Personal)
@@ -122,10 +152,16 @@ pub fn open_and_post(
     }
     attributes.room_id = room.id;
     attributes.thread_id = None;
-    match super::agent_posting::post_service(tx, agent.id, attributes, drive) {
+    match agent_posting::post_service_with_mode(tx, agent.id, attributes, drive, mode) {
         Ok(PostResult::Posted(message)) => Ok(DirectMessageResult::Posted {
             room: Box::new(room),
             message,
+            replayed: false,
+        }),
+        Ok(PostResult::Replayed(message)) => Ok(DirectMessageResult::Posted {
+            room: Box::new(room),
+            message,
+            replayed: true,
         }),
         Ok(PostResult::Denied(denial)) => Ok(DirectMessageResult::Denied(denial)),
         Err(crate::Error::RecordNotFound(_)) => Ok(fail("Reply target not found", 404)),

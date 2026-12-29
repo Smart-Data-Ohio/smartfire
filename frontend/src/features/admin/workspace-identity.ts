@@ -1,5 +1,7 @@
 export const DESCRIPTION_MAX_CHARS = 300;
 
+export const AGENT_GUIDELINES_MAX_CHARS = 16_000;
+
 const RESERVED_SLUGS = new Set([
   "app",
   "api",
@@ -58,6 +60,23 @@ export function descriptionError(value: string): string | undefined {
   if (/[<>]/u.test(description) || control) {
     return "Must be plain text without HTML or control characters.";
   }
+
+  return undefined;
+}
+
+export function agentGuidelinesError(value: string): string | undefined {
+  const guidelines = value.trim();
+
+  if ([...guidelines].length > AGENT_GUIDELINES_MAX_CHARS) {
+    return "Must be 16,000 characters or fewer.";
+  }
+
+  const control = [...guidelines].some(
+    (character) =>
+      /\p{Cc}/u.test(character) && character !== "\n" && character !== "\r" && character !== "\t",
+  );
+
+  if (control) return "Must not contain control characters.";
 
   return undefined;
 }

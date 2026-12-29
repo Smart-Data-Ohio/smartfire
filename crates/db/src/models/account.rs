@@ -31,10 +31,14 @@ pub struct AccountSettings {
 /// The longest workspace name, in characters.
 pub const NAME_LIMIT: usize = 100;
 
+/// The longest workspace agent guidelines document, in characters.
+pub const AGENT_GUIDELINES_MAX_CHARS: usize = 16_000;
+
 const RESTRICT_ROOM_CREATION: &str = "restrict_room_creation_to_administrators";
 const UPLOAD_LIMIT: &str = "upload_limit_bytes";
 const STAGE_AUDIENCE_BUDGET: &str = "stage_audience_budget";
 const DESCRIPTION: &str = "description";
+const AGENT_GUIDELINES: &str = "agent_guidelines";
 const VANITY_SLUG: &str = "vanity_slug";
 /// The welcome card and server guide (U1, U4): a JSON object the API layer validates and reads.
 const WELCOME: &str = "welcome";
@@ -131,6 +135,20 @@ pub fn validate_description(value: &str) -> Result<&str> {
     Ok(value)
 }
 
+pub fn validate_agent_guidelines(value: &str) -> Result<&str> {
+    let value = value.trim();
+    if value.chars().count() > AGENT_GUIDELINES_MAX_CHARS {
+        return Err(Error::Other("must be 16,000 characters or fewer".into()));
+    }
+    if value
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\r' && c != '\t')
+    {
+        return Err(Error::Other("must not contain control characters".into()));
+    }
+    Ok(value)
+}
+
 pub fn validate_vanity_slug(value: &str) -> Result<&str> {
     let value = value.trim();
     if value.is_empty() {
@@ -204,6 +222,13 @@ impl AccountSettings {
     pub fn description(&self) -> &str {
         self.data
             .get(DESCRIPTION)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    }
+
+    pub fn agent_guidelines(&self) -> &str {
+        self.data
+            .get(AGENT_GUIDELINES)
             .and_then(Value::as_str)
             .unwrap_or("")
     }
@@ -339,6 +364,15 @@ impl AccountSettings {
                         DESCRIPTION.into(),
                         Value::from(validate_description(value)?),
                     );
+                }
+                AGENT_GUIDELINES => {
+                    let trimmed = validate_agent_guidelines(value)?;
+                    if trimmed.is_empty() {
+                        self.data.remove(AGENT_GUIDELINES);
+                    } else {
+                        self.data
+                            .insert(AGENT_GUIDELINES.into(), Value::from(trimmed));
+                    }
                 }
                 VANITY_SLUG => {
                     self.data.insert(

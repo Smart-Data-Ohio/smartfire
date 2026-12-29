@@ -784,6 +784,8 @@ mod agent_polls_tests;
 mod agent_reactions_tests;
 
 #[cfg(test)]
+mod agent_guide_turn_taking_tests;
+#[cfg(test)]
 mod agent_polling_tests;
 
 #[cfg(test)]
