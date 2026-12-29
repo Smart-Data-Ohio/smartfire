@@ -31,7 +31,6 @@ import { NewPostFab, PhoneBoardColumns, PhonePostCard, showingColumn } from "./b
 import { PostCard, PostRow } from "./board-rows.tsx";
 import { BoardTagStrip, BoardToolbar } from "./board-toolbar.tsx";
 import { NewPostDialog } from "./new-post-dialog.tsx";
-import { SwarmBoardTasks, useSwarmBoard } from "./swarm-board.tsx";
 import { DropSlot, useBoardDrag, withSlot } from "./use-board-drag.tsx";
 import { useBoardTagCatalog } from "./use-board-tags.ts";
 import { useLiveFlip } from "./use-live-flip.ts";
@@ -203,11 +202,6 @@ export function BoardView({ roomId }: { readonly roomId: number }) {
   const composing = pathname.endsWith("/posts/new");
   const [startStatus, setStartStatus] = useState<WorkStatus>("planned");
 
-  const { settings: swarm } = useSwarmBoard(roomId, true);
-
-  const swarmTasks =
-    swarm === null ? null : new Map(swarm.tasks.map((task) => [task.taskId, task]));
-
   const waiting = useStore((state) => boardAwaitsListing(state.boards[roomId]));
 
   useEffect(() => {
@@ -278,21 +272,19 @@ export function BoardView({ roomId }: { readonly roomId: number }) {
           }
         />
       ) : (
-        <SwarmBoardTasks value={swarmTasks}>
-          <SkeletonReveal loading={waiting} skeleton={<BoardSkeleton />}>
-            {waiting ? (
-              <div className="board-scroll" />
-            ) : query.view === "board" ? (
-              phone ? (
-                <PhoneBoardColumns {...body} />
-              ) : (
-                <BoardColumns {...body} />
-              )
+        <SkeletonReveal loading={waiting} skeleton={<BoardSkeleton />}>
+          {waiting ? (
+            <div className="board-scroll" />
+          ) : query.view === "board" ? (
+            phone ? (
+              <PhoneBoardColumns {...body} />
             ) : (
-              <BoardList {...body} />
-            )}
-          </SkeletonReveal>
-        </SwarmBoardTasks>
+              <BoardColumns {...body} />
+            )
+          ) : (
+            <BoardList {...body} />
+          )}
+        </SkeletonReveal>
       )}
       {phone ? (
         <NewPostFab

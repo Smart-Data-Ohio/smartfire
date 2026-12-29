@@ -88,19 +88,7 @@ pub(crate) async fn set_room(c: &mut Ctx) -> Result<(campfire_db::Membership, ca
 /// The JSON body as `T`; anything else is a 422.
 pub(crate) async fn body<T: DeserializeOwned>(c: &mut Ctx) -> Result<T> {
     let bytes = c.read_body(BODY_LIMIT).await;
-    decode_body(c, &bytes)
-}
-
-pub(crate) async fn body_or_default<T: DeserializeOwned + Default>(c: &mut Ctx) -> Result<T> {
-    let bytes = c.read_body(BODY_LIMIT).await;
-    if bytes.is_empty() {
-        return Ok(T::default());
-    }
-    decode_body(c, &bytes)
-}
-
-fn decode_body<T: DeserializeOwned>(c: &mut Ctx, bytes: &[u8]) -> Result<T> {
-    serde_json::from_slice(bytes).map_err(|error| {
+    serde_json::from_slice(&bytes).map_err(|error| {
         fail(
             c,
             api::ApiError::Validation {

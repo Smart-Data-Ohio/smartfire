@@ -13,7 +13,6 @@ import {
 import { useNow } from "../threads/use-now.ts";
 import { linkedLabel } from "./board-format.ts";
 import { OwnerLine, StatusChip, TagList } from "./board-parts.tsx";
-import { BoardSwarmBadge, useBoardSwarmTask } from "./swarm-board.tsx";
 import { type CardDrag, useCardDrag } from "./use-board-drag.tsx";
 
 interface PostProps {
@@ -88,7 +87,6 @@ export function PostRow({ roomId, threadId, open, activeTag }: PostProps) {
           </span>
           <span className="board-row-meta">
             <OwnerLine work={work} />
-            <BoardSwarmBadge taskId={threadId} />
             <span className="board-meta-item tabular">{replyCountLabel(work.messageCount)}</span>
             {work.links.length > 0 ? (
               <span className="board-meta-item tabular">{linkedLabel(work.links.length)}</span>
@@ -116,8 +114,7 @@ export function PostCard({ roomId, threadId, open, activeTag, drag }: CardProps)
   const unread = useUnread(threadId);
   const catalog = useCatalogTags(roomId);
   const now = useNow();
-  const managed = useBoardSwarmTask(threadId) !== undefined;
-  const { look, handle } = useCardDrag(managed ? undefined : drag, roomId, threadId);
+  const { look, handle } = useCardDrag(drag, roomId, threadId);
 
   if (thread === undefined || thread.work === null) {
     return null;
@@ -142,7 +139,6 @@ export function PostCard({ roomId, threadId, open, activeTag, drag }: CardProps)
           <span className="board-card-title">{threadTitle(thread)}</span>
         </span>
         <Lifecycle threadId={threadId} />
-        <BoardSwarmBadge taskId={threadId} />
         <TagList tags={work.tags} active={activeTag} catalog={catalog} />
         <span className="board-card-foot">
           <OwnerLine work={work} />

@@ -239,7 +239,7 @@ pub fn cap_usage(
             user_id,
         ),
         Cap::ExternalActions => (
-            "SELECT COUNT(*) FROM agent_approvals WHERE agent_id=? AND created_at BETWEEN ? AND ? AND action NOT GLOB 'swarm.*'",
+            "SELECT COUNT(*) FROM agent_approvals WHERE agent_id=? AND created_at BETWEEN ? AND ?",
             agent_id,
         ),
     };
@@ -454,24 +454,19 @@ pub fn save_service_with_preparation(
     Ok(PostResult::Posted(Box::new(message)))
 }
 
-// The caller's savepoint rolls back the message and its callbacks if talk is held.
 pub(super) fn save_talk(
     tx: &mut Tx<'_>,
     agent_id: i64,
     thread: Option<&mut ChannelThread>,
     attributes: NewMessage,
 ) -> Result<Message> {
-    let message = match thread {
+    match thread {
         Some(thread) if super::agent_access::is_owner_dm(tx.conn(), agent_id, thread.room_id)? => {
-            thread.post_owner_dm_message(tx, agent_id, attributes)?
+            thread.post_owner_dm_message(tx, agent_id, attributes)
         }
-        Some(thread) => thread.post_message(tx, attributes.creator_id, attributes)?,
-        None => Message::create(tx, attributes)?,
-    };
-    if let Some(task_id) = message.thread_id {
-        super::swarm::budgets::record_talk(tx, task_id, agent_id)?;
+        Some(thread) => thread.post_message(tx, attributes.creator_id, attributes),
+        None => Message::create(tx, attributes),
     }
-    Ok(message)
 }
 
 pub fn broadcast_stream_start(tx: &mut Tx<'_>, message: &Message) -> Result<()> {

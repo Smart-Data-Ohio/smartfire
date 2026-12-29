@@ -3,10 +3,7 @@ use super::*;
 use crate::controllers::presenters::test_support::*;
 use campfire_app::integrations::fizzy::accounts::Account;
 use campfire_db::Timestamp;
-use campfire_db::models::{
-    agent_service::ServiceResult,
-    swarm::exposures::{ExposureLog, ExposureSource},
-};
+use campfire_db::models::agent_service::ServiceResult;
 use jiff::SignedDuration;
 use jiff::tz::TimeZone;
 use rails_compat::ar_encryption::ArEncryption;
@@ -55,20 +52,10 @@ async fn fixture(name: &str) -> (TestApp, i64, i64) {
 }
 async fn call(app: &TestApp, agent: i64, fields: Value) -> ServiceResult {
     let crypto = ArEncryption::new(&app.booted.app.secrets);
-    let db = app.db();
-    match db
+    app.db()
         .write(move |tx| create(tx, &crypto, agent, fields, None, &TimeZone::UTC))
         .await
         .unwrap()
-    {
-        Ok((exposed, status)) => {
-            let committed = ExposureLog::commit_batch(db, agent, ExposureSource::Read, exposed)
-                .await
-                .unwrap();
-            ServiceResult::ok(serde_json::to_value(committed).unwrap(), status)
-        }
-        Err(denial) => denial,
-    }
 }
 async fn snapshot(app: &TestApp, agent: i64, account: i64) -> Value {
     app.db().read(move|c| {

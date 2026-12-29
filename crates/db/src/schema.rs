@@ -190,13 +190,7 @@ pub fn schema_mismatch(conn: &Connection) -> Result<SchemaMismatch> {
 /// [`schema_mismatch`] against another build's versions.
 pub fn schema_mismatch_against(conn: &Connection, expected: &[&str]) -> Result<SchemaMismatch> {
     let expected: BTreeSet<&str> = expected.iter().copied().collect();
-    let present: BTreeSet<String> = if table_exists(conn, "schema_migrations")? {
-        let mut stmt = conn.prepare(r#"SELECT "version" FROM "schema_migrations""#)?;
-        stmt.query_map([], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<_>>()?
-    } else {
-        BTreeSet::new()
-    };
+    let present = applied_versions(conn)?;
     Ok(SchemaMismatch {
         missing: expected
             .iter()
@@ -209,6 +203,15 @@ pub fn schema_mismatch_against(conn: &Connection, expected: &[&str]) -> Result<S
             .cloned()
             .collect(),
     })
+}
+
+pub(crate) fn applied_versions(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {
+    if table_exists(conn, "schema_migrations")? {
+        let mut stmt = conn.prepare(r#"SELECT "version" FROM "schema_migrations""#)?;
+        stmt.query_map([], |r| r.get(0))?.collect()
+    } else {
+        Ok(BTreeSet::new())
+    }
 }
 
 fn is_empty(conn: &Connection) -> Result<bool> {
@@ -269,10 +272,9 @@ fn set_internal_metadata(conn: &Connection, key: &str, value: &str, now: Timesta
     Ok(())
 }
 
-fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
-    Ok(conn
-        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")?
-        .exists([name])?)
+fn table_exists(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+    conn.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")?
+        .exists([name])
 }
 
 /// SHA1 hex of a schema file, as Rails computes it for `schema_sha1`.

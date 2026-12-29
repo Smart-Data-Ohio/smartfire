@@ -121,8 +121,6 @@ mod agent_http_tests;
 #[cfg(test)]
 mod agent_mcp_tests;
 #[cfg(test)]
-mod agent_swarm_tests;
-#[cfg(test)]
 mod body_limit_tests;
 #[cfg(test)]
 mod mcp_event_tests;

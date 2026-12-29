@@ -1,7 +1,7 @@
 use super::*;
 use crate::models::{
-    agent_service::{ServiceResult, undisclosed_result},
-    agent_slash_command as commands,
+    agent_service::ServiceResult,
+    agent_slash_command::{self as commands, register_with_schema},
 };
 use crate::slash_commands::{self as slash, Context};
 use crate::{
@@ -28,26 +28,6 @@ fn register(
         takes_arguments,
         None,
     )
-}
-
-fn register_with_schema(
-    tx: &crate::Tx<'_>,
-    agent_id: i64,
-    room_id: i64,
-    name: &str,
-    description: Option<&str>,
-    takes_arguments: Option<bool>,
-    option_schema: Option<Value>,
-) -> crate::Result<ServiceResult> {
-    undisclosed_result(commands::register_with_schema(
-        tx,
-        agent_id,
-        room_id,
-        name,
-        description,
-        takes_arguments,
-        option_schema,
-    ))
 }
 
 fn frozen() -> TestDb {

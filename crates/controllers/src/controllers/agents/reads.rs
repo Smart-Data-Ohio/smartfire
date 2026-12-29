@@ -1,5 +1,5 @@
 //! REST/MCP readers over the shared models and owner-specific WorkPayload adapter.
-use super::{RoomPolicy, mcp::blank, room_policy, ruby_i64, text};
+use super::{mcp::blank, ruby_i64, text};
 use crate::{
     app::AppCtx,
     controllers::{messages, presenters::page::db_error},
@@ -8,25 +8,10 @@ use campfire_db::models::{
     agent_access, agent_payloads,
     agent_reading::{self, Conversation},
     agent_service::ServiceResult,
-    swarm::{
-        boards,
-        exposures::{Disclosure, Exposed},
-        items::ItemSource,
-    },
 };
 use campfire_db::{Agent, Room};
 use campfire_kit::{Ctx, Result};
 use serde_json::{Value, json};
-
-enum ReadOutcome {
-    Denied(ServiceResult),
-    Ready(Exposed<Value>),
-}
-
-enum WorkSelection {
-    Denied(ServiceResult),
-    Selected(Vec<campfire_db::ChannelThread>),
-}
 
 pub async fn operation(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<ServiceResult> {
     match op {
@@ -221,21 +206,18 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
     let [room_ids, thread_ids, before_ids, after_ids] = candidates;
     // Agents::Reading resolves the conversation and its current read grant before
     // limit conversion, then resolves each cursor inside that conversation.
-    let outcome = messages::present(c, move |p| {
+    messages::present(c, move |p| {
         let _snapshot = campfire_db::Snapshot::begin(p.conn)?;
         let room_given = args.get("room_id").is_some_and(|v| !blank(v));
         let thread_given = args.get("thread_id").is_some_and(|v| !blank(v));
         if room_given && thread_given {
-            return Ok(ReadOutcome::Denied(ServiceResult::fail(
+            return Ok(ServiceResult::fail(
                 "Pass only one of room_id, thread_id",
                 422,
-            )));
+            ));
         }
         if !room_given && !thread_given {
-            return Ok(ReadOutcome::Denied(ServiceResult::fail(
-                "room_id or thread_id is required",
-                422,
-            )));
+            return Ok(ServiceResult::fail("room_id or thread_id is required", 422));
         }
         let agent =
             Agent::find(p.conn, agent_id)?.ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
@@ -257,31 +239,19 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
                 .filter(|c| ids.contains(&c.room_id()))
                 .min_by_key(|c| c.room_id())
             else {
-                return Ok(ReadOutcome::Denied(ServiceResult::fail(
-                    "Room not found",
-                    404,
-                )));
+                return Ok(ServiceResult::fail("Room not found", 404));
             };
             selected
         } else {
             let thread = agent_reading::thread_by_ids(p.conn, &thread_ids)?;
             let Some(thread) = thread else {
-                return Ok(ReadOutcome::Denied(ServiceResult::fail(
-                    "Thread not found",
-                    404,
-                )));
+                return Ok(ServiceResult::fail("Thread not found", 404));
             };
             let Some(room) = agent_access::find_room(p.conn, &agent, thread.room_id)? else {
-                return Ok(ReadOutcome::Denied(ServiceResult::fail(
-                    "Thread not found",
-                    404,
-                )));
+                return Ok(ServiceResult::fail("Thread not found", 404));
             };
             if !agent_access::thread_readable(p.conn, &agent, &thread)? {
-                return Ok(ReadOutcome::Denied(ServiceResult::fail(
-                    "Thread not found",
-                    404,
-                )));
+                return Ok(ServiceResult::fail("Thread not found", 404));
             }
             Conversation {
                 room_id: room.id,
@@ -290,23 +260,10 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
         };
         let room_id = conversation.room_id();
         if !agent_access::capability_for_agent(p.conn, agent_id, "read_messages", Some(room_id))? {
-            return Ok(ReadOutcome::Denied(ServiceResult::fail(
+            return Ok(ServiceResult::fail(
                 "Forbidden: agent lacks read_messages capability",
                 403,
-            )));
-        }
-        let managed = boards::is_enabled(p.conn, room_id)?;
-        if managed {
-            match boards::authorize_worker(p.conn, room_id, agent_id) {
-                Ok(_) => {}
-                Err(campfire_db::Error::Swarm(error)) => {
-                    return Ok(ReadOutcome::Denied(ServiceResult::fail(
-                        error.code(),
-                        error.status(),
-                    )));
-                }
-                Err(error) => return Err(error),
-            }
+            ));
         }
         let limit = args.get("limit").filter(|value| !blank(value));
         if limit.is_some_and(|value| !value.is_string() && !value.is_number()) {
@@ -323,10 +280,7 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
             if args.get(key).is_some_and(|value| !blank(value)) {
                 anchors[i] = conversation.anchor(p.conn, &ids)?;
                 if anchors[i].is_none() {
-                    return Ok(ReadOutcome::Denied(ServiceResult::fail(
-                        "Message not found",
-                        404,
-                    )));
+                    return Ok(ServiceResult::fail("Message not found", 404));
                 }
             }
         }
@@ -336,21 +290,6 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
         let first = records.first().map(|m| m.id);
         let last = records.last().map(|m| m.id);
         let payloads = p.agent_message_payloads(&records)?;
-        let disclosures = if managed {
-            records
-                .iter()
-                .zip(payloads.iter())
-                .map(|(record, payload)| Disclosure {
-                    room_id,
-                    thread_id: record.thread_id,
-                    source_kind: ItemSource::Message,
-                    source_id: format!("read:message:{}", record.id),
-                    body: payload.to_string(),
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
         let page = json!({
             "messages": payloads,
             "before": first,
@@ -358,20 +297,15 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
             "has_more_before": before,
             "has_more_after": after,
         });
-        Ok(ReadOutcome::Ready(Exposed::new(page, disclosures)))
+        Ok(ServiceResult::ok(page, 200))
     })
-    .await?;
-    match outcome {
-        ReadOutcome::Denied(result) => Ok(result),
-        ReadOutcome::Ready(exposed) => super::commit_read_result(c, agent_id, exposed, 200).await,
-    }
+    .await
 }
 async fn work(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<ServiceResult> {
+    let op = op.to_owned();
     let single = op == "get_work";
-    let board_posts = op == "list_board_posts";
-    let board_room_id = board_posts.then(|| args.get("room_id").map_or(0, ruby_i64));
     let owned = single || op == "list_work";
-    let selection = c
+    let records = c
         .app()
         .db
         .read_snapshot(move |conn| {
@@ -380,7 +314,7 @@ async fn work(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<ServiceRe
             let threads = if single {
                 let ids = args.get("work_id").map(lookup_ids).unwrap_or_default();
                 let selected = agent_reading::visible_work_by_ids(conn, &agent, &ids, true)?;
-                let thread = match selected
+                match selected
                     .first()
                     .map(|thread| {
                         campfire_db::models::agent_work::show_work(conn, &agent, thread.id)
@@ -388,38 +322,11 @@ async fn work(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<ServiceRe
                     .transpose()?
                 {
                     Some(campfire_db::models::agent_work::Outcome::Success { payload, .. }) => {
-                        Some(payload)
+                        vec![payload]
                     }
-                    _ => None,
-                };
-                if let Some(thread) = &thread
-                    && boards::is_enabled(conn, thread.room_id)?
-                {
-                    match boards::authorize_worker(conn, thread.room_id, agent_id) {
-                        Ok(_) => {}
-                        Err(campfire_db::Error::Swarm(error)) => {
-                            return Ok(WorkSelection::Denied(ServiceResult::fail(
-                                error.code(),
-                                error.status(),
-                            )));
-                        }
-                        Err(error) => return Err(error),
-                    }
+                    _ => Vec::new(),
                 }
-                thread.into_iter().collect()
-            } else if let Some(room_id) = board_room_id {
-                if boards::is_enabled(conn, room_id)? {
-                    match boards::authorize_worker(conn, room_id, agent_id) {
-                        Ok(_) => {}
-                        Err(campfire_db::Error::Swarm(error)) => {
-                            return Ok(WorkSelection::Denied(ServiceResult::fail(
-                                error.code(),
-                                error.status(),
-                            )));
-                        }
-                        Err(error) => return Err(error),
-                    }
-                }
+            } else if op == "list_board_posts" {
                 let status = text(args.get("status")).unwrap_or_default();
                 let status = campfire_richtext::ruby::strip(&status);
                 let status = if status.is_empty() { "open" } else { status };
@@ -427,7 +334,14 @@ async fn work(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<ServiceRe
                 let owner = campfire_richtext::ruby::strip(&owner);
                 let tag = text(args.get("tag")).unwrap_or_default();
                 let tag = campfire_richtext::ruby::strip(&tag).to_lowercase();
-                agent_reading::board_posts(conn, room_id, agent.user_id, status, owner, &tag)?
+                agent_reading::board_posts(
+                    conn,
+                    args.get("room_id").map_or(0, ruby_i64),
+                    agent.user_id,
+                    status,
+                    owner,
+                    &tag,
+                )?
             } else {
                 let rooms = Room::for_user(conn, agent.user_id)?
                     .into_iter()
@@ -439,27 +353,11 @@ async fn work(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<ServiceRe
                     &rooms,
                     "read_messages",
                 )?;
-                let mut policies = std::collections::HashMap::new();
-                let mut visible_rooms = Vec::new();
-                for room in rooms {
-                    if !allowed.contains(&(agent.user_id, room)) {
-                        continue;
-                    }
-                    match room_policy(conn, &mut policies, Some(room), agent_id) {
-                        Ok(RoomPolicy::Unmanaged | RoomPolicy::ManagedAllowed) => {
-                            visible_rooms.push(room);
-                        }
-                        Ok(RoomPolicy::ManagedDenied) => {}
-                        Err(campfire_db::Error::Swarm(error)) => {
-                            return Ok(WorkSelection::Denied(ServiceResult::fail(
-                                error.code(),
-                                error.status(),
-                            )));
-                        }
-                        Err(error) => return Err(error),
-                    }
-                }
-                agent_reading::owned_work(conn, agent.user_id, &visible_rooms)?
+                let rooms = rooms
+                    .into_iter()
+                    .filter(|room| allowed.contains(&(agent.user_id, *room)))
+                    .collect::<Vec<_>>();
+                agent_reading::owned_work(conn, agent.user_id, &rooms)?
             };
             let allowed = agent_access::capabilities_for_users_in_rooms(
                 conn,
@@ -467,19 +365,13 @@ async fn work(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<ServiceRe
                 &threads.iter().map(|t| t.room_id).collect::<Vec<_>>(),
                 "read_messages",
             )?;
-            Ok(WorkSelection::Selected(
-                threads
-                    .into_iter()
-                    .filter(|thread| allowed.contains(&(agent.user_id, thread.room_id)))
-                    .collect::<Vec<_>>(),
-            ))
+            Ok(threads
+                .into_iter()
+                .filter(|thread| allowed.contains(&(agent.user_id, thread.room_id)))
+                .collect::<Vec<_>>())
         })
         .await
         .map_err(db_error)?;
-    let records = match selection {
-        WorkSelection::Denied(result) => return Ok(result),
-        WorkSelection::Selected(records) => records,
-    };
     let ids = records.iter().map(|thread| thread.id).collect();
     let access = c
         .app()
@@ -487,105 +379,33 @@ async fn work(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<ServiceRe
         .resolve_work(&c.app().db, agent_id, ids)
         .await
         .map_err(db_error)?;
-    let outcome = c
+    let payload = c
         .app()
         .db
         .read_snapshot(move |conn| {
             let agent =
                 Agent::find(conn, agent_id)?.ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
             let owner = agent.owner_id;
-            let mut current = agent_reading::visible_work_by_ids(
+            let current = agent_reading::visible_work_by_ids(
                 conn,
                 &agent,
                 &records.iter().map(|thread| thread.id).collect::<Vec<_>>(),
                 owned,
             )?;
-            let mut policies = std::collections::HashMap::new();
-            if let Some(room_id) = board_room_id {
-                if boards::is_enabled(conn, room_id)? {
-                    match boards::authorize_worker(conn, room_id, agent_id) {
-                        Ok(_) => {
-                            policies.insert(room_id, RoomPolicy::ManagedAllowed);
-                        }
-                        Err(campfire_db::Error::Swarm(error)) => {
-                            return Ok(ReadOutcome::Denied(ServiceResult::fail(
-                                error.code(),
-                                error.status(),
-                            )));
-                        }
-                        Err(error) => return Err(error),
-                    }
-                } else {
-                    policies.insert(room_id, RoomPolicy::Unmanaged);
-                }
-            } else if single {
-                let Some(thread) = current.first() else {
-                    return Ok(ReadOutcome::Denied(ServiceResult::fail(
-                        "Work not found",
-                        404,
-                    )));
-                };
-                if boards::is_enabled(conn, thread.room_id)? {
-                    match boards::authorize_worker(conn, thread.room_id, agent_id) {
-                        Ok(_) => {
-                            policies.insert(thread.room_id, RoomPolicy::ManagedAllowed);
-                        }
-                        Err(campfire_db::Error::Swarm(error)) => {
-                            return Ok(ReadOutcome::Denied(ServiceResult::fail(
-                                error.code(),
-                                error.status(),
-                            )));
-                        }
-                        Err(error) => return Err(error),
-                    }
-                } else {
-                    policies.insert(thread.room_id, RoomPolicy::Unmanaged);
-                }
-            } else {
-                let mut filtered = Vec::with_capacity(current.len());
-                for thread in current {
-                    match room_policy(conn, &mut policies, Some(thread.room_id), agent_id) {
-                        Ok(RoomPolicy::Unmanaged | RoomPolicy::ManagedAllowed) => {
-                            filtered.push(thread);
-                        }
-                        Ok(RoomPolicy::ManagedDenied) => {}
-                        Err(campfire_db::Error::Swarm(error)) => {
-                            return Ok(ReadOutcome::Denied(ServiceResult::fail(
-                                error.code(),
-                                error.status(),
-                            )));
-                        }
-                        Err(error) => return Err(error),
-                    }
-                }
-                current = filtered;
-            }
             let values = agent_payloads::work_payloads(conn, &current, owner, &access)?;
-            let mut disclosures = Vec::new();
-            for (thread, value) in current.iter().zip(values.iter()) {
-                if policies.get(&thread.room_id).copied() == Some(RoomPolicy::ManagedAllowed) {
-                    disclosures.push(Disclosure {
-                        room_id: thread.room_id,
-                        thread_id: Some(thread.id),
-                        source_kind: ItemSource::Thread,
-                        source_id: format!("work:{}", thread.id),
-                        body: value.to_string(),
-                    });
-                }
-            }
-            let payload = if single {
-                values.into_iter().next().expect("single work payload")
+            Ok(if single {
+                values.into_iter().next().unwrap_or(Value::Null)
             } else {
                 values.into()
-            };
-            Ok(ReadOutcome::Ready(Exposed::new(payload, disclosures)))
+            })
         })
         .await
         .map_err(db_error)?;
-    match outcome {
-        ReadOutcome::Denied(result) => Ok(result),
-        ReadOutcome::Ready(exposed) => super::commit_read_result(c, agent_id, exposed, 200).await,
-    }
+    Ok(if single && payload.is_null() {
+        ServiceResult::fail("Work not found", 404)
+    } else {
+        ServiceResult::ok(payload, 200)
+    })
 }
 
 #[cfg(test)]

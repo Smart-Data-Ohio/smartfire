@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::agent_service::{ServiceResult, undisclosed_result};
+use crate::models::agent_service::ServiceResult;
 use crate::models::agent_step::{self as steps, StepParentChange};
 use crate::{
     AgentGrant, AgentStep, AgentStepChanges, ChannelThread, Message, NewAgentStep, NewGrant, Room,
@@ -18,12 +18,7 @@ fn create_step(
     agent_id: i64,
     attributes: NewAgentStep,
 ) -> crate::Result<ServiceResult> {
-    undisclosed_result(steps::create_with_input_errors(
-        tx,
-        agent_id,
-        attributes,
-        Default::default(),
-    ))
+    steps::create_with_input_errors(tx, agent_id, attributes, Default::default())
 }
 
 fn update_step(
@@ -32,13 +27,7 @@ fn update_step(
     id: i64,
     changes: AgentStepChanges,
 ) -> crate::Result<ServiceResult> {
-    undisclosed_result(steps::update_with_input_errors(
-        tx,
-        agent_id,
-        id,
-        changes,
-        Default::default(),
-    ))
+    steps::update_with_input_errors(tx, agent_id, id, changes, Default::default())
 }
 
 fn setup() -> TestDb {

@@ -5,7 +5,7 @@ use super::{id, render_result, ruby_i64, text};
 use crate::app::AppCtx;
 use crate::concerns::{self, Before, agent_api};
 use crate::controllers::presenters::page::db_error;
-use campfire_db::models::{agent_access as access, agent_service::ServiceResult, swarm::boards};
+use campfire_db::models::{agent_access as access, agent_service::ServiceResult};
 use campfire_db::{Agent, Room, Tx};
 use campfire_kit::{Ctx, Error, Result, StatusCode};
 use serde_json::{Value, json};
@@ -157,15 +157,6 @@ fn preflight(
             let Some(room) = room else {
                 return Ok(fail(missing, 404));
             };
-            if matches!(op, "create_poll" | "get_poll") {
-                match boards::authorize_if_enabled(tx.conn(), room.id, agent_id) {
-                    Ok(_) => {}
-                    Err(campfire_db::Error::Swarm(error)) => {
-                        return Ok(fail(error.code(), error.status()));
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
             if op == "get_poll" {
                 let exists:bool=tx.conn().query_row("SELECT EXISTS(SELECT 1 FROM polls p JOIN messages m ON m.id=p.message_id WHERE p.id=? AND m.room_id=?)",rusqlite::params![number(&args,"poll_id"),room.id],|r|r.get(0))?;
                 if !exists {

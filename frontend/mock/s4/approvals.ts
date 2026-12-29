@@ -24,7 +24,6 @@ import type { Activity, ActivityDraft } from "../s3/activity.ts";
 import { conversationTitle } from "../s3/conversations.ts";
 import { beforeOf, oneOf } from "../s3/model.ts";
 import { APPROVALS, seededApprovalAt, seededApprovalId } from "../s3/seed.ts";
-import { canManageSwarm } from "../s6/swarm.ts";
 import { ROOM_IDS, rowTimestamp, touchedRow, USER_IDS, VIEWER_ID } from "../seed.ts";
 import {
   AGENT_IDS,
@@ -129,13 +128,7 @@ export interface Approvals {
    * An agent asks: a new pending request, with its activity item. `roomId` `null` asks outside a
    * room.
    */
-  request(
-    agentId: number,
-    action: string,
-    summary: string,
-    roomId: number | null,
-    threadId?: number,
-  ): AgentApproval;
+  request(agentId: number, action: string, summary: string, roomId: number | null): AgentApproval;
   /**
    * The inbox simulation asked (`agent_approval_request` draft): Ember's request with that summary,
    * recorded as its item.
@@ -154,7 +147,6 @@ export function createApprovals(
   activity: Activity,
   random: Random,
   paused: () => boolean,
-  decideSwarm: (roomId: number, id: number, decision: ApprovalDecision) => void,
 ): Approvals {
   let records = new Map<number, ApprovalRecord>();
   let nextId = FIRST_LIVE_APPROVAL_ID;
@@ -183,8 +175,6 @@ export function createApprovals(
 
   /** The viewer may decide: they manage the agent, and both they and its user are active. */
   const decides = (record: ApprovalRecord) => {
-    if (record.action === "swarm.review_report") return canManageSwarm(ctx, record.roomId);
-
     const row = agents.record(record.agentId);
     const user = row === null ? undefined : ctx.world().users.get(row.userId);
     const viewer = ctx.world().users.get(VIEWER_ID);
@@ -418,17 +408,16 @@ export function createApprovals(
     const user = ctx.world().users.get(row.userId);
     const viewer = ctx.world().users.get(VIEWER_ID);
 
-    if (viewer?.status !== "active" || viewer.role === "bot") throw notFound();
+    if (
+      !viewerManages(ctx, row) ||
+      user?.status !== "active" ||
+      viewer?.status !== "active" ||
+      viewer.role === "bot"
+    ) {
+      throw notFound();
+    }
 
-    const managesAgent = viewerManages(ctx, row) && user?.status === "active";
-
-    const mine = [...records.values()]
-      .filter((record) => record.agentId === agentId)
-      .filter((record) =>
-        record.action === "swarm.review_report" ? canManageSwarm(ctx, record.roomId) : managesAgent,
-      );
-
-    if (!managesAgent && mine.length === 0) throw notFound();
+    const mine = [...records.values()].filter((record) => record.agentId === agentId);
 
     const status = query.get("status");
     const filter = STATUSES.find((candidate) => candidate === status) ?? null;
@@ -502,9 +491,6 @@ export function createApprovals(
       throw sentence("base", "Decision note is too long (maximum is 200 characters)");
     }
 
-    if (record.action === "swarm.review_report" && record.roomId !== null)
-      decideSwarm(record.roomId, approvalId, decision);
-
     record.status = decision;
     record.decidedById = VIEWER_ID;
     record.decidedAt = ctx.now();
@@ -514,13 +500,7 @@ export function createApprovals(
     return present(record);
   };
 
-  const ask = (
-    agentId: number,
-    action: string,
-    summary: string,
-    roomId: number | null,
-    threadId?: number,
-  ) => {
+  const ask = (agentId: number, action: string, summary: string, roomId: number | null) => {
     const row = agentOr404(agentId);
     const now = ctx.now();
 
@@ -531,7 +511,7 @@ export function createApprovals(
       action,
       summary,
       status: "pending",
-      expiresAt: now + (action === "swarm.review_report" ? 7 * DAY : EXPIRES_AFTER_MS),
+      expiresAt: now + EXPIRES_AFTER_MS,
       createdAt: now,
       decidedById: null,
       decidedAt: null,
@@ -546,7 +526,7 @@ export function createApprovals(
         sourceType: "agent_approval",
         sourceId: record.id,
         roomId,
-        threadId: threadId ?? null,
+        threadId: null,
         messageId: null,
         eventId: null,
         creatorId: row.userId,
@@ -555,20 +535,15 @@ export function createApprovals(
         occurredAt: iso(now),
         approvalStatus: "pending",
         budgetCap: null,
-        path: threadId === undefined ? `/agents/${agentId}/approvals` : `/work/${threadId}`,
+        path: `/agents/${agentId}/approvals`,
       },
     });
 
     return { approval: present(record), item };
   };
 
-  const request = (
-    agentId: number,
-    action: string,
-    summary: string,
-    roomId: number | null,
-    threadId?: number,
-  ) => ask(agentId, action, summary, roomId, threadId).approval;
+  const request = (agentId: number, action: string, summary: string, roomId: number | null) =>
+    ask(agentId, action, summary, roomId).approval;
 
   const settle = (
     approvalId: number,
@@ -601,10 +576,7 @@ export function createApprovals(
 
     if (!paused()) {
       const pending = [...records.values()].filter(
-        (record) =>
-          record.agentId === AGENT_IDS.ember &&
-          effectiveStatus(record) === "pending" &&
-          record.action !== "swarm.review_report",
+        (record) => record.agentId === AGENT_IDS.ember && effectiveStatus(record) === "pending",
       );
 
       if (pending.length > 1 && random.int(0, 2) === 0) {

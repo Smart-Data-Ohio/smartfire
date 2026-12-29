@@ -1,16 +1,8 @@
 //! Agents::Reactions transport adapter over the shared Boost and icon APIs.
-use super::{commit_operation, reads::lookup_ids, text};
+use super::{reads::lookup_ids, text};
 use crate::app::AppCtx;
-use campfire_db::models::{
-    agent_access,
-    agent_service::ServiceResult,
-    agent_work,
-    swarm::{
-        boards,
-        exposures::{Disclosure, Exposed},
-        items::ItemSource,
-    },
-};
+use crate::controllers::presenters::page::db_error;
+use campfire_db::models::{agent_access, agent_service::ServiceResult, agent_work};
 use campfire_db::{Agent, Boost};
 use campfire_kit::{Ctx, Result};
 use serde_json::{Value, json};
@@ -30,7 +22,6 @@ pub(super) async fn operation(c: &Ctx, agent_id: i64, args: Value) -> Result<Ser
         {
             return Ok(Err(ServiceResult::fail("Message not found", 404)));
         }
-        let managed = boards::authorize_if_enabled(tx.conn(), message.room_id, agent_id)?;
         if !agent_access::capability_for_agent(tx.conn(), agent_id, "react", Some(message.room_id))? {
             return Ok(Err(ServiceResult::fail("Forbidden: agent lacks react capability", 403)));
         }
@@ -42,20 +33,14 @@ pub(super) async fn operation(c: &Ctx, agent_id: i64, args: Value) -> Result<Ser
             None => (Boost::create(tx, message.id, agent.user_id, &content)?, true),
         };
         let payload = json!({"id":boost.id,"message_id":message.id,"content":boost.content,"created":created});
-        let disclosures = managed.then(|| Disclosure::json(
-            message.room_id, message.thread_id, ItemSource::Message, format!("reaction:{}", boost.id), &payload,
-        )).into_iter().collect();
-        Ok(Ok((Exposed::new(payload, disclosures), created.then_some(message))))
-    }).await;
-    let result = match result {
-        Ok(Ok((exposed, created))) => {
-            if let Some(message) = created {
-                crate::controllers::messages::boosts::broadcast_reactions(c, &message).await?;
-            }
-            Ok(Ok((exposed, 200)))
-        }
-        Ok(Err(denial)) => Ok(Err(denial)),
-        Err(error) => Err(error),
+        Ok(Ok((payload, created.then_some(message))))
+    }).await.map_err(db_error)?;
+    let (payload, created) = match result {
+        Ok(result) => result,
+        Err(denial) => return Ok(denial),
     };
-    commit_operation(c, agent_id, result).await
+    if let Some(message) = created {
+        crate::controllers::messages::boosts::broadcast_reactions(c, &message).await?;
+    }
+    Ok(ServiceResult::ok(payload, 200))
 }

@@ -436,10 +436,10 @@ fn review_s1_completion_revocation_after_authorized_request_hides_old_events() {
             external_id: Some("before-revocation".into()),
             ..Default::default()
         };
-        assert!(matches!(
-            agent_approvals::create(tx, id("bender_agent"), request.clone(), None)?,
-            Err(denial) if denial.status == 403
-        ));
+        assert_eq!(
+            agent_approvals::create(tx, id("bender_agent"), request.clone(), None)?.status,
+            403
+        );
         let mut grant = AgentGrant::create(
             tx,
             NewGrant {
@@ -451,7 +451,7 @@ fn review_s1_completion_revocation_after_authorized_request_hides_old_events() {
             },
         )?;
         let created = agent_approvals::create(tx, id("bender_agent"), request, None)?;
-        assert!(matches!(created, Ok((_, 201))));
+        assert_eq!(created.status, 201);
         let approval_id = crate::AgentApproval::find_by_external_id(
             tx.conn(),
             id("bender_agent"),

@@ -1,11 +1,10 @@
 //! Agents::Streaming and Message::StreamTrailingBroadcastJob's domain half.
-use super::swarm::SwarmError;
 use super::{
     agent_access,
     agent_posting::{self, PostResult, PostingCheck},
     agent_service::{ServiceResult, invalid},
 };
-use crate::sql::{exists, query_all};
+use crate::sql::query_all;
 use crate::{
     Agent, ChannelThread, Error, Message, MessageChanges, NewMessage, Result, Timestamp, Tx,
 };
@@ -114,17 +113,6 @@ fn find_own(tx: &Tx<'_>, agent_id: i64, id: i64, streaming_only: bool) -> Result
             404,
         )));
     }
-    if let Err(error) =
-        super::swarm::boards::authorize_if_enabled(tx.conn(), message.room_id, agent_id)
-    {
-        return match error {
-            Error::Swarm(error) => Ok(PostResult::Denied(ServiceResult::fail(
-                error.code(),
-                error.status(),
-            ))),
-            other => Err(other),
-        };
-    }
     if !agent_access::capability_for_agent(
         tx.conn(),
         agent_id,
@@ -172,21 +160,6 @@ pub fn update(
         return Ok(PostResult::Denied(ServiceResult::fail(
             "append or markdown_source is required",
             422,
-        )));
-    }
-    if let Some(task_id) = message.thread_id
-        && exists(
-            tx.conn(),
-            "SELECT 1 FROM swarm_tasks t JOIN swarm_boards b ON b.room_id=t.board_id
-             WHERE t.thread_id=? AND t.retired_ms IS NULL AND t.hold_reason='bureaucracy'
-               AND b.enabled=1",
-            [task_id],
-        )?
-    {
-        let hold = SwarmError::BureaucracyHold;
-        return Ok(PostResult::Denied(ServiceResult::fail(
-            hold.code(),
-            hold.status(),
         )));
     }
     let source = append.map_or_else(
