@@ -50,7 +50,7 @@ fn ws11_recorder_real_output_and_read_growth_match_fresh_rails() {
                     tx,
                     &recipients,
                     &RoomSource,
-                    ActivityEventType::parse("work_update")?,
+                    ActivityEventType::parse("thread_activity")?,
                     SourceAuthorization::CallerAuthorized,
                 )
             });

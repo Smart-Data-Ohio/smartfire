@@ -174,10 +174,6 @@
       "arguments"
     ],
     "bans": [],
-    "board_sla_nudges": [],
-    "board_sla_rules": [],
-    "board_stale_digests": [],
-    "board_tag_assignments": [],
     "boosts": [],
     "calendar_meeting_caches": [
       "busy_intervals",
@@ -240,7 +236,6 @@
     "slack_workspaces": [],
     "streams": [],
     "thread_memberships": [],
-    "thread_tags": [],
     "twitter_post_references": [],
     "twitter_posts": [
       "media",
@@ -256,14 +251,6 @@
       "inbox_preferences"
     ],
     "webhooks": [],
-    "work_handoffs": [
-      "links",
-      "open_questions"
-    ],
-    "work_thread_events": [
-      "metadata"
-    ],
-    "work_thread_links": [],
     "workspace_icons": [],
     "workspace_presence_leases": [],
     "message_search_index": [],
@@ -288,10 +275,6 @@
     "audit_logs": [],
     "background_jobs": [],
     "bans": [],
-    "board_sla_nudges": [],
-    "board_sla_rules": [],
-    "board_stale_digests": [],
-    "board_tag_assignments": [],
     "boosts": [],
     "calendar_meeting_caches": [],
     "calendar_push_channels": [],
@@ -365,7 +348,6 @@
     ],
     "streams": [],
     "thread_memberships": [],
-    "thread_tags": [],
     "twitter_post_references": [],
     "twitter_posts": [],
     "two_factor_backup_codes": [],
@@ -459,9 +441,6 @@
       }
     ],
     "webhooks": [],
-    "work_handoffs": [],
-    "work_thread_events": [],
-    "work_thread_links": [],
     "workspace_icons": [],
     "workspace_presence_leases": [],
     "message_search_index": [],
@@ -845,15 +824,11 @@
     "audit_logs": [],
     "background_jobs": [],
     "bans": [],
-    "board_sla_nudges": [],
-    "board_sla_rules": [],
-    "board_stale_digests": [],
-    "board_tag_assignments": [],
     "boosts": [
       {
         "id": 1,
         "booster_id": 2,
-        "content": "\ud83d\udc4d",
+        "content": "👍",
         "created_at": "2023-11-14 22:13:25.000005",
         "message_id": 7,
         "updated_at": "2026-03-02 16:00:00"
@@ -861,7 +836,7 @@
       {
         "id": 2,
         "booster_id": 1,
-        "content": "\ud83d\udc4d",
+        "content": "👍",
         "created_at": "2023-11-14 22:13:25.000005",
         "message_id": 7,
         "updated_at": "2026-03-02 16:00:00"
@@ -889,15 +864,8 @@
         "messages_count": 2,
         "name": "Thread parent with link and https://example.org/plain.",
         "parent_message_id": 9,
-        "result_markdown": null,
-        "result_updated_at": null,
-        "result_updated_by_id": null,
         "room_id": 2,
-        "run_url": null,
-        "updated_at": "2026-03-02 16:00:00",
-        "work_owner_id": null,
-        "work_status": null,
-        "work_status_changed_at": null
+        "updated_at": "2026-03-02 16:00:00"
       }
     ],
     "dnd_allowed_users": [],
@@ -1187,7 +1155,6 @@
       {
         "id": 1,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000001",
         "created_at": "2023-11-14 22:13:40.000020",
         "creator_id": 3,
@@ -1212,7 +1179,6 @@
       {
         "id": 2,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000002",
         "created_at": "2023-11-14 22:13:31.000011",
         "creator_id": 4,
@@ -1237,7 +1203,6 @@
       {
         "id": 3,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000003",
         "created_at": "2023-11-14 22:13:30.000010",
         "creator_id": 3,
@@ -1262,7 +1227,6 @@
       {
         "id": 4,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000004",
         "created_at": "2023-11-14 22:13:29.000009",
         "creator_id": 2,
@@ -1287,7 +1251,6 @@
       {
         "id": 5,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000005",
         "created_at": "2023-11-14 22:13:27.000007",
         "creator_id": 3,
@@ -1312,7 +1275,6 @@
       {
         "id": 6,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000006",
         "created_at": "2023-11-14 22:13:26.000006",
         "creator_id": 2,
@@ -1337,7 +1299,6 @@
       {
         "id": 7,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000007",
         "created_at": "2023-11-14 22:13:25.000005",
         "creator_id": 3,
@@ -1362,7 +1323,6 @@
       {
         "id": 8,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000008",
         "created_at": "2023-11-14 22:13:24.000004",
         "creator_id": 10,
@@ -1387,7 +1347,6 @@
       {
         "id": 9,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000009",
         "created_at": "2023-11-14 22:13:22.000002",
         "creator_id": 2,
@@ -1412,7 +1371,6 @@
       {
         "id": 10,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000010",
         "created_at": "2023-11-14 22:13:21.000001",
         "creator_id": 3,
@@ -1437,7 +1395,6 @@
       {
         "id": 11,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000011",
         "created_at": "2023-11-14 22:15:01.000101",
         "creator_id": 3,
@@ -1462,7 +1419,6 @@
       {
         "id": 12,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000012",
         "created_at": "2023-11-14 22:15:02.000102",
         "creator_id": 2,
@@ -1487,7 +1443,6 @@
       {
         "id": 13,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000013",
         "created_at": "2023-11-14 22:13:50.000030",
         "creator_id": 2,
@@ -2308,7 +2263,6 @@
         "user_id": 2
       }
     ],
-    "thread_tags": [],
     "twitter_post_references": [],
     "twitter_posts": [],
     "two_factor_backup_codes": [],
@@ -2730,9 +2684,6 @@
       }
     ],
     "webhooks": [],
-    "work_handoffs": [],
-    "work_thread_events": [],
-    "work_thread_links": [],
     "workspace_icons": [],
     "workspace_presence_leases": [],
     "message_search_index": [
@@ -3067,10 +3018,6 @@
     "audit_logs": [],
     "background_jobs": [],
     "bans": [],
-    "board_sla_nudges": [],
-    "board_sla_rules": [],
-    "board_stale_digests": [],
-    "board_tag_assignments": [],
     "boosts": [],
     "calendar_meeting_caches": [],
     "calendar_push_channels": [],
@@ -3306,7 +3253,6 @@
     ],
     "streams": [],
     "thread_memberships": [],
-    "thread_tags": [],
     "twitter_post_references": [],
     "twitter_posts": [],
     "two_factor_backup_codes": [],
@@ -3441,9 +3387,6 @@
       }
     ],
     "webhooks": [],
-    "work_handoffs": [],
-    "work_thread_events": [],
-    "work_thread_links": [],
     "workspace_icons": [],
     "workspace_presence_leases": [],
     "message_search_index": [],
@@ -3843,15 +3786,11 @@
     "audit_logs": [],
     "background_jobs": [],
     "bans": [],
-    "board_sla_nudges": [],
-    "board_sla_rules": [],
-    "board_stale_digests": [],
-    "board_tag_assignments": [],
     "boosts": [
       {
         "id": 4,
         "booster_id": 2,
-        "content": "\ud83d\udc4d",
+        "content": "👍",
         "created_at": "2023-11-14 22:13:25.000005",
         "message_id": 20,
         "updated_at": "2026-03-02 16:00:00"
@@ -3859,7 +3798,7 @@
       {
         "id": 5,
         "booster_id": 1,
-        "content": "\ud83d\udc4d",
+        "content": "👍",
         "created_at": "2023-11-14 22:13:25.000005",
         "message_id": 20,
         "updated_at": "2026-03-02 16:00:00"
@@ -3887,15 +3826,8 @@
         "messages_count": 2,
         "name": "Thread parent with link and https://example.org/plain.",
         "parent_message_id": 22,
-        "result_markdown": null,
-        "result_updated_at": null,
-        "result_updated_by_id": null,
         "room_id": 5,
-        "run_url": null,
-        "updated_at": "2026-03-02 16:00:00",
-        "work_owner_id": null,
-        "work_status": null,
-        "work_status_changed_at": null
+        "updated_at": "2026-03-02 16:00:00"
       }
     ],
     "dnd_allowed_users": [],
@@ -4198,7 +4130,6 @@
       {
         "id": 14,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000014",
         "created_at": "2023-11-14 22:13:40.000020",
         "creator_id": 11,
@@ -4223,7 +4154,6 @@
       {
         "id": 15,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000015",
         "created_at": "2023-11-14 22:13:31.000011",
         "creator_id": 4,
@@ -4248,7 +4178,6 @@
       {
         "id": 16,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000016",
         "created_at": "2023-11-14 22:13:30.000010",
         "creator_id": 11,
@@ -4273,7 +4202,6 @@
       {
         "id": 17,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000017",
         "created_at": "2023-11-14 22:13:29.000009",
         "creator_id": 2,
@@ -4298,7 +4226,6 @@
       {
         "id": 18,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000018",
         "created_at": "2023-11-14 22:13:27.000007",
         "creator_id": 11,
@@ -4323,7 +4250,6 @@
       {
         "id": 19,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000019",
         "created_at": "2023-11-14 22:13:26.000006",
         "creator_id": 2,
@@ -4348,7 +4274,6 @@
       {
         "id": 20,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000020",
         "created_at": "2023-11-14 22:13:25.000005",
         "creator_id": 11,
@@ -4373,7 +4298,6 @@
       {
         "id": 21,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000021",
         "created_at": "2023-11-14 22:13:24.000004",
         "creator_id": 17,
@@ -4398,7 +4322,6 @@
       {
         "id": 22,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000022",
         "created_at": "2023-11-14 22:13:22.000002",
         "creator_id": 2,
@@ -4423,7 +4346,6 @@
       {
         "id": 23,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000023",
         "created_at": "2023-11-14 22:13:21.000001",
         "creator_id": 11,
@@ -4448,7 +4370,6 @@
       {
         "id": 24,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000024",
         "created_at": "2023-11-14 22:15:01.000101",
         "creator_id": 11,
@@ -4473,7 +4394,6 @@
       {
         "id": 25,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000025",
         "created_at": "2023-11-14 22:15:02.000102",
         "creator_id": 2,
@@ -4498,7 +4418,6 @@
       {
         "id": 26,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000026",
         "created_at": "2023-11-14 22:13:50.000030",
         "creator_id": 2,
@@ -5424,7 +5343,6 @@
         "user_id": 2
       }
     ],
-    "thread_tags": [],
     "twitter_post_references": [],
     "twitter_posts": [],
     "two_factor_backup_codes": [],
@@ -5846,9 +5764,6 @@
       }
     ],
     "webhooks": [],
-    "work_handoffs": [],
-    "work_thread_events": [],
-    "work_thread_links": [],
     "workspace_icons": [],
     "workspace_presence_leases": [],
     "message_search_index": [
@@ -6459,15 +6374,11 @@
     "audit_logs": [],
     "background_jobs": [],
     "bans": [],
-    "board_sla_nudges": [],
-    "board_sla_rules": [],
-    "board_stale_digests": [],
-    "board_tag_assignments": [],
     "boosts": [
       {
         "id": 1,
         "booster_id": 2,
-        "content": "\ud83d\udc4d",
+        "content": "👍",
         "created_at": "2023-11-14 22:13:25.000005",
         "message_id": 7,
         "updated_at": "2026-03-02 16:00:00"
@@ -6475,7 +6386,7 @@
       {
         "id": 2,
         "booster_id": 1,
-        "content": "\ud83d\udc4d",
+        "content": "👍",
         "created_at": "2023-11-14 22:13:25.000005",
         "message_id": 7,
         "updated_at": "2026-03-02 16:00:00"
@@ -6503,15 +6414,8 @@
         "messages_count": 2,
         "name": "Thread parent with link and https://example.org/plain.",
         "parent_message_id": 9,
-        "result_markdown": null,
-        "result_updated_at": null,
-        "result_updated_by_id": null,
         "room_id": 2,
-        "run_url": null,
-        "updated_at": "2026-03-02 16:00:00",
-        "work_owner_id": null,
-        "work_status": null,
-        "work_status_changed_at": null
+        "updated_at": "2026-03-02 16:00:00"
       }
     ],
     "dnd_allowed_users": [],
@@ -6814,7 +6718,6 @@
       {
         "id": 1,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000001",
         "created_at": "2023-11-14 22:13:40.000020",
         "creator_id": 3,
@@ -6839,7 +6742,6 @@
       {
         "id": 2,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000002",
         "created_at": "2023-11-14 22:13:31.000011",
         "creator_id": 4,
@@ -6864,7 +6766,6 @@
       {
         "id": 3,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000003",
         "created_at": "2023-11-14 22:13:30.000010",
         "creator_id": 3,
@@ -6889,7 +6790,6 @@
       {
         "id": 4,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000004",
         "created_at": "2023-11-14 22:13:29.000009",
         "creator_id": 2,
@@ -6914,7 +6814,6 @@
       {
         "id": 5,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000005",
         "created_at": "2023-11-14 22:13:27.000007",
         "creator_id": 3,
@@ -6939,7 +6838,6 @@
       {
         "id": 6,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000006",
         "created_at": "2023-11-14 22:13:26.000006",
         "creator_id": 2,
@@ -6964,7 +6862,6 @@
       {
         "id": 7,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000007",
         "created_at": "2023-11-14 22:13:25.000005",
         "creator_id": 3,
@@ -6989,7 +6886,6 @@
       {
         "id": 8,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000008",
         "created_at": "2023-11-14 22:13:24.000004",
         "creator_id": 10,
@@ -7014,7 +6910,6 @@
       {
         "id": 9,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000009",
         "created_at": "2023-11-14 22:13:22.000002",
         "creator_id": 2,
@@ -7039,7 +6934,6 @@
       {
         "id": 10,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000010",
         "created_at": "2023-11-14 22:13:21.000001",
         "creator_id": 3,
@@ -7064,7 +6958,6 @@
       {
         "id": 11,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000011",
         "created_at": "2023-11-14 22:15:01.000101",
         "creator_id": 3,
@@ -7089,7 +6982,6 @@
       {
         "id": 12,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000012",
         "created_at": "2023-11-14 22:15:02.000102",
         "creator_id": 2,
@@ -7114,7 +7006,6 @@
       {
         "id": 13,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "00000000-0000-4000-8000-000000000013",
         "created_at": "2023-11-14 22:13:50.000030",
         "creator_id": 2,
@@ -7935,7 +7826,6 @@
         "user_id": 2
       }
     ],
-    "thread_tags": [],
     "twitter_post_references": [],
     "twitter_posts": [],
     "two_factor_backup_codes": [],
@@ -8357,9 +8247,6 @@
       }
     ],
     "webhooks": [],
-    "work_handoffs": [],
-    "work_thread_events": [],
-    "work_thread_links": [],
     "workspace_icons": [],
     "workspace_presence_leases": [],
     "message_search_index": [

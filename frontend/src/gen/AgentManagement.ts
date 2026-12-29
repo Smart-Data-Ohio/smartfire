@@ -7,6 +7,6 @@ import type { AgentBudgetUsage } from "./AgentBudgetUsage";
  */
 export type AgentManagement = { activitySummary: AgentActivitySummary,
 /**
- * Messages, board posts and external actions, in that order.
+ * Messages and external actions, in that order.
  */
 budgetUsage: Array<AgentBudgetUsage>, };

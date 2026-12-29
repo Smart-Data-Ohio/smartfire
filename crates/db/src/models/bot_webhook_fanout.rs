@@ -123,22 +123,6 @@ pub(crate) fn hop_and_chain_for_message_sender(
     Ok(hop.map_or((0, None), |event| (event.hop() + 1, event.chain_id)))
 }
 
-/// Work assignments use the actor's server-authorized trigger, never request metadata.
-pub fn hop_and_chain_for_actor(
-    tx: &Tx<'_>,
-    actor_id: Option<i64>,
-) -> Result<(i64, Option<String>)> {
-    let agent: Option<i64> = query_one(
-        tx.conn(),
-        "SELECT id FROM agents WHERE user_id=?",
-        [actor_id],
-        |r| r.get(0),
-    )?;
-    let Some(agent_id) = agent else {
-        return Ok((0, None));
-    };
-    hop_and_chain_for_agent(tx, agent_id, actor_id)
-}
 fn hop_and_chain_for_agent(
     tx: &Tx<'_>,
     agent_id: i64,
@@ -146,7 +130,7 @@ fn hop_and_chain_for_agent(
 ) -> Result<(i64, Option<String>)> {
     let trigger = query_one(
         tx.conn(),
-        "SELECT * FROM agent_events WHERE agent_id = ? AND event_type IN ('mention','direct_message','reply','work_assigned','work_unassigned','work_handed_off') AND outcome IN ('pending','delivered','acknowledged') AND created_at >= ? AND (actor_id IS NULL OR actor_id != ?) ORDER BY id DESC LIMIT 1",
+        "SELECT * FROM agent_events WHERE agent_id = ? AND event_type IN ('mention','direct_message','reply') AND outcome IN ('pending','delivered','acknowledged') AND created_at >= ? AND (actor_id IS NULL OR actor_id != ?) ORDER BY id DESC LIMIT 1",
         params![agent_id, tx.now().ago(TRIGGER_WINDOW), actor_id],
         AgentEvent::from_row,
     )?;

@@ -563,13 +563,7 @@ async fn attachment_processing_full_render_event_sweep_matches_fresh_rails() {
     use campfire_db::{Event, broadcasts::Broadcast};
     let mut actuals = serde_json::Map::new();
     let mut expectations = serde_json::Map::new();
-    for kind in [
-        "notifier",
-        "digest",
-        "system_note",
-        "stage_note",
-        "thread_indicator",
-    ] {
+    for kind in ["notifier", "stage_note", "thread_indicator"] {
         let (app, _, id, blob) = setup(true).await;
         if kind == "stage_note" {
             app.db()
@@ -597,15 +591,6 @@ async fn attachment_processing_full_render_event_sweep_matches_fresh_rails() {
                             thread_id: None,
                         })
                     }
-                    "digest" | "system_note" => {
-                        if kind == "system_note" {
-                            tx.conn()
-                                .execute("UPDATE messages SET system_note=1 WHERE id=?", [id])?;
-                        }
-                        Event::broadcast(&campfire_db::models::board_automations::DigestNotes {
-                            message_ids: vec![id],
-                        })
-                    }
                     "stage_note" => {
                         Event::broadcast(&campfire_db::models::huddle_effects::StageEndedNote {
                             message_id: id,
@@ -623,7 +608,7 @@ async fn attachment_processing_full_render_event_sweep_matches_fresh_rails() {
             .await
             .unwrap();
         let expected = match kind {
-            "notifier" | "digest" => "full_append",
+            "notifier" => "full_append",
             "stage_note" => "system_note",
             _ => kind,
         };

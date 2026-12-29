@@ -5,8 +5,8 @@ use crate::models::{
     user::profile_settings,
 };
 use crate::{
-    Agent, AgentApproval, Blob, CalendarEvent, ChannelThread, Membership, NewAgent, NewApproval,
-    NewCalendarEvent, NewChannelThread, NewMessage, Room, RoomType, Session, User,
+    Agent, AgentApproval, Blob, CalendarEvent, Membership, NewAgent, NewApproval, NewCalendarEvent,
+    NewMessage, Room, RoomType, Session, User,
 };
 use rusqlite::params;
 use serde_json::Value;
@@ -52,32 +52,11 @@ fn unicode_parity_search_from_and_room_filters_use_ruby_downcase() {
 }
 
 #[test]
-fn unicode_parity_search_thread_names_and_event_text_use_ruby_downcase() {
+fn unicode_parity_search_event_text_uses_ruby_downcase() {
     let t = TestDb::new();
-    let (board, work, event) = t.write(|tx| {
-        let room = Room::create_for(tx, RoomType::Board, Some("οσ"), id("david"), &[id("david")])?;
-        let board = ChannelThread::create(
-            tx,
-            NewChannelThread {
-                room_id: room.id,
-                creator_id: id("david"),
-                name: Some("οσ".into()),
-                work_status: Some("planned".into()),
-                ..Default::default()
-            },
-        )?;
+    let event = t.write(|tx| {
         tx.conn()
             .execute("UPDATE rooms SET name='οσ' WHERE id=?", [id("designers")])?;
-        let work = ChannelThread::create(
-            tx,
-            NewChannelThread {
-                room_id: id("designers"),
-                creator_id: id("david"),
-                name: Some("οσ".into()),
-                work_status: Some("planned".into()),
-                ..Default::default()
-            },
-        )?;
         let event = CalendarEvent::create(
             tx,
             NewCalendarEvent {
@@ -90,22 +69,16 @@ fn unicode_parity_search_thread_names_and_event_text_use_ruby_downcase() {
                 ..Default::default()
             },
         )?;
-        Ok((board.id, work.id, event.id))
+        Ok(event.id)
     });
     for query in ["ΟΣ", "ΟΣ in:ΟΣ"] {
         let sections = t.read(|c| SearchQuery::parse(query).sections_for_user(c, id("david")));
-        for (kind, expected) in [
-            ("board-posts", board),
-            ("work-threads", work),
-            ("events", event),
-        ] {
-            let section = sections.iter().find(|s| s.kind == kind).unwrap();
-            assert_eq!(
-                section.records.iter().map(|r| r.id).collect::<Vec<_>>(),
-                [expected],
-                "{query} {kind}"
-            );
-        }
+        let section = sections.first().unwrap();
+        assert_eq!(
+            section.records.iter().map(|r| r.id).collect::<Vec<_>>(),
+            [event],
+            "{query}"
+        );
     }
 }
 

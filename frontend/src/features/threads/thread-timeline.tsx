@@ -1,5 +1,5 @@
 import { useLocation } from "@tanstack/react-router";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { VList, type VListHandle } from "virtua";
 import { toMillis } from "../../lib/time.ts";
 import type { MessageDTO, PendingMessage } from "../../store/model.ts";
@@ -42,28 +42,6 @@ const LIVE_WINDOW_MS = 8000;
 const MAX_AUTO_LOAD_PAGES = 2;
 
 const NO_PENDING: readonly string[] = [];
-
-/** A board post's top: its work, then the discussion rule ("No messages yet…" while empty). */
-function PostIntro({
-  intro,
-  replyCount,
-}: {
-  readonly intro: ReactNode;
-  readonly replyCount: number;
-}) {
-  return (
-    <div className="thread-parent thread-post-intro">
-      {intro}
-      <div className="thread-replies-rule">
-        <span className="thread-replies-label tabular">
-          {replyCount === 0
-            ? "No messages yet. Start the discussion below."
-            : `Discussion · ${replyCountLabel(replyCount)}`}
-        </span>
-      </div>
-    </div>
-  );
-}
 
 /** The root message on top of the thread, then the "N replies" rule. */
 function ThreadParent({
@@ -133,14 +111,8 @@ interface ThreadTimelineProps {
   readonly ready: boolean;
   /** A reply's permalink: placed in view and highlighted instead of opening at the newest. */
   readonly focusMessageId: number | null;
-  /** In place of the parent message: a board post's work (posts have no parent). */
-  readonly intro?: ReactNode;
 }
 
-/**
- * Brings in the replies before the window: under a post's work, or on top of a folded thread that
- * has loaded all it does by itself.
- */
 function EarlierReplies({
   hidden,
   onLoad,
@@ -171,7 +143,6 @@ export function ThreadTimeline({
   replyCount,
   ready,
   focusMessageId,
-  intro,
 }: ThreadTimelineProps) {
   const timeline = useStore((state) => state.threadTimelines[threadId] ?? emptyTimeline);
   const messages = useMessagesIn(timeline.ids);
@@ -202,7 +173,6 @@ export function ThreadTimeline({
 
   const today = useToday();
   const loaded = ready && timeline.status === "ready";
-  const introFirst = intro !== undefined;
 
   const navigation = useLocation({
     select: (location) => location.state.__TSR_key ?? location.href,
@@ -231,8 +201,7 @@ export function ThreadTimeline({
           messages,
           pending,
           now: today,
-          introFirst,
-          offerEarlier: introFirst || autoLoadsDone,
+          offerEarlier: autoLoadsDone,
           revealed: reveal.revealed,
           focusId: reveal.focusId,
           ignores,
@@ -278,7 +247,7 @@ export function ThreadTimeline({
     placed: loaded && placed === placement,
     cardsLoaded,
     parentId: parent?.id ?? null,
-    shifted: shift && !introFirst,
+    shifted: shift,
     onTakeControl: () => {
       readerMovedRef.current = true;
     },
@@ -289,7 +258,6 @@ export function ThreadTimeline({
     heldRef.current = heldMessages;
   });
 
-  // Place each loaded window on its permalink, a post's work, or the newest reply.
   // oxlint-disable-next-line react/exhaustive-deps -- the placement guard permits one update per loaded window
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -305,9 +273,6 @@ export function ThreadTimeline({
 
     if (focusIndex >= 0) {
       placeAnchor(focusIndex, { align: "center" });
-    } else if (intro !== undefined) {
-      // A board post opens at its work, as the classic post page does; the discussion follows.
-      placeAnchor(0, { align: "start", follow: false });
     } else {
       placeAnchor(items.length - 1, { align: "end" });
     }
@@ -360,7 +325,7 @@ export function ThreadTimeline({
 
   /** Where the window starts, while the thread may still load what comes before by itself. */
   const autoLoadsBefore =
-    hasFolded && !introFirst && !autoLoadsDone && !timeline.loadingOlder ? timeline.before : null;
+    hasFolded && !autoLoadsDone && !timeline.loadingOlder ? timeline.before : null;
 
   const autoLoadOlder = useCallback(
     (before: number) => {
@@ -430,8 +395,7 @@ export function ThreadTimeline({
 
     captureAnchor();
 
-    // A post's work leads its pane and earlier replies load on request, under it.
-    if (!introFirst && offset < PAGE_AHEAD && timeline.before !== null && !timeline.loadingOlder) {
+    if (offset < PAGE_AHEAD && timeline.before !== null && !timeline.loadingOlder) {
       // A page that folds away leaves the view as near the top as it was, and its landing scrolls
       // the list: without the reader, that would go on to the thread's start.
       if (!hasFolded || readerMovedRef.current) {
@@ -448,7 +412,7 @@ export function ThreadTimeline({
   const renderItem = (item: TimelineItem) => {
     switch (item.kind) {
       case "intro":
-        return intro === undefined ? (
+        return (
           <ThreadParent
             key={item.key}
             parent={parent}
@@ -456,8 +420,6 @@ export function ThreadTimeline({
             viewerId={viewerId}
             onNavigate={takeControl}
           />
-        ) : (
-          <PostIntro key={item.key} intro={intro} replyCount={replyCount} />
         );
       case "earlier":
         return (
@@ -530,7 +492,6 @@ export function ThreadTimeline({
   if (ready && timeline.status === "error") {
     return (
       <div className="thread-timeline" ref={containerRef}>
-        {intro}
         <PaneError
           message={REPLIES_FAILED}
           onRetry={() =>
@@ -548,8 +509,7 @@ export function ThreadTimeline({
           <VList
             ref={listRef}
             className="thread-timeline-list"
-            // Earlier replies open under a post's work, where the reader asked for them.
-            shift={shift && !introFirst}
+            shift={shift}
             bufferSize={400}
             keepMounted={keepMounted}
             onScroll={onScroll}

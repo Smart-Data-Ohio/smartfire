@@ -14,7 +14,7 @@ use crate::models::{Membership, Message, StageRole, User};
 use crate::sql::{self, CachedStatements, field, placeholders, query_all, query_one};
 use crate::time::Timestamp;
 
-/// The STI `type` column: `app/models/rooms/{open,closed,direct,voice,stage,board}.rb`.
+/// The STI `type` column: `app/models/rooms/{open,closed,direct,voice,stage}.rb`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum RoomType {
     Open,
@@ -24,8 +24,6 @@ pub enum RoomType {
     Voice,
     /// A standing stage huddle with per-member stage roles; the creator is the first host.
     Stage,
-    /// Work threads ("posts") at the top level; membership works like a closed room.
-    Board,
 }
 
 impl RoomType {
@@ -36,7 +34,6 @@ impl RoomType {
             RoomType::Direct => "Rooms::Direct",
             RoomType::Voice => "Rooms::Voice",
             RoomType::Stage => "Rooms::Stage",
-            RoomType::Board => "Rooms::Board",
         }
     }
 
@@ -47,7 +44,6 @@ impl RoomType {
             "Rooms::Direct" => Some(RoomType::Direct),
             "Rooms::Voice" => Some(RoomType::Voice),
             "Rooms::Stage" => Some(RoomType::Stage),
-            "Rooms::Board" => Some(RoomType::Board),
             _ => None,
         }
     }
@@ -243,7 +239,7 @@ impl Room {
         }
     }
 
-    /// `Room.opens` / `closeds` / `directs` / `voices` / `boards` (and `where(type:)` for stages)
+    /// `Room.opens` / `closeds` / `directs` / `voices` (and `where(type:)` for stages)
     pub fn of_type(conn: &Connection, room_type: RoomType) -> Result<Vec<Self>> {
         query_all(
             conn,
@@ -1135,7 +1131,7 @@ impl Room {
     }
 
     pub fn emailable(&self) -> bool {
-        !self.direct() && !self.board()
+        !self.direct()
     }
 
     pub fn open(&self) -> bool {
@@ -1156,10 +1152,6 @@ impl Room {
 
     pub fn stage(&self) -> bool {
         self.room_type == RoomType::Stage
-    }
-
-    pub fn board(&self) -> bool {
-        self.room_type == RoomType::Board
     }
 
     /// `deleted?`

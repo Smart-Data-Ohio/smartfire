@@ -67,7 +67,7 @@ describe("room management actions", () => {
       seed();
       const fake = yield* FakeApi;
       const detail = { ...roomDetailFixture(30), memberCount: 6, memberPreviewIds: [7, 8] };
-      const row = sidebarRowFixture(30, "New board", "board");
+      const row = sidebarRowFixture(30, "New closed", "closed");
 
       const result = {
         room: row.room,
@@ -78,18 +78,18 @@ describe("room management actions", () => {
       yield* fake.reply("POST /rooms", result);
       yield* fake.reply("PATCH /rooms/30", result);
       yield* rooms.create({
-        type: "board",
-        clientRoomId: "board-1",
-        name: "New board",
+        type: "closed",
+        clientRoomId: "closed-1",
+        name: "New closed",
         iconName: null,
         userIds: [7, 8],
       });
-      yield* rooms.update(30, { type: "board", iconName: null, userIds: [7, 8] });
+      yield* rooms.update(30, { type: "closed", iconName: null, userIds: [7, 8] });
 
-      expect(store.getState().sidebar.rows[30]?.room.kind).toBe("board");
+      expect(store.getState().sidebar.rows[30]?.room.kind).toBe("closed");
       expect(store.getState().rooms[30]?.detail?.memberCount).toBe(6);
       expect((yield* fake.requests).at(-1)?.body).toEqual({
-        type: "board",
+        type: "closed",
         iconName: null,
         userIds: [7, 8],
       });

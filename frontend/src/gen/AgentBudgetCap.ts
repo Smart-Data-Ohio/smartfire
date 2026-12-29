@@ -3,4 +3,4 @@
 /**
  * The daily cap an agent budget notice is about (`agent_budget_notices.cap`).
  */
-export type AgentBudgetCap = "messages" | "board_posts" | "external_actions";
+export type AgentBudgetCap = "messages" | "external_actions";

@@ -7,17 +7,17 @@ describe("S4 validation envelopes", () => {
     expect(
       invalid(
         [
-          ["work_owner", "requires work tracking"],
-          ["open_questions", "are limited to 10 per handoff"],
+          ["message_id", "is required"],
+          ["request_details", "are too long"],
         ],
-        { work_owner: "ownerId" },
+        { message_id: "messageId" },
       ).error,
     ).toEqual({
       _tag: expect.stringMatching(/^Validation$/),
-      message: "Work owner requires work tracking, Open questions are limited to 10 per handoff",
+      message: "Message id is required, Request details are too long",
       fields: {
-        ownerId: ["requires work tracking"],
-        openQuestions: ["are limited to 10 per handoff"],
+        messageId: ["is required"],
+        requestDetails: ["are too long"],
       },
     });
     expect(validation("before", "is invalid").error).toEqual({

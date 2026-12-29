@@ -1,11 +1,11 @@
-//! REST/MCP readers over the shared models and owner-specific WorkPayload adapter.
-use super::{mcp::blank, ruby_i64, text};
+//! Agent room and message readers.
+use super::{mcp::blank, ruby_i64};
 use crate::{
     app::AppCtx,
     controllers::{messages, presenters::page::db_error},
 };
 use campfire_db::models::{
-    agent_access, agent_payloads,
+    agent_access,
     agent_reading::{self, Conversation},
     agent_service::ServiceResult,
 };
@@ -54,7 +54,7 @@ pub async fn operation(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<
                         let kind = room.room_type.class_name().strip_prefix("Rooms::").unwrap();
                         let mut entry = json!({
                             "id": room.id, "name": names.get(&room.id).cloned().or(room.name.clone()), "type": kind.to_ascii_lowercase(),
-                            "board": room.board(), "direct": room.direct()
+                            "direct": room.direct()
                         });
                         if owner_ids.contains(&room.id) {
                             entry["owner_dm"] = true.into();
@@ -68,7 +68,7 @@ pub async fn operation(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<
             Ok(ServiceResult::ok(payload, 200))
         }
         "read_messages" => history(c, agent_id, args).await,
-        _ => work(c, agent_id, op, args).await,
+        _ => unreachable!("unknown agent read"),
     }
 }
 // Active Record's ArrayHandler casts each top-level candidate separately.
@@ -300,112 +300,6 @@ async fn history(c: &Ctx, agent_id: i64, args: Value) -> Result<ServiceResult> {
         Ok(ServiceResult::ok(page, 200))
     })
     .await
-}
-async fn work(c: &Ctx, agent_id: i64, op: &str, args: Value) -> Result<ServiceResult> {
-    let op = op.to_owned();
-    let single = op == "get_work";
-    let owned = single || op == "list_work";
-    let records = c
-        .app()
-        .db
-        .read_snapshot(move |conn| {
-            let agent =
-                Agent::find(conn, agent_id)?.ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
-            let threads = if single {
-                let ids = args.get("work_id").map(lookup_ids).unwrap_or_default();
-                let selected = agent_reading::visible_work_by_ids(conn, &agent, &ids, true)?;
-                match selected
-                    .first()
-                    .map(|thread| {
-                        campfire_db::models::agent_work::show_work(conn, &agent, thread.id)
-                    })
-                    .transpose()?
-                {
-                    Some(campfire_db::models::agent_work::Outcome::Success { payload, .. }) => {
-                        vec![payload]
-                    }
-                    _ => Vec::new(),
-                }
-            } else if op == "list_board_posts" {
-                let status = text(args.get("status")).unwrap_or_default();
-                let status = campfire_richtext::ruby::strip(&status);
-                let status = if status.is_empty() { "open" } else { status };
-                let owner = text(args.get("owner")).unwrap_or_default();
-                let owner = campfire_richtext::ruby::strip(&owner);
-                let tag = text(args.get("tag")).unwrap_or_default();
-                let tag = campfire_richtext::ruby::strip(&tag).to_lowercase();
-                agent_reading::board_posts(
-                    conn,
-                    args.get("room_id").map_or(0, ruby_i64),
-                    agent.user_id,
-                    status,
-                    owner,
-                    &tag,
-                )?
-            } else {
-                let rooms = Room::for_user(conn, agent.user_id)?
-                    .into_iter()
-                    .map(|r| r.id)
-                    .collect::<Vec<_>>();
-                let allowed = agent_access::capabilities_for_users_in_rooms(
-                    conn,
-                    &[agent.user_id],
-                    &rooms,
-                    "read_messages",
-                )?;
-                let rooms = rooms
-                    .into_iter()
-                    .filter(|room| allowed.contains(&(agent.user_id, *room)))
-                    .collect::<Vec<_>>();
-                agent_reading::owned_work(conn, agent.user_id, &rooms)?
-            };
-            let allowed = agent_access::capabilities_for_users_in_rooms(
-                conn,
-                &[agent.user_id],
-                &threads.iter().map(|t| t.room_id).collect::<Vec<_>>(),
-                "read_messages",
-            )?;
-            Ok(threads
-                .into_iter()
-                .filter(|thread| allowed.contains(&(agent.user_id, thread.room_id)))
-                .collect::<Vec<_>>())
-        })
-        .await
-        .map_err(db_error)?;
-    let ids = records.iter().map(|thread| thread.id).collect();
-    let access = c
-        .app()
-        .agent_repositories
-        .resolve_work(&c.app().db, agent_id, ids)
-        .await
-        .map_err(db_error)?;
-    let payload = c
-        .app()
-        .db
-        .read_snapshot(move |conn| {
-            let agent =
-                Agent::find(conn, agent_id)?.ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
-            let owner = agent.owner_id;
-            let current = agent_reading::visible_work_by_ids(
-                conn,
-                &agent,
-                &records.iter().map(|thread| thread.id).collect::<Vec<_>>(),
-                owned,
-            )?;
-            let values = agent_payloads::work_payloads(conn, &current, owner, &access)?;
-            Ok(if single {
-                values.into_iter().next().unwrap_or(Value::Null)
-            } else {
-                values.into()
-            })
-        })
-        .await
-        .map_err(db_error)?;
-    Ok(if single && payload.is_null() {
-        ServiceResult::fail("Work not found", 404)
-    } else {
-        ServiceResult::ok(payload, 200)
-    })
 }
 
 #[cfg(test)]

@@ -4,7 +4,6 @@
  */
 import type { SearchChip } from "../../gen/SearchChip.ts";
 import type { SearchSectionKind } from "../../gen/SearchSectionKind.ts";
-import type { WorkStatus } from "../../gen/WorkStatus.ts";
 import { formatTime, toMillis } from "../../lib/time.ts";
 import type { SearchResultsView } from "../../store/search-hooks.ts";
 
@@ -47,16 +46,7 @@ export function hitTime(timestamp: string, now: number): string {
   return `${hitDay(timestamp, now)} at ${formatTime(timestamp)}`;
 }
 
-export const WORK_STATUS_LABEL = {
-  planned: "Planned",
-  in_progress: "In progress",
-  blocked: "Blocked",
-  done: "Done",
-} as const satisfies Record<WorkStatus, string>;
-
 export const SECTION_TITLE = {
-  board_posts: "Board posts",
-  work_threads: "Work threads",
   events: "Events",
 } as const satisfies Record<SearchSectionKind, string>;
 

@@ -10,7 +10,6 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { meFixture, messageFixture, pageFixture, sidebarRowFixture } from "../../api/testing.ts";
 import type { Poll } from "../../gen/Poll.ts";
-import { parseBoardSearch } from "../../lib/board-search.ts";
 import { resetReaderFocusForTests } from "../../lib/reader-focus.ts";
 import type { Boot, Timeline as RoomTimeline } from "../../store/model.ts";
 import { removeMessage } from "../../store/reducers.ts";
@@ -153,7 +152,6 @@ async function renderTimelinePane(focus: number) {
     getParentRoute: () => root,
     path: "/r/$roomId",
     component: () => <TimelinePaneHost focus={focus} />,
-    validateSearch: parseBoardSearch,
     params: {
       parse: ({ roomId }) => ({ roomId: Number(roomId) }),
       stringify: ({ roomId }) => ({ roomId: String(roomId) }),

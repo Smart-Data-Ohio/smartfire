@@ -36,37 +36,18 @@ pub mod agent_service;
 pub mod agent_slash_command;
 pub mod agent_step;
 pub mod agent_streaming;
-pub mod agent_work;
-pub mod agent_work_events;
 pub mod agent_working_presence;
 pub mod audit_log;
 pub mod auth_audit;
-pub mod board_automations;
-pub mod board_sla_nudge;
-pub mod board_sla_rule;
-pub mod board_stale_digest;
-pub mod board_tag_assignment;
-pub mod message_attachment_processing;
-pub mod oauth;
-pub mod personal_agents;
-pub use board_sla_nudge::{BoardSlaNudge, NewBoardSlaNudge};
-pub use board_sla_rule::{BoardSlaRule, NewBoardSlaRule};
-pub use board_stale_digest::BoardStaleDigest;
-pub use board_tag_assignment::{BoardTagAssignment, NewBoardTagAssignment};
-pub mod work_handoff;
-pub use work_handoff::{HandoffPackage, NewWorkHandoff, WorkHandoff};
 pub mod ban;
 pub mod boost;
-pub mod bot_webhook_fanout;
-pub mod channel_thread;
-pub mod channel_webhook;
-pub mod work_thread_event;
-pub mod work_thread_link;
-pub use work_thread_link::{NewWorkThreadLink, WorkThreadLink};
 pub mod bot_avatar;
+pub mod bot_webhook_fanout;
 pub mod calendar_dispatch;
 pub mod calendar_event;
 pub mod call_moderation;
+pub mod channel_thread;
+pub mod channel_webhook;
 pub mod direct_room;
 pub mod first_run;
 pub mod forwarder;
@@ -80,9 +61,12 @@ pub mod huddle_stream_liveness;
 pub mod keyword_alert;
 pub mod membership;
 pub mod message;
+pub mod message_attachment_processing;
 pub mod message_pin;
 pub mod message_reference;
 pub mod notification_push;
+pub mod oauth;
+pub mod personal_agents;
 pub mod poll;
 pub mod push_subscription;
 pub mod rich_text_record;
@@ -100,7 +84,6 @@ pub mod stage_participation;
 pub mod stage_streams;
 pub mod stream;
 pub mod thread_membership;
-pub mod thread_tag;
 pub mod two_factor;
 pub mod user;
 pub use bot_avatar::BotAvatar;
@@ -127,8 +110,7 @@ pub use boost::Boost;
 pub use calendar_event::attendance::EventAttendance;
 pub use calendar_event::{CalendarEvent, NewCalendarEvent};
 pub use channel_thread::{
-    AgentWorkChanges, ChannelThread, NewChannelThread, ThreadPush, ThreadPushCandidate,
-    ThreadStatus,
+    ChannelThread, NewChannelThread, ThreadPush, ThreadPushCandidate, ThreadStatus,
 };
 pub use first_run::FirstRun;
 pub use keyword_alert::KeywordAlert;
@@ -149,7 +131,6 @@ pub use search::Search;
 pub use session::{NewSession, Session};
 pub use sound::Sound;
 pub use thread_membership::{ThreadInvolvement, ThreadMembership};
-pub use thread_tag::{BoardTag, BoardTagPolicy, ThreadTag};
 pub use two_factor::{
     ChallengeFailure, TwoFactorBackupCode, TwoFactorCredential, TwoFactorRememberedDevice,
     TwoFactorSetupSecret,
@@ -158,7 +139,6 @@ pub use user::{NewUser, PasswordDigest, Role, Status, User, UserChanges};
 pub use user_device::{DeviceSignIn, UserDevice};
 pub use user_status_settings::{MeetingCache, UserStatusSettings};
 pub use webhook::Webhook;
-pub use work_thread_event::WorkThreadEvent;
 
 pub mod room_delete;
 

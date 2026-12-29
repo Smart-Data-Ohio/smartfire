@@ -1368,7 +1368,6 @@ macro_rules! drop_room {
     };
 }
 drop_room!(deleted_room_drops, "deleted_at = '2026-09-29 12:00:00'");
-drop_room!(board_room_drops, "type = 'Rooms::Board'");
 drop_room!(direct_room_drops, "type = 'Rooms::Direct'");
 #[tokio::test]
 async fn html_only_mail_is_text() {

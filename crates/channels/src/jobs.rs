@@ -140,7 +140,6 @@ pub fn start(
 ) -> Runner {
     app.jobs.set_delivery(crate::queue::Delivery {
         broadcast: crate::channels::sink::deliver_on,
-        digest_notes: crate::channels::board_digests::deliver,
     });
     app.jobs.set_cable(app.cable.clone());
     app.jobs.set_app(&app);

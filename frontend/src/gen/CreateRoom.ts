@@ -13,4 +13,4 @@ userIds?: Array<number>,
 /**
  * Grant membership to every active non-personal-agent user when true.
  */
-addEveryone?: boolean, } | { "type": "closed", clientRoomId: string, name: string | null, iconName: string | null, userIds: Array<number>, } | { "type": "voice", clientRoomId: string, name: string | null, iconName: string | null, userIds: Array<number>, } | { "type": "stage", clientRoomId: string, name: string | null, iconName: string | null, userIds: Array<number>, } | { "type": "board", clientRoomId: string, name: string | null, iconName: string | null, userIds: Array<number>, };
+addEveryone?: boolean, } | { "type": "closed", clientRoomId: string, name: string | null, iconName: string | null, userIds: Array<number>, } | { "type": "voice", clientRoomId: string, name: string | null, iconName: string | null, userIds: Array<number>, } | { "type": "stage", clientRoomId: string, name: string | null, iconName: string | null, userIds: Array<number>, };

@@ -140,7 +140,7 @@ function conversationsOf(results: SearchResults, held: SearchResultList["convers
 
 /**
  * `results` without what's in a thread `removed` says the viewer lost or saw deleted: its
- * replies, its name and its rows in the board-post and work-thread sections. A search sent before
+ * replies and its name. A search sent before
  * that still lists them.
  */
 export function withoutThreads(
@@ -153,11 +153,6 @@ export function withoutThreads(
     ...results,
     messages: results.messages.filter((message) => !gone(message.threadId)),
     conversations: results.conversations.filter((name) => !gone(name.threadId)),
-    sections: results.sections.map((section) =>
-      section.kind === "events"
-        ? section
-        : { ...section, rows: section.rows.filter((row) => !gone(row.id)) },
-    ),
   };
 }
 
@@ -257,8 +252,7 @@ export function setRecentsFailed(state: SearchState): SearchState {
 
 /** The search store. Components read it through `useSearchStore(selector)`. */
 /**
- * The viewer lost access to a private thread: its replies, its name and its row in the board-post
- * and work-thread sections leave every cached query, as a fresh search wouldn't find them.
+ * Remove the replies and name of a private thread the viewer lost access to.
  */
 export function forgetThread(state: SearchState, threadId: number): SearchState {
   let changed = false;
@@ -271,18 +265,9 @@ export function forgetThread(state: SearchState, threadId: number): SearchState 
         Object.entries(list.conversations).filter(([, name]) => name.threadId !== threadId),
       );
 
-      const sections = list.sections.map((section) =>
-        section.kind === "events"
-          ? section
-          : { ...section, rows: section.rows.filter((row) => row.id !== threadId) },
-      );
-
       const same =
         messages.length === list.messages.length &&
-        Object.keys(conversations).length === Object.keys(list.conversations).length &&
-        sections.every(
-          (section, index) => section.rows.length === list.sections[index]?.rows.length,
-        );
+        Object.keys(conversations).length === Object.keys(list.conversations).length;
 
       if (same) {
         return [key, list] as const;
@@ -290,7 +275,7 @@ export function forgetThread(state: SearchState, threadId: number): SearchState 
 
       changed = true;
 
-      return [key, { ...list, messages, conversations, sections }] as const;
+      return [key, { ...list, messages, conversations }] as const;
     }),
   );
 

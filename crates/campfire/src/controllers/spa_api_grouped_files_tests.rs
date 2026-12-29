@@ -399,7 +399,7 @@ pub(super) async fn upload(b: &mut Browser<'_>, filename: &str) -> api::DirectUp
     upload
 }
 
-fn file_posts(client: &str, files: Value) -> [(String, Value); 3] {
+fn file_posts(client: &str, files: Value) -> [(String, Value); 2] {
     let mut message = files;
     message["clientMessageId"] = json!(client);
     [
@@ -410,10 +410,6 @@ fn file_posts(client: &str, files: Value) -> [(String, Value); 3] {
         (
             "/api/v1/rooms/654632876/threads".into(),
             json!({"parentMessageId": 935962057, "message": message}),
-        ),
-        (
-            "/api/v1/rooms/699448332/posts".into(),
-            json!({"name": "Files", "status": "planned", "tags": [], "message": message}),
         ),
     ]
 }
@@ -902,54 +898,39 @@ async fn grouped_files_post_read_retry_edit_and_delete() {
 }
 
 #[tokio::test]
-async fn grouped_files_are_kept_by_thread_and_board_openers() {
+async fn grouped_files_are_kept_by_thread_openers() {
     let Some(a) = app(true).await else { return };
     let mut b = a.sign_in(DAVID).await;
-    for (path, body) in [
-        (
-            "/api/v1/rooms/654632876/threads",
-            json!({"parentMessageId": 935962057, "message": {"clientMessageId": "grouped-opener"}}),
-        ),
-        (
-            "/api/v1/rooms/699448332/posts",
-            json!({"name": "Files", "status": "planned", "tags": [], "message": {"clientMessageId": "grouped-board"}}),
-        ),
-    ] {
-        let first = upload(&mut b, "first.txt").await;
-        let second = upload(&mut b, "second.txt").await;
-        let mut body = body;
-        body["message"]["attachmentSignedIds"] = json!([first.signed_id, second.signed_id]);
-        let reply = b.write(json_body(Method::POST, path, &body)).await;
-        assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
-        let thread_id = if path.ends_with("/threads") {
-            parse::<api::ThreadCreated>(&reply).detail.thread.id
-        } else {
-            parse::<api::ThreadDetail>(&reply).thread.id
-        };
-        let page: Value = parse(
-            &b.send(get(&format!("/api/v1/threads/{thread_id}/messages")))
-                .await,
-        );
-        assert_eq!(
-            page["messages"][0]["attachments"][0]["filename"],
-            "first.txt"
-        );
-        assert_eq!(
-            page["messages"][0]["attachments"][1]["filename"],
-            "second.txt"
-        );
-        let before = write_counts(&a).await;
-        let retry = b.write(json_body(Method::POST, path, &body)).await;
-        assert_eq!(retry.status, StatusCode::OK, "{}", retry.text());
-        assert_eq!(write_counts(&a).await, before);
-        a.db().read(move |conn| {
+    let (path, mut body) = file_posts("grouped-opener", json!({}))[1].clone();
+    let first = upload(&mut b, "first.txt").await;
+    let second = upload(&mut b, "second.txt").await;
+    body["message"]["attachmentSignedIds"] = json!([first.signed_id, second.signed_id]);
+    let reply = b.write(json_body(Method::POST, &path, &body)).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+    let thread_id = parse::<api::ThreadCreated>(&reply).detail.thread.id;
+    let page: Value = parse(
+        &b.send(get(&format!("/api/v1/threads/{thread_id}/messages")))
+            .await,
+    );
+    assert_eq!(
+        page["messages"][0]["attachments"][0]["filename"],
+        "first.txt"
+    );
+    assert_eq!(
+        page["messages"][0]["attachments"][1]["filename"],
+        "second.txt"
+    );
+    let before = write_counts(&a).await;
+    let retry = b.write(json_body(Method::POST, &path, &body)).await;
+    assert_eq!(retry.status, StatusCode::OK, "{}", retry.text());
+    assert_eq!(write_counts(&a).await, before);
+    a.db().read(move |conn| {
             let thread = campfire_db::ChannelThread::find(conn, thread_id)?;
             assert_eq!(thread.message_count(conn)?, 1);
             let files: i64 = conn.query_row("SELECT COUNT(*) FROM active_storage_attachments a JOIN messages m ON m.id=a.record_id WHERE a.record_type='Message' AND m.thread_id=? AND a.name='attachments'", [thread_id], |row| row.get(0))?;
             assert_eq!(files, 2);
             Ok(())
         }).await.unwrap();
-    }
 }
 
 #[tokio::test]
@@ -2247,46 +2228,44 @@ async fn file_spoilers_single_and_scheduled_files_preserve_flags_on_reorder_and_
 }
 
 #[tokio::test]
-async fn file_spoilers_thread_and_board_openers_store_the_per_file_flag() {
-    for index in 1..3 {
-        let a = app(true)
-            .await
-            .expect("restored default seed")
-            .without_job_runner()
-            .await;
-        let mut david = a.sign_in(DAVID).await;
-        let file = upload(&mut david, "opener.txt").await;
-        let (path, body) = file_posts(
-            "spoiler-opener",
-            json!({"attachmentSignedId":file.signed_id, "attachmentSpoilers":[true]}),
-        )[index]
-            .clone();
-        let reply = david.write(json_body(Method::POST, &path, &body)).await;
-        assert_eq!(
-            reply.status,
-            StatusCode::CREATED,
-            "{path}: {}",
-            reply.text()
-        );
-        a.db()
-            .read(|conn| {
-                let id = conn.query_row(
-                    "SELECT id FROM messages WHERE client_message_id='spoiler-opener'",
-                    [],
-                    |row| row.get(0),
-                )?;
-                assert!(
-                    campfire_db::Message::find(conn, id)?
-                        .attachment(conn)?
-                        .unwrap()
-                        .0
-                        .spoiler
-                );
-                Ok(())
-            })
-            .await
-            .unwrap();
-    }
+async fn file_spoilers_thread_openers_store_the_per_file_flag() {
+    let a = app(true)
+        .await
+        .expect("restored default seed")
+        .without_job_runner()
+        .await;
+    let mut david = a.sign_in(DAVID).await;
+    let file = upload(&mut david, "opener.txt").await;
+    let (path, body) = file_posts(
+        "spoiler-opener",
+        json!({"attachmentSignedId":file.signed_id, "attachmentSpoilers":[true]}),
+    )[1]
+    .clone();
+    let reply = david.write(json_body(Method::POST, &path, &body)).await;
+    assert_eq!(
+        reply.status,
+        StatusCode::CREATED,
+        "{path}: {}",
+        reply.text()
+    );
+    a.db()
+        .read(|conn| {
+            let id = conn.query_row(
+                "SELECT id FROM messages WHERE client_message_id='spoiler-opener'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert!(
+                campfire_db::Message::find(conn, id)?
+                    .attachment(conn)?
+                    .unwrap()
+                    .0
+                    .spoiler
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

@@ -24,7 +24,7 @@ store after success.
 is no still, `stillUrl` is null. Queries accept 1 to 200 characters and pages
 1 to 10000. Terms replies contain at most ten suggestions.
 
-`CreateMessage.gifSlug` also works on thread openers and board post briefs.
+`CreateMessage.gifSlug` also works on thread openers.
 It can accompany `attachmentSignedIds` within the ten-file limit. It cannot
 accompany the legacy `attachmentSignedId`. The server resolves the slug,
 downloads a rendition, and commits its blob with the message. Rejected model

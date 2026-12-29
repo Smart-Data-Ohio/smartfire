@@ -4,7 +4,6 @@
     "scoped": [
       "granted_message",
       "missing_event_room",
-      "granted_work",
       "slash"
     ],
     "first_page": [
@@ -18,26 +17,20 @@
       "blocked_message",
       "granted_message",
       "missing_event_room",
-      "granted_work",
-      "blocked_work",
       "slash"
     ],
     "overlapping": [
       "blocked_message",
       "granted_message",
       "missing_event_room",
-      "granted_work",
-      "blocked_work",
       "slash"
     ],
     "removed_membership": [
-      "blocked_message",
-      "blocked_work"
+      "blocked_message"
     ],
     "suspended": [],
     "legacy": [
-      "blocked_message",
-      "blocked_work"
+      "blocked_message"
     ]
   },
   "acks": {
@@ -76,35 +69,28 @@
       "webhook_status": "none",
       "webhook_attempts": 0
     },
-    "blocked_work_5": {
-      "status": "forbidden",
-      "error": "Forbidden: agent lacks read_messages capability",
-      "outcome": "pending",
-      "webhook_status": "none",
-      "webhook_attempts": 0
-    },
-    "suppressed_6": {
+    "suppressed_5": {
       "status": "not_found",
       "error": "Event not found",
       "outcome": "suppressed",
       "webhook_status": "none",
       "webhook_attempts": 0
     },
-    "posted_7": {
+    "posted_6": {
       "status": "not_found",
       "error": "Event not found",
       "outcome": "delivered",
       "webhook_status": "none",
       "webhook_attempts": 0
     },
-    "null_outcome_8": {
+    "null_outcome_7": {
       "status": "not_found",
       "error": "Event not found",
       "outcome": null,
       "webhook_status": "none",
       "webhook_attempts": 0
     },
-    "other_agent_9": {
+    "other_agent_8": {
       "status": "not_found",
       "error": "Event not found",
       "outcome": "pending",
@@ -118,26 +104,12 @@
       "webhook_status": "none",
       "webhook_attempts": 0
     },
-    "revoked_work": {
-      "status": "forbidden",
-      "error": "Forbidden: agent lacks read_messages capability",
-      "outcome": "pending",
-      "webhook_status": "none",
-      "webhook_attempts": 0
-    },
     "removed_message": {
       "status": "forbidden",
       "error": "Forbidden: agent lacks read_messages capability",
       "outcome": "acknowledged",
       "webhook_status": "pending",
       "webhook_attempts": 2
-    },
-    "removed_work": {
-      "status": "forbidden",
-      "error": "Forbidden: agent lacks read_messages capability",
-      "outcome": "pending",
-      "webhook_status": "none",
-      "webhook_attempts": 0
     },
     "suspended_approval": {
       "status": "forbidden",

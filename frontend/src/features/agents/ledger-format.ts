@@ -45,12 +45,6 @@ export function ledgerIcon(type: AgentLedgerEvent["eventType"]): IconName {
       return "git-pull-request";
     case "fizzy_action_completed":
       return "boards";
-    case "work_assigned":
-      return "briefcase";
-    case "work_unassigned":
-      return "briefcase";
-    case "work_handed_off":
-      return "forward";
     case "slash_command":
       return "square-slash";
     case "posted":
@@ -96,18 +90,6 @@ export function ledgerSentence(type: AgentLedgerEvent["eventType"], names: Ledge
       return `${agent} finished a GitHub action`;
     case "fizzy_action_completed":
       return `${agent} finished a Fizzy action`;
-    case "work_assigned":
-      return names.actor === null
-        ? `${agent} was assigned work`
-        : `${actor} assigned work to ${agent}`;
-    case "work_unassigned":
-      return names.actor === null
-        ? `${agent} was taken off work`
-        : `${actor} took ${agent} off work`;
-    case "work_handed_off":
-      return names.actor === null
-        ? `Work was handed off to ${agent}`
-        : `${actor} handed work off to ${agent}`;
     case "slash_command":
       return `${actor} ran a slash command for ${agent}`;
     case "posted":

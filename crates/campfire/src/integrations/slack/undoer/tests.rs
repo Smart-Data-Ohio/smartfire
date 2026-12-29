@@ -451,9 +451,6 @@ async fn slack_undo_actual_overlapping_imports_require_lifo_and_name_later_impor
     .await
     .unwrap();
 }
-/// Undo broadcasts nothing (this sink fails the write on any broadcast), so an open tab
-/// hears nothing either: not when a room it destroys takes inbox items on its messages and on
-/// its threads' work events, nor their `activity.removed`.
 #[tokio::test]
 async fn slack_undo_of_a_room_with_inbox_items_tells_no_tab() {
     let (db, _, _dir, id) = imported().await;
@@ -467,15 +464,9 @@ async fn slack_undo_of_a_room_with_inbox_items_tells_no_tab() {
                 [thread.id],
                 |r| r.get(0),
             )?;
-            let event: i64 = tx.conn().query_row(
-                "INSERT INTO work_thread_events (channel_thread_id, event_type, created_at, updated_at) VALUES (?, 'status_changed', ?, ?) RETURNING id",
-                params![thread.id, tx.now(), tx.now()],
-                |r| r.get(0),
-            )?;
             for (source_type, source_id, event_type) in [
                 ("Message", thread.parent_message_id.unwrap(), "mention"),
                 ("Message", reply, "thread_activity"),
-                ("WorkThreadEvent", event, "work_update"),
             ] {
                 tx.conn().execute(
                     "INSERT INTO activity_items (user_id, source_type, source_id, event_type, created_at, updated_at) VALUES (1, ?, ?, ?, ?, ?)",

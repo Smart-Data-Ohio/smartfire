@@ -123,20 +123,12 @@ function readyPane(threadId: number, canRename: boolean, autoArchiveAfterMinutes
           canLock: canRename,
           canUnlock: false,
           canDelete: canRename,
-          canConvertWork: false,
-          canManageWork: false,
-          canUpdateWorkStatus: false,
-          canAssignWork: false,
-          canRemoveWork: false,
         } satisfies ThreadPermissions,
-        work: null,
-        workFacts: null,
       },
     },
   });
 }
 
-/** Room 4 loaded as a room of `kind`, so the pane knows whether its threads are board posts. */
 function roomOfKind(roomId: number, kind: RoomKind): void {
   const detail = roomDetailFixture(roomId);
 
@@ -219,19 +211,6 @@ describe("ThreadPane", () => {
     expect(await screen.findByText(message)).toBeTruthy();
     expect(picker.getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByRole("dialog")).toBeTruthy();
-  });
-
-  it("offers no auto-archive change on a board post", async () => {
-    stubPane();
-    readyPane(9, true);
-    roomOfKind(4, "board");
-    const user = userEvent.setup();
-
-    await mount("/app/r/4/t/9");
-    await user.click(screen.getByRole("button", { name: "Post actions" }));
-
-    expect(screen.getByRole("menuitem", { name: /Rename post/ })).toBeTruthy();
-    expect(screen.queryByRole("menuitem", { name: /Auto-archive after/ })).toBeNull();
   });
 
   it("offers the auto-archive change on an ordinary thread", async () => {
@@ -577,8 +556,6 @@ describe("ThreadPane, private", () => {
           status: "error",
           error: THREAD_ACCESS_LOST,
           permissions: null,
-          work: null,
-          workFacts: null,
         },
       },
     });

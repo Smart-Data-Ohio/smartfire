@@ -1,5 +1,5 @@
 //! `test/models/channel_thread_messages_count_test.rb`, `message_conversations_test.rb`,
-//! `thread_tag_test.rb`, and the core `ChannelThread` rules they lean on (validations, the
+//! the core `ChannelThread` rules they lean on (validations, the
 //! lifecycle, `receive`, the stale sweep, thread memberships).
 
 use super::*;
@@ -7,7 +7,7 @@ use crate::broadcasts::Broadcast;
 use crate::models::channel_thread::{PushMessageJob, ThreadVisibility, thread_base_push};
 use crate::{
     ChannelThread, Error, Involvement, Membership, Message, NewChannelThread, NewMessage, Room,
-    RoomType, ThreadInvolvement, ThreadMembership, ThreadStatus, ThreadTag, Timeline,
+    RoomType, ThreadInvolvement, ThreadMembership, ThreadStatus, Timeline,
 };
 
 /// `TestDb::new()` with time frozen, so timestamps compare exactly.
@@ -427,60 +427,6 @@ fn thread_push_notification_opens_the_parent_room_at_the_thread_message() {
     assert!(push.subscriptions.iter().all(|s| s.user_id == id("jason")));
 }
 
-// thread_tag_test.rb
-
-fn board_post(t: &TestDb, name: &'static str) -> ChannelThread {
-    let david = id("david");
-    t.write(move |tx| {
-        let room = match Room::for_user_of_type(tx.conn(), david, RoomType::Board)?
-            .into_iter()
-            .next()
-        {
-            Some(room) => room,
-            None => Room::create_for(tx, RoomType::Board, Some("Launch"), david, &[david])?,
-        };
-        ChannelThread::create(
-            tx,
-            NewChannelThread {
-                room_id: room.id,
-                creator_id: david,
-                name: Some(name.into()),
-                work_status: Some("planned".into()),
-                ..Default::default()
-            },
-        )
-    })
-}
-
-#[test]
-fn tag_name_is_required_lowercase_and_limited_in_length() {
-    let t = frozen();
-    let post = board_post(&t, "Tagged post");
-    let errors = |name: String| t.read(|c| ThreadTag::validate(c, post.id, &name));
-    assert!(errors("".into()).on("name").contains(&"can't be blank"));
-    assert!(!errors("Needs Work!".into()).is_empty());
-    assert!(!errors("a".repeat(31)).is_empty());
-    assert!(errors("api-v2".into()).is_empty());
-}
-
-#[test]
-fn tag_names_are_unique_per_post_but_reusable_across_posts() {
-    let t = frozen();
-    let post = board_post(&t, "Tagged post");
-    t.write(move |tx| ThreadTag::create(tx, post.id, "bug"));
-    let other = board_post(&t, "Other post");
-    assert!(
-        !t.read(|c| ThreadTag::validate(c, post.id, "bug"))
-            .is_empty()
-    );
-    assert!(
-        t.read(|c| ThreadTag::validate(c, other.id, "bug"))
-            .is_empty()
-    );
-}
-
-// The core rules the tests above lean on.
-
 #[test]
 fn threads_take_a_default_name_from_the_parents_first_line() {
     let t = frozen();
@@ -496,7 +442,7 @@ fn threads_take_a_default_name_from_the_parents_first_line() {
 }
 
 #[test]
-fn threads_validate_their_room_parent_and_board_state() {
+fn threads_validate_their_room_parent() {
     let t = frozen();
     // A direct conversation takes public threads, never private ones: it's already private.
     let direct = NewChannelThread {
@@ -560,40 +506,6 @@ fn threads_validate_their_room_parent_and_board_state() {
         errors.on("auto_archive_after_minutes"),
         vec!["is not included in the list"]
     );
-
-    let david = id("david");
-    let board =
-        t.write(move |tx| Room::create_for(tx, RoomType::Board, Some("Work"), david, &[david]));
-    let untracked = NewChannelThread {
-        room_id: board.id,
-        creator_id: david,
-        name: Some("Post".into()),
-        tag_names: Some(vec!["A".into(), "b c".into(), " a ".into()]),
-        ..Default::default()
-    };
-    let Error::RecordInvalid(errors) = t
-        .try_write(move |tx| ChannelThread::create(tx, untracked))
-        .unwrap_err()
-    else {
-        panic!()
-    };
-    assert_eq!(errors.on("work_status"), vec!["must be tracked in a board"]);
-    assert_eq!(
-        errors.on("tags"),
-        vec!["use lowercase letters, digits, and hyphens"]
-    );
-
-    let tagged = NewChannelThread {
-        room_id: board.id,
-        creator_id: david,
-        name: Some("Post".into()),
-        work_status: Some("planned".into()),
-        tag_names: Some(vec!["Bug".into(), "bug".into(), " ".into(), "ui".into()]),
-        ..Default::default()
-    };
-    let post = t.write(move |tx| ChannelThread::create(tx, tagged));
-    assert_eq!(t.read(|c| post.tag_names(c)), vec!["bug", "ui"]);
-    assert_eq!(post.work_status_changed_at, Some(t.now()));
 }
 
 #[test]
@@ -601,11 +513,11 @@ fn threads_go_stale_and_the_next_thread_write_closes_them() {
     let t = frozen();
     let stale = create_thread(&t, "designers", "jz", None, Some("Quiet"));
     let busy = create_thread(&t, "designers", "jz", None, Some("Busy"));
-    assert_eq!(t.read(|c| stale.status(c, t.now())), ThreadStatus::Active);
+    assert_eq!(stale.status(t.now()), ThreadStatus::Active);
 
     t.travel(4320 * 60);
     // Reads report it closed before anything persists it.
-    assert_eq!(t.read(|c| stale.status(c, t.now())), ThreadStatus::Closed);
+    assert_eq!(stale.status(t.now()), ThreadStatus::Closed);
     assert_eq!(thread(&t, stale.id).closed_at, None);
 
     // A post to a sibling thread runs the room's sweep after commit.
@@ -616,30 +528,18 @@ fn threads_go_stale_and_the_next_thread_write_closes_them() {
 }
 
 #[test]
-fn boards_never_go_stale() {
-    let t = frozen();
-    let post = board_post(&t, "Forever");
-    t.travel(10_080 * 60 * 2);
-    assert!(!t.read(|c| post.stale(c, t.now())));
-    assert_eq!(t.write(|tx| ChannelThread::close_stale_in(tx, None)), 0);
-}
-
-#[test]
 fn posting_reopens_a_closed_thread_and_refuses_a_locked_one() {
     let t = frozen();
     let created = create_thread(&t, "designers", "jz", None, Some("Lifecycle"));
     let thread_id = created.id;
     t.write(move |tx| ChannelThread::find(tx.conn(), thread_id)?.close(tx));
-    assert_eq!(
-        t.read(|c| thread(&t, thread_id).status(c, t.now())),
-        ThreadStatus::Closed
-    );
+    assert_eq!(thread(&t, thread_id).status(t.now()), ThreadStatus::Closed);
     post_reply(&t, thread_id, "jz", "Back");
     assert_eq!(thread(&t, thread_id).closed_at, None);
 
     t.write(move |tx| ChannelThread::find(tx.conn(), thread_id)?.lock_conversation(tx));
     let locked = thread(&t, thread_id);
-    assert_eq!(t.read(|c| locked.status(c, t.now())), ThreadStatus::Locked);
+    assert_eq!(locked.status(t.now()), ThreadStatus::Locked);
     assert!(locked.closed_at.is_some());
     let attributes = NewMessage {
         markdown_source: Some("Nope".into()),
@@ -675,10 +575,7 @@ fn reopen_revives_a_stale_thread() {
     let thread_id = created.id;
     t.write(move |tx| ChannelThread::find(tx.conn(), thread_id)?.reopen(tx));
     let reopened = thread(&t, thread_id);
-    assert_eq!(
-        t.read(|c| reopened.status(c, t.now())),
-        ThreadStatus::Active
-    );
+    assert_eq!(reopened.status(t.now()), ThreadStatus::Active);
     assert_eq!(reopened.last_activity_at, t.now());
 }
 

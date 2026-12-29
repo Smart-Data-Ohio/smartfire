@@ -31,7 +31,7 @@ pub async fn show(c: &mut Ctx) -> Result {
 fn spa_settings(room_type: RoomType) -> bool {
     matches!(
         room_type,
-        RoomType::Open | RoomType::Closed | RoomType::Voice | RoomType::Stage | RoomType::Board
+        RoomType::Open | RoomType::Closed | RoomType::Voice | RoomType::Stage
     )
 }
 
@@ -58,6 +58,5 @@ fn edit_path(room: &Room) -> String {
         RoomType::Direct => campfire_routes::edit_rooms_direct(room.id),
         RoomType::Voice => campfire_routes::edit_rooms_voice(room.id),
         RoomType::Stage => campfire_routes::edit_rooms_stage(room.id),
-        RoomType::Board => campfire_routes::edit_rooms_board(room.id),
     }
 }

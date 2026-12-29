@@ -562,63 +562,6 @@ fn activity_unread_revision_tracks_saved_message_links_and_source_deletion() {
 }
 
 #[test]
-fn activity_unread_revision_tracks_work_event_and_thread_access_links() {
-    let t = frozen_db();
-    let user = id("david");
-    let (accessible, inaccessible, event) = t.write(move |tx| {
-        tx.conn().execute("DELETE FROM activity_items WHERE user_id=?", [user])?;
-        let mut threads = Vec::new();
-        for room in [id("designers"), id("bender_and_kevin")] {
-            threads.push(tx.conn().query_row(
-                "INSERT INTO channel_threads(room_id,creator_id,name,created_at,updated_at,last_activity_at) VALUES (?,?,'Revision test',?,?,?) RETURNING id",
-                rusqlite::params![room, user, tx.now(), tx.now(), tx.now()],
-                |row| row.get::<_, i64>(0),
-            )?);
-        }
-        let event = tx.conn().query_row(
-            "INSERT INTO work_thread_events(channel_thread_id,event_type,created_at,updated_at) VALUES (?,'status_changed',?,?) RETURNING id",
-            rusqlite::params![threads[0], tx.now(), tx.now()],
-            |row| row.get::<_, i64>(0),
-        )?;
-        ActivityItem::refresh_unread(tx, user, "WorkThreadEvent", event, "work_update")?;
-        Ok((threads[0], threads[1], event))
-    });
-    let before = unread_snapshot(&t, user);
-    let isolated = unread_snapshot(&t, id("jason"));
-    assert_eq!(before.count, 1);
-    t.write(move |tx| {
-        tx.conn().execute(
-            "UPDATE work_thread_events SET channel_thread_id=? WHERE id=?",
-            rusqlite::params![inaccessible, event],
-        )?;
-        Ok(())
-    });
-    let lost = unread_snapshot(&t, user);
-    assert_eq!((lost.count, lost.revision), (0, before.revision + 1));
-    t.write(move |tx| {
-        tx.conn().execute(
-            "UPDATE work_thread_events SET channel_thread_id=? WHERE id=?",
-            rusqlite::params![accessible, event],
-        )?;
-        tx.conn().execute(
-            "UPDATE channel_threads SET room_id=? WHERE id=?",
-            rusqlite::params![id("bender_and_kevin"), accessible],
-        )?;
-        Ok(())
-    });
-    let moved = unread_snapshot(&t, user);
-    assert_eq!((moved.count, moved.revision), (0, lost.revision + 2));
-    t.write(move |tx| {
-        tx.conn()
-            .execute("DELETE FROM channel_threads WHERE id=?", [accessible])?;
-        Ok(())
-    });
-    let removed = unread_snapshot(&t, user);
-    assert_eq!((removed.count, removed.revision), (0, moved.revision + 2));
-    assert_eq!(unread_snapshot(&t, id("jason")), isolated);
-}
-
-#[test]
 fn connected_mention_at_connection_cutoff_boundary_reuses_room_receive_clock() {
     use crate::rich_text::BasicRichText;
     use crate::{Config, Database, Env, Membership, Message, NewMessage, RecordingSink, fixtures};
@@ -700,7 +643,8 @@ fn connected_mention_at_connection_cutoff_boundary_reuses_room_receive_clock() {
         // Place connected_at exactly at connection_cutoff(start_sec + step_offset) so for one of
         // the iterations, `Room::receive` sees `connected_at == connection_cutoff(t_receive)` while
         // the very next `tx.now()` tick crosses past expiry.
-        let target_connected_at = Membership::connection_cutoff(Timestamp::from_second(start_sec + step));
+        let target_connected_at =
+            Membership::connection_cutoff(Timestamp::from_second(start_sec + step));
         db.write_blocking(move |tx| {
             tx.conn()
                 .execute("DELETE FROM activity_items WHERE user_id = ?", [david])?;

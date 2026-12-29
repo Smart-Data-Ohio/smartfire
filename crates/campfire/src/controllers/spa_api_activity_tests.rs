@@ -1174,6 +1174,62 @@ async fn inbox_items_leave_with_their_source_and_only_their_owner_hears() {
 }
 
 #[tokio::test]
+async fn retired_board_budget_notices_are_inaccessible_and_do_not_count_as_unread() {
+    let a = app(true).await.expect("frozen seeds required");
+    let mut kevin = a.sign_in(KEVIN).await;
+    let (_, current) = agent_sources(&a, KEVIN).await;
+    let before: api::ActivityUnreadCount =
+        parse(&kevin.send(get("/api/v1/activity/unread_count")).await);
+    let notice = a
+        .db()
+        .write(move |tx| {
+            Ok(tx.conn().query_row(
+                "INSERT INTO agent_budget_notices (agent_id, cap, day, created_at, updated_at)
+                 SELECT agent_id, 'board_posts', day, created_at, updated_at
+                 FROM agent_budget_notices WHERE id=? RETURNING id",
+                [current],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    let id = item(
+        &a,
+        KEVIN,
+        ("AgentBudgetNotice", notice),
+        "agent_budget_exceeded",
+        5,
+    )
+    .await;
+    let count: api::ActivityUnreadCount =
+        parse(&kevin.send(get("/api/v1/activity/unread_count")).await);
+    assert_eq!(count.unread_count, before.unread_count);
+    let list: api::ActivityList = parse(&kevin.send(get("/api/v1/activity?type=agents")).await);
+    assert_eq!(list.unread_count, before.unread_count);
+    assert!(!list.items.iter().any(|item| item.id == id));
+    for (method, suffix, body) in [
+        (Method::PATCH, "", json!({"action":"read"})),
+        (Method::POST, "/open", json!({})),
+    ] {
+        let path = format!("/api/v1/activity/{id}{suffix}");
+        let reply = kevin.write(json_body(method, &path, &body)).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.text());
+    }
+    let unread: bool = a
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT read_at IS NULL FROM activity_items WHERE id=?",
+                [id],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert!(unread);
+}
+
+#[tokio::test]
 async fn agent_items_show_to_their_owner_and_admins_only() {
     let Some(a) = app(true).await else { return };
     // Kevin owns the agent; Jason is an administrator; JZ is neither.
@@ -2835,85 +2891,6 @@ async fn activity_list_and_item_reads_use_single_sqlite_snapshot() {
         first.unread_revision,
         before_patch.unread_revision + 1,
         "PATCH read-back revision must not advance to a concurrent later commit"
-    );
-}
-
-#[tokio::test]
-async fn board_sla_nudge_exposes_thread_creator_id_for_ignore_filtering() {
-    let Some(a) = app(true).await else { return };
-    let mut david = a.sign_in(DAVID).await;
-    let room_id = 2_950_000_001_i64;
-    let thread_id = 2_950_000_002_i64;
-    let nudge_id = 2_950_000_003_i64;
-
-    a.db()
-        .write(move |tx| {
-            let now = tx.now();
-            tx.conn().execute_batch("DELETE FROM activity_items")?;
-            tx.conn().execute(
-                "INSERT INTO rooms (id, creator_id, name, type, created_at, updated_at) VALUES (?, ?, 'SLA Board', 'Rooms::Board', ?, ?)",
-                rusqlite::params![room_id, JASON, now, now],
-            )?;
-            tx.conn().execute(
-                "INSERT INTO memberships (room_id, user_id, involvement, created_at, updated_at) VALUES (?, ?, 'everything', ?, ?)",
-                rusqlite::params![room_id, DAVID, now, now],
-            )?;
-            tx.conn().execute(
-                "INSERT INTO channel_threads (id, room_id, creator_id, name, work_status, created_at, updated_at, last_activity_at) VALUES (?, ?, ?, 'SLA Thread', 'planned', ?, ?, ?)",
-                rusqlite::params![thread_id, room_id, JASON, now, now, now],
-            )?;
-            tx.conn().execute(
-                "INSERT INTO board_sla_nudges (id, room_id, channel_thread_id, recipient_id, work_status, stage, status_entered_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'planned', 'nudge', '2026-03-02 14:00:00', ?, ?)",
-                rusqlite::params![nudge_id, room_id, thread_id, DAVID, now, now],
-            )?;
-            tx.conn().execute(
-                "INSERT INTO activity_items (user_id, source_type, source_id, event_type, created_at, updated_at) VALUES (?, 'BoardSlaNudge', ?, 'work_sla', ?, ?)",
-                rusqlite::params![DAVID, nudge_id, now, now],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-
-    let reply = david.send(get("/api/v1/activity?status=unread")).await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    let list: api::ActivityList = parse(&reply);
-    assert_eq!(list.items.len(), 1);
-    assert_eq!(
-        list.items[0].source.source_type,
-        api::ActivitySourceType::BoardSlaNudge
-    );
-    assert_eq!(
-        list.items[0].source.creator_id,
-        Some(JASON),
-        "BoardSlaNudge wire creator_id must match SQL activity_author_sql (thread.creator_id)"
-    );
-    assert!(
-        list.users.iter().any(|user| user.id == JASON),
-        "thread creator should be included in activity users"
-    );
-
-    // Ignoring the thread creator hides the BoardSlaNudge row from GET /api/v1/activity.
-    let block = david
-        .write(json_body(
-            Method::PUT,
-            &format!("/api/v1/people/{JASON}/block"),
-            &json!({}),
-        ))
-        .await;
-    assert_eq!(block.status, StatusCode::OK, "{}", block.text());
-
-    let hidden_reply = david.send(get("/api/v1/activity?status=unread")).await;
-    assert_eq!(
-        hidden_reply.status,
-        StatusCode::OK,
-        "{}",
-        hidden_reply.text()
-    );
-    let hidden: api::ActivityList = parse(&hidden_reply);
-    assert!(
-        hidden.items.is_empty(),
-        "BoardSlaNudge from ignored thread creator must be filtered out"
     );
 }
 

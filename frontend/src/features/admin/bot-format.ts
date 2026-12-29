@@ -22,7 +22,6 @@ export interface BotForm {
   readonly runtime: string;
   readonly description: string;
   readonly dailyMessageCap: string;
-  readonly dailyBoardPostCap: string;
   readonly dailyExternalActionCap: string;
 }
 
@@ -43,7 +42,6 @@ export function botForm(bot: Bot): BotForm {
     runtime: agent?.runtime ?? "",
     description: agent?.description ?? "",
     dailyMessageCap: capText(agent?.dailyMessageCap ?? null),
-    dailyBoardPostCap: capText(agent?.dailyBoardPostCap ?? null),
     dailyExternalActionCap: capText(agent?.dailyExternalActionCap ?? null),
   };
 }
@@ -62,7 +60,6 @@ export function botChange(form: BotForm, bot: Bot) {
           runtime: form.runtime,
           description: form.description,
           dailyMessageCap: form.dailyMessageCap.trim(),
-          dailyBoardPostCap: form.dailyBoardPostCap.trim(),
           dailyExternalActionCap: form.dailyExternalActionCap.trim(),
         };
 

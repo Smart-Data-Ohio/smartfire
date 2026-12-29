@@ -8,12 +8,11 @@
  * `reconcileThreadMembership`).
  */
 import { Effect } from "effect";
-import { membershipChangedSince } from "../store/membership-changes.ts";
+import { captureThreadRead, membershipChangedSince } from "../store/membership-changes.ts";
 import type { SyncEvent } from "../store/model.ts";
 import type { State } from "../store/state.ts";
 import { mutations, store } from "../store/store.ts";
 import { removedSince } from "../store/threads.ts";
-import { captureWorkRead } from "../store/work.ts";
 import { refetchThread } from "./settle.ts";
 
 /** How many answers are asked for while changes here keep overtaking them. */
@@ -71,7 +70,7 @@ export const reconcileMembership = Effect.fn("threads.reconcileMembership")(func
 
 const askUntilPlaced = Effect.fnUntraced(function* (threadId: number) {
   for (let attempt = 1; attempt <= MAX_RECONCILE_ATTEMPTS; attempt += 1) {
-    const read = captureWorkRead(store.getState());
+    const read = captureThreadRead(store.getState());
     const detail = yield* refetchThread(threadId);
     const state = store.getState();
 

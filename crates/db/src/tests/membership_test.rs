@@ -431,7 +431,6 @@ fn app_badge_keeps_each_visible_room_kind_and_drops_left_rooms() {
         crate::RoomType::Open,
         crate::RoomType::Closed,
         crate::RoomType::Direct,
-        crate::RoomType::Board,
         crate::RoomType::Voice,
         crate::RoomType::Stage,
     ] {

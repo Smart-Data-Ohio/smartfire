@@ -5,18 +5,16 @@ The Rust tests and CI run against four committed, frozen seeds under `frozen/`: 
 (`db/production.sqlite3`), an Active Storage tree (`storage/`) and a flat `labels.json` that maps
 fixture labels to ids, cookies and other values the tests look up.
 
-They were built once by the original Rails app, from the commit in `parity/reference.sha`, so
-every row, attachment, variant and preview, cookie and encrypted column is byte-for-byte what
-Rails wrote. The Rails app has since been removed from the repository, so the seeds are never
+The original Rails app built the seeds at the commit in `parity/reference.sha`. The Rails app has since been removed from the repository, so the seeds are never
 rebuilt: schema changes are applied to them with `campfire db-migrate`, the same way production
 databases get them. The Ruby seed builders are in the git history (before the Rails removal) if
 the provenance of a row is ever in question.
 
 | Seed | Scenario |
 |---|---|
-| default | Markdown/reply/forward/reference/pin, active/closed/locked threads, polls/votes, saved/scheduled history, direct/group DMs, voice/stage/board, four work states/owner/tags/result, events, bot/agent/approval/ledger, inbox mentions/replies/invitations, non-default status/notification/category preferences, enrolled 2FA/remembered devices, admin and recorded integration cards |
+| default | Markdown/reply/forward/reference/pin, active/closed/locked threads, polls/votes, saved/scheduled history, direct/group DMs, voice and stage rooms, events, bot/agent/approval/ledger, inbox mentions/replies/invitations, non-default status/notification/category preferences, enrolled 2FA/remembered devices, admin and recorded integration cards |
 | first_run | Empty schema; real first-run form |
-| agents_ui | default plus an owner-managed agent, active/expired/revoked credentials, enforced and revoked grants, pending/denied/overdue approvals, failed webhook ledger delivery, live status and two work-thread steps. Labels use the `ui` or `agent_ui` suffix. It preserves default's no-grant legacy behavior. |
+| agents_ui | default plus an owner-managed agent, active/expired/revoked credentials, enforced and revoked grants, pending/denied/overdue approvals, failed webhook ledger delivery, live status and two historical steps with no message. The app skips those steps. Labels use the `ui` or `agent_ui` suffix. It preserves default's no-grant legacy behavior. |
 | ledger_originals | default plus the rows the ledger browser tests start from |
 
 The media corpus covers rich text/code/tables/mentions, old SGIDs, sounds/unfurls, Twitter

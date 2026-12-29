@@ -1,4 +1,4 @@
-//! Rails wire bytes for room/history/board/work reads through the production router.
+//! Rails wire bytes for room/history reads through the production router.
 use super::agent_http_tests::{AGENT, SECRET, setup};
 use super::presenters::test_support::{Req, TestApp};
 use campfire_db::{Message, NewMessage};
@@ -11,7 +11,6 @@ pub(super) async fn prepare(case: &Value) -> TestApp {
     app.db().write(move |tx| {
         for cap in config["grant"].as_array().into_iter().flatten() {
             let scope = match cap.as_str() {
-                Some("manage_threads") => config.get("manage_room").unwrap_or(&config["grant_room"]),
                 Some("read_messages") => config.get("read_room").unwrap_or(&config["grant_room"]),
                 _ => &config["grant_room"],
             };
@@ -26,14 +25,8 @@ pub(super) async fn prepare(case: &Value) -> TestApp {
         for (creator,source,client) in [(127326141,"Source α & β","read-source"),(394959859,"Agent","read-agent")] {
             Message::create(tx,NewMessage{room_id:486777696,creator_id:creator,markdown_source:Some(source.into()),client_message_id:Some(client.into()),..Default::default()})?;
         }
-        tx.conn().execute("INSERT INTO channel_threads(id,name,room_id,creator_id,work_owner_id,work_status,locked_at,last_activity_at,created_at,updated_at) VALUES(1900700020,'Owned α & β',486777696,394959859,?,'in_progress',?,?,?,?)",rusqlite::params![if config["other_owner"]==true {127326141} else {394959859},if config["locked"]==true {Some(tx.now())} else {None},tx.now(),tx.now(),tx.now()])?;
-        campfire_db::ThreadTag::create(tx,1900700020,"api")?;
-        if config["work_pr"]==true {
-            tx.conn().execute("INSERT INTO github_pull_requests(id,owner,repo,number,title,state,head_branch,base_branch,review_decision,check_status,private,created_at,updated_at) VALUES(1900700030,'acme','secret',3,'Secret acquisition α & β','open','secret-branch','main','approved','passing',?,?,?)",rusqlite::params![config["pr_private"].as_bool(),tx.now(),tx.now()])?;
-            tx.conn().execute("INSERT INTO work_thread_links(id,channel_thread_id,kind,github_pull_request_id,created_by_id,created_at,updated_at) VALUES(1900700031,1900700020,'pull_request',1900700030,127326141,?,?)",[tx.now(),tx.now()])?;
-        }
+        tx.conn().execute("INSERT INTO channel_threads(id,name,room_id,creator_id,locked_at,last_activity_at,created_at,updated_at) VALUES(1900700020,'Owned α & β',486777696,394959859,?,?,?,?)",rusqlite::params![if config["locked"]==true {Some(tx.now())} else {None},tx.now(),tx.now(),tx.now()])?;
         Message::create(tx,NewMessage{room_id:486777696,creator_id:394959859,thread_id:Some(1900700020),markdown_source:Some("Thread".into()),client_message_id:Some("read-thread".into()),..Default::default()})?;
-        if config["board"]==true {tx.conn().execute("UPDATE rooms SET type='Rooms::Board' WHERE id=486777696",[])?;}
         if config["remove_member"]==true {tx.conn().execute("DELETE FROM memberships WHERE room_id=486777696 AND user_id=394959859",[])?;}
         if config["pin"]==true {
             campfire_db::MessagePin::pin(tx,&Message::find(tx.conn(),1900700001)?,394959859)?.unwrap();
@@ -72,7 +65,6 @@ pub(super) async fn prepare(case: &Value) -> TestApp {
                 event_type:"mention".into(), outcome:Some("delivered".into()), metadata:serde_json::json!({"hop":0}), ..Default::default()
             })?;
         }
-        if config["work_write"]==true {super::agent_work_writes_tests::fixture(tx,&config)?;}
         Ok(())
     }).await.unwrap();
     app
@@ -90,9 +82,6 @@ pub(super) fn request(case: &Value) -> Req {
             .as_str()
             .unwrap_or("application/json"),
     );
-    if case["setup"]["work_write"] == true {
-        req = req.header("x-forwarded-for", "203.0.113.31");
-    }
     if case["setup"]["bot_key"] != true {
         req = req.header("authorization", &["Bearer", SECRET].join(" "));
     }
@@ -170,9 +159,6 @@ pub(super) async fn check(case: &Value) {
     for (key, expected) in case["response_headers"].as_object().unwrap() {
         assert_eq!(reply.header(key), expected.as_str(), "{name}: {key}");
     }
-    if let Some(expected) = case.get("state") {
-        super::agent_work_writes_tests::assert_state(&app, expected, name).await;
-    }
     if let Some(expected) = case.get("attachment_state") {
         let actual=app.db().read(|conn| {
             let count:i64=conn.query_row("SELECT COUNT(*) FROM messages WHERE id>=1900700004",[],|row|row.get(0))?;
@@ -204,12 +190,4 @@ async fn agent_reads_rooms_bytes() {
 #[tokio::test]
 async fn agent_reads_history_bytes() {
     group(&["mcp_history_"]).await;
-}
-#[tokio::test]
-async fn agent_reads_work_bytes() {
-    group(&["work_", "mcp_list_work", "mcp_work_"]).await;
-}
-#[tokio::test]
-async fn agent_reads_board_bytes() {
-    group(&["posts_", "mcp_posts_"]).await;
 }

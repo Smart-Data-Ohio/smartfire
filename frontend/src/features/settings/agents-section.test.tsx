@@ -88,7 +88,7 @@ function list(change: Partial<PersonalAgentList> = {}): PersonalAgentList {
     agents: [AGENT],
     enabled: true,
     limit: 3,
-    capabilities: ["read_messages", "post_messages", "react", "manage_threads"],
+    capabilities: ["read_messages", "post_messages", "react"],
     rooms: [
       { id: 1, name: "General", private: false },
       { id: 2, name: "Design", private: false },
@@ -959,7 +959,7 @@ describe("the wizard", () => {
       provider: "anthropic",
       runtime: "claude-code",
       roomIds: [1],
-      capabilities: ["read_messages", "post_messages", "manage_threads"],
+      capabilities: ["read_messages", "post_messages"],
       tokenName: null,
       expiresAt: null,
     });
@@ -1018,7 +1018,7 @@ describe("the wizard", () => {
     await waitFor(() => expect(create).toHaveBeenCalled());
     expect(create.mock.calls[0]?.[0]).toMatchObject({
       roomIds: [],
-      capabilities: ["read_messages", "post_messages", "react", "manage_threads"],
+      capabilities: ["read_messages", "post_messages", "react"],
     });
   });
 

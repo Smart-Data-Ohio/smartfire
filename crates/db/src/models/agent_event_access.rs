@@ -43,7 +43,7 @@ pub fn authorized_sql(event: &str, message: &str) -> String {
     let thread = thread_readable_sql(event, message, &user);
     format!("({capability}) AND ({thread}) AND (({room}) IS NULL OR EXISTS (SELECT 1 FROM memberships event_member WHERE event_member.room_id=({room}) AND event_member.user_id={user})) AND (
         ({event}.event_type IN ('mention','direct_message','reply') AND {message}.id IS NOT NULL)
-        OR ({event}.event_type IN ('work_assigned','work_unassigned','work_handed_off','slash_command') AND {event}.room_id IS NOT NULL)
+        OR ({event}.event_type = 'slash_command' AND {event}.room_id IS NOT NULL)
         OR ({completion} AND EXISTS (SELECT 1 FROM agent_approvals event_approval WHERE event_approval.id={approval} AND event_approval.agent_id={event}.agent_id))
     )")
 }
@@ -59,8 +59,6 @@ pub fn delivery_authorized(conn: &Connection, event_id: i64) -> Result<bool> {
     )
 }
 
-/// Current thread access for both the live message and a recorded work-event context.
-/// Deleted public thread snapshots retain their management audit context; private ones do not.
 /// Delivery's room and capability checks belong to authorized_sql.
 /// SQL expressions are fixed by callers, never supplied by a request.
 pub fn thread_readable_sql(event: &str, message: &str, user: &str) -> String {
@@ -91,7 +89,11 @@ pub fn history_page_for_viewer(
     query_all(
         conn,
         &format!(
-            "SELECT e.* FROM agent_events e LEFT JOIN messages m ON m.id=e.message_id WHERE e.agent_id=?1 AND (?2 IS NULL OR e.outcome=?2) AND (?3 IS NULL OR e.created_at<?3 OR (e.created_at=?3 AND e.id<?4)) AND ({agent_access}) AND ({viewer_access}) ORDER BY e.created_at DESC,e.id DESC LIMIT 51",
+            "SELECT e.* FROM agent_events e LEFT JOIN messages m ON m.id=e.message_id
+             WHERE e.agent_id=?1 AND (?2 IS NULL OR e.outcome=?2)
+             AND e.event_type NOT IN ('work_assigned','work_unassigned','work_handed_off')
+             AND (?3 IS NULL OR e.created_at<?3 OR (e.created_at=?3 AND e.id<?4))
+             AND ({agent_access}) AND ({viewer_access}) ORDER BY e.created_at DESC,e.id DESC LIMIT 51",
             agent_access = thread_readable_sql("e", "m", "?5"),
             viewer_access = thread_readable_sql("e", "m", "?6"),
         ),

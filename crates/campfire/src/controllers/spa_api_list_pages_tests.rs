@@ -10,7 +10,7 @@ use crate::controllers::presenters::test_support::{Browser, DAVID, KEVIN, TestAp
 
 const DESIGNERS: i64 = 654632876;
 const FIRST: i64 = 9_100_000;
-/// Two pages of a thread or work list, and part of a third.
+/// Two pages of a thread list, and part of a third.
 const THREADS: i64 = 450;
 /// Two pages of an event list, and part of a third.
 const EVENTS: i64 = 250;
@@ -23,15 +23,15 @@ async fn boot() -> TestApp {
         .await
 }
 
-/// `count` tracked threads in Designers, newest first by id, the last tenth private to David. They
+/// `count` threads in Designers, newest first by id, the last tenth private to David. They
 /// share their times in threes.
 async fn threads(a: &TestApp, count: i64) {
     a.db()
         .write(move |tx| {
             tx.conn().execute(
                 "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i+1<?1)
-                 INSERT INTO channel_threads(id,room_id,creator_id,name,visibility,work_status,result_markdown,last_activity_at,created_at,updated_at)
-                 SELECT ?2-i,?3,?4,'Numbered '||i,CASE WHEN i>=?1*9/10 THEN 'private' ELSE 'public' END,'planned','A long result',
+                 INSERT INTO channel_threads(id,room_id,creator_id,name,visibility,last_activity_at,created_at,updated_at)
+                 SELECT ?2-i,?3,?4,'Numbered '||i,CASE WHEN i>=?1*9/10 THEN 'private' ELSE 'public' END,
                    datetime('2026-03-01 11:00:00','-'||(i/3)||' minutes'),'2026-02-01 12:00:00',
                    datetime('2026-03-01 11:00:00','-'||(i/3)||' minutes') FROM n",
                 [count, FIRST, DESIGNERS, DAVID],
@@ -122,7 +122,7 @@ async fn refused(browser: &mut Browser<'_>, path: &str) {
 }
 
 #[tokio::test]
-async fn thread_and_work_lists_page_to_every_readable_thread() {
+async fn thread_lists_page_to_every_readable_thread() {
     let a = boot().await;
     threads(&a, THREADS).await;
     let mut david = a.sign_in(DAVID).await;
@@ -135,13 +135,11 @@ async fn thread_and_work_lists_page_to_every_readable_thread() {
             "/thread/id",
             "/nextCursor",
         ),
-        ("/api/v1/work?state=all".into(), "/thread/id", "/nextCursor"),
         (
             format!("/rooms/{DESIGNERS}/threads.json?state=all"),
             "/id",
             "/next_cursor",
         ),
-        ("/work.json?state=all".into(), "/id", "/next_cursor"),
     ] {
         let rows = |page: &Value| numbered(&page["threads"], id);
         assert_eq!(follow(&mut david, &path, next, rows, 3).await, everything);
@@ -155,7 +153,6 @@ async fn thread_and_work_lists_page_to_every_readable_thread() {
         &format!("/api/v1/rooms/{DESIGNERS}/threads?before=nope"),
     )
     .await;
-    refused(&mut david, "/api/v1/work?before=nope").await;
 }
 
 #[tokio::test]
@@ -168,10 +165,8 @@ async fn thread_lists_and_the_forward_picker_read_a_long_page_like_a_short_one()
         let mut reading = Vec::new();
         for path in [
             format!("/api/v1/rooms/{DESIGNERS}/threads?state=all"),
-            "/api/v1/work?state=all".to_owned(),
             "/api/v1/forward_destinations".to_owned(),
             format!("/rooms/{DESIGNERS}/threads.json?state=all"),
-            "/work.json?state=all".to_owned(),
         ] {
             reading.push(reads(&a, &mut kevin, &path).await);
         }
@@ -269,39 +264,4 @@ async fn event_sections_page_on_their_own_and_count_every_event() {
     refused(&mut david, &format!("{path}?before={cursor}")).await;
     refused(&mut david, &format!("{path}?section=soon")).await;
     refused(&mut david, &format!("{path}?section=past&before=nope")).await;
-}
-
-#[tokio::test]
-async fn the_work_link_picker_pages_to_the_last_upcoming_event() {
-    let a = boot().await;
-    events(&a, FIRST, EVENTS, "2027-01-01 09:00:00").await;
-    a.db()
-        .write(|tx| {
-            tx.conn().execute(
-                "UPDATE channel_threads SET work_status='planned' WHERE id=1",
-                [],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let mut david = a.sign_in(DAVID).await;
-    let path = "/api/v1/threads/1/work/links/new";
-    let ids = follow(
-        &mut david,
-        path,
-        "/nextCursor",
-        |page| {
-            let rows = page["events"].as_array().unwrap();
-            assert!(rows.len() <= 100);
-            rows.iter()
-                .map(|row| row["id"].as_i64().unwrap())
-                .filter(|id| (FIRST..FIRST + EVENTS).contains(id))
-                .collect()
-        },
-        3,
-    )
-    .await;
-    assert_eq!(ids, (FIRST..FIRST + EVENTS).collect::<Vec<_>>());
-    refused(&mut david, &format!("{path}?before=nope")).await;
 }

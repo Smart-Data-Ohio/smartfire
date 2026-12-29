@@ -69,7 +69,7 @@ export function HuddleLauncher({ roomId }: { readonly roomId: number }) {
   const callRoomId = useCall((state) => state.roomId);
   const phase = useCall((state) => state.phase);
 
-  if (!available || row === null || row.room.kind === "board") {
+  if (!available || row === null) {
     return null;
   }
 

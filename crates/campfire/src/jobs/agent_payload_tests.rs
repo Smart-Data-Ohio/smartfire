@@ -1,11 +1,11 @@
 use super::*;
 use crate::controllers::presenters::test_support::TestApp;
+use campfire_db::Timestamp;
 use campfire_db::models::agent_delivery as domain;
 use campfire_db::models::{
     agent_delivery::AgentEvent,
     agent_payloads::{self as payloads, Payload, RepositoryAccess},
 };
-use campfire_db::{ThreadTag, Timestamp};
 use rusqlite::params;
 use serde_json::{Value, json};
 
@@ -25,24 +25,9 @@ pub(crate) fn install_payload_fixture(tx: &mut campfire_db::Tx<'_>) -> campfire_
     }
 
     let actor = 127326141;
-    tx.conn().execute("INSERT INTO channel_threads(id,room_id,creator_id,name,work_status,work_owner_id,result_markdown,result_updated_at,run_url,last_activity_at,created_at,updated_at) VALUES(900020001,?,?,'Work <>&','in_progress',394959859,'Done <>&',?,'https://example.test/run',?,?,?)",params![room,actor,now,now,now,now])?;
-    ThreadTag::create(tx, 900020001, "zulu")?;
-    ThreadTag::create(tx, 900020001, "alpha")?;
+    tx.conn().execute("INSERT INTO channel_threads(id,room_id,creator_id,name,last_activity_at,created_at,updated_at) VALUES(900020001,?,?,'Work <>&',?,?,?)",params![room,actor,now,now,now])?;
     tx.conn().execute("INSERT INTO events(id,room_id,organizer_id,title,starts_at,ends_at,time_zone,created_at,updated_at) VALUES(900030001,?,?,'Review <>&',?,?,'UTC',?,?)",params![room,actor,now.since(jiff::SignedDuration::from_hours(1)),now.since(jiff::SignedDuration::from_hours(2)),now,now])?;
     tx.conn().execute("INSERT INTO github_pull_requests(id,owner,repo,number,title,head_branch,base_branch,state,check_status,review_decision,private,created_at,updated_at) VALUES(900040001,'org','repo',7,'Secret title','secret','main','open','success','APPROVED',1,?,?)",params![now,now])?;
-    for (kind, url, title, pr, event) in [
-        (
-            "drive_file",
-            Some("https://drive.google.com/open?id=first"),
-            Some("<>& file"),
-            None,
-            None,
-        ),
-        ("event", None, None, None, Some(900030001)),
-        ("pull_request", None, None, Some(900040001), None),
-    ] {
-        tx.conn().execute("INSERT INTO work_thread_links(channel_thread_id,kind,url,title,github_pull_request_id,event_id,created_by_id,created_at,updated_at) VALUES(900020001,?,?,?,?,?,?,?,?)",params![kind,url,title,pr,event,actor,now,now])?;
-    }
     tx.conn().execute("INSERT INTO agent_approvals(id,agent_id,action,summary,status,decided_by_id,decision_note,expires_at,created_at,updated_at) VALUES(900010001,773018776,'release','Ship it','approved',?,'<>& yes',?,?,?)",params![actor,now.since(jiff::SignedDuration::from_hours(24)),now,now])?;
     tx.conn().execute(
         "UPDATE messages SET thread_id=900020001 WHERE id=136976342",
@@ -118,59 +103,12 @@ pub fn compare_payload_matrix(tx: &mut campfire_db::Tx<'_>) -> campfire_db::Resu
             None,
             None,
         ),
-        (
-            "assigned",
-            "work_assigned",
-            json!({"thread_id":900020001,"assigned_by":"David"}),
-            Some(486777696),
-            None,
-            None,
-        ),
-        (
-            "unassigned",
-            "work_unassigned",
-            json!({"thread_id":900020001,"assigned_by":null}),
-            Some(486777696),
-            None,
-            None,
-        ),
-        (
-            "handoff",
-            "work_handed_off",
-            json!({"thread_id":900020001,"assigned_by":"David","handoff":{"summary":"<>&","messages":[]}}),
-            Some(486777696),
-            None,
-            None,
-        ),
-        (
-            "snapshot",
-            "work_unassigned",
-            json!({"thread_id":0,"work_snapshot":{"id":7,"title":"Old","thread_id":7,"status":"planned","assigned_by":null}}),
-            None,
-            None,
-            None,
-        ),
-        (
-            "snapshot_handoff",
-            "work_handed_off",
-            json!({"thread_id":0,"work_snapshot":{"id":8},"handoff":{"summary":"<>&"}}),
-            None,
-            None,
-            None,
-        ),
     ];
     for (index, (key, kind, metadata, room, actor, approval)) in cases.into_iter().enumerate() {
         let event_id = 900000000 + index as i64;
         tx.conn().execute("INSERT INTO agent_events(id,agent_id,event_type,outcome,metadata,room_id,actor_id,agent_approval_id,created_at) VALUES(?,773018776,?,'delivered',?,?,?,?,?)",params![event_id,kind,metadata,room,actor,approval,tx.now()])?;
         let e = AgentEvent::find(tx.conn(), event_id)?.unwrap();
-        if [
-            "slash_no_actor",
-            "github_empty",
-            "snapshot",
-            "snapshot_handoff",
-        ]
-        .contains(&key)
-        {
+        if ["slash_no_actor", "github_empty"].contains(&key) {
             assert!(matches!(
                 payloads::build(tx.conn(), tx.rich_text(), &e, &RepositoryAccess::default())?,
                 Payload::Unavailable(_)
@@ -203,26 +141,6 @@ pub fn compare_payload_matrix(tx: &mut campfire_db::Tx<'_>) -> campfire_db::Resu
         [],
     )?;
     assert_message("message_public", &RepositoryAccess::default())?;
-    let mut work = e.clone();
-    work.id = 900000014;
-    work.event_type = "work_assigned".into();
-    work.message_id = None;
-    work.metadata = json!({"thread_id":900020001,"assigned_by":"David"});
-    tx.conn().execute("INSERT INTO agent_events(id,agent_id,room_id,event_type,outcome,metadata,created_at) VALUES(900000014,773018776,486777696,'work_assigned','delivered',?,?)",params![work.metadata,tx.now()])?;
-
-    let Payload::Ready { body, .. } = payloads::build(
-        tx.conn(),
-        tx.rich_text(),
-        &work,
-        &RepositoryAccess::default(),
-    )?
-    else {
-        panic!("missing public work");
-    };
-    assert_eq!(
-        body,
-        vectors["payloads"]["assigned_public"].as_str().unwrap()
-    );
 
     tx.conn().execute(
         "UPDATE github_pull_requests SET private=1 WHERE id=900040001",
@@ -240,7 +158,6 @@ pub fn compare_payload_matrix(tx: &mut campfire_db::Tx<'_>) -> campfire_db::Resu
     for (kind, metadata) in [
         ("mention", Value::Null),
         ("approval_decided", Value::Null),
-        ("work_assigned", json!({"thread_id":0})),
         ("posted", Value::Null),
     ] {
         let mut missing = e.clone();

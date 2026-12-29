@@ -52,13 +52,6 @@ fn broadcast(
         campfire_db::models::huddle_effects::AfkMoved::KIND => decode(request).and_then(|moved| {
             app.map_or(Ok(()), |app| super::huddle_effects::afk_moved(app, moved))
         }),
-        campfire_db::models::board_automations::DigestNotes::KIND => {
-            decode(request).and_then(|notes| {
-                app.map_or(Ok(()), |app| {
-                    super::board_digests::deliver(cable, app, &notes).map(|_| ())
-                })
-            })
-        }
         campfire_db::models::huddle_effects::StageEndedNote::KIND => {
             decode::<campfire_db::models::huddle_effects::StageEndedNote>(request).and_then(|e| {
                 app.map_or(Ok(()), |app| {
@@ -261,21 +254,6 @@ fn broadcast(
                 app.broadcasts.thread_access_changed(change);
             }
         }),
-        campfire_db::models::channel_thread::ThreadWorkChange::KIND => {
-            decode::<campfire_db::models::channel_thread::ThreadWorkChange>(request).map(|change| {
-                if let Some(app) = app {
-                    app.broadcasts.thread_updated(change.thread_id);
-                }
-            })
-        }
-        campfire_db::models::channel_thread::ThreadBoardCreation::KIND => decode::<
-            campfire_db::models::channel_thread::ThreadBoardCreation,
-        >(request)
-        .map(|change| {
-            if let Some(app) = app {
-                app.broadcasts.thread_created(change.thread_id);
-            }
-        }),
         campfire_db::models::agent_approval::ApprovalChange::KIND => {
             decode::<campfire_db::models::agent_approval::ApprovalChange>(request).map(|change| {
                 if let Some(app) = app {
@@ -295,8 +273,7 @@ fn agent_steps(
     change: &campfire_db::models::agent_step::StepParentChange,
 ) -> anyhow::Result<()> {
     if let Some(app) = app {
-        app.broadcasts
-            .sync_agent_steps(change.message_id, change.thread_id);
+        app.broadcasts.sync_agent_steps(change.message_id);
     }
     Ok(())
 }

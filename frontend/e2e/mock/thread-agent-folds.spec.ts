@@ -120,7 +120,7 @@ matrix("a run of agent replies folds down to its latest", async ({ page, theme }
   expect(Math.abs(((await hide.boundingBox())?.y ?? 0) - (before?.y ?? 0))).toBeLessThan(2);
 
   await page.setViewportSize(PHONE_SMALL);
-  await expectNoHorizontalOverflow(page, { allowScroll: ".work-links" });
+  await expectNoHorizontalOverflow(page);
 
   await hide.press("Enter");
   await expect(show).toBeFocused();

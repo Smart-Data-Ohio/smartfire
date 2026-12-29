@@ -89,12 +89,6 @@ pub fn follow(tx: &mut Tx<'_>, source: i64, target: i64, creator: i64) -> crate:
     match target_room.room_type {
         RoomType::Open | RoomType::Closed | RoomType::Voice | RoomType::Stage => {}
         RoomType::Direct => return Err(invalid("targetRoomId", "cannot be a direct message")),
-        RoomType::Board => {
-            return Err(invalid(
-                "targetRoomId",
-                "must show plain timeline messages; boards are not supported",
-            ));
-        }
     }
     let cycle: bool = tx.conn().query_row_cached(
         "WITH RECURSIVE chain(id) AS (SELECT ? UNION SELECT f.target_room_id FROM announcement_follows f JOIN chain ON f.source_room_id=chain.id) SELECT EXISTS(SELECT 1 FROM chain WHERE id=?)",

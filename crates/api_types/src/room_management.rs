@@ -92,12 +92,6 @@ pub enum CreateRoom {
         icon_name: Option<String>,
         user_ids: Vec<i64>,
     },
-    Board {
-        client_room_id: String,
-        name: Option<String>,
-        icon_name: Option<String>,
-        user_ids: Vec<i64>,
-    },
 }
 
 #[derive(Deserialize)]
@@ -133,13 +127,6 @@ enum CreateRoomFields {
         user_ids: Vec<i64>,
     },
     Stage {
-        #[serde(default)]
-        client_room_id: String,
-        name: Option<String>,
-        icon_name: Option<String>,
-        user_ids: Vec<i64>,
-    },
-    Board {
         #[serde(default)]
         client_room_id: String,
         name: Option<String>,
@@ -197,17 +184,6 @@ impl<'de> Deserialize<'de> for CreateRoom {
                 icon_name,
                 user_ids,
             },
-            CreateRoomFields::Board {
-                client_room_id,
-                name,
-                icon_name,
-                user_ids,
-            } => Self::Board {
-                client_room_id,
-                name,
-                icon_name,
-                user_ids,
-            },
         })
     }
 }
@@ -219,8 +195,7 @@ impl CreateRoom {
             Self::Open { client_room_id, .. }
             | Self::Closed { client_room_id, .. }
             | Self::Voice { client_room_id, .. }
-            | Self::Stage { client_room_id, .. }
-            | Self::Board { client_room_id, .. } => client_room_id,
+            | Self::Stage { client_room_id, .. } => client_room_id,
         }
     }
 }
@@ -314,26 +289,6 @@ pub enum UpdateRoom {
         #[serde(skip_serializing_if = "Option::is_none")]
         voice_user_limit: Option<Option<i64>>,
     },
-    Board {
-        #[ts(optional)]
-        #[serde(skip_serializing_if = "Option::is_none")]
-        name: Option<Option<String>>,
-        #[ts(optional)]
-        #[serde(skip_serializing_if = "Option::is_none")]
-        icon_name: Option<Option<String>>,
-        #[ts(optional)]
-        #[serde(skip_serializing_if = "Option::is_none")]
-        user_ids: Option<Vec<i64>>,
-        #[ts(optional)]
-        #[serde(skip_serializing_if = "Option::is_none")]
-        topic: Option<Option<String>>,
-        #[ts(optional)]
-        #[serde(skip_serializing_if = "Option::is_none")]
-        voice_bitrate: Option<Option<i64>>,
-        #[ts(optional)]
-        #[serde(skip_serializing_if = "Option::is_none")]
-        voice_user_limit: Option<Option<i64>>,
-    },
 }
 
 #[derive(Deserialize)]
@@ -385,20 +340,6 @@ enum UpdateRoomFields {
         voice_user_limit: Option<Option<i64>>,
     },
     Stage {
-        #[serde(default, deserialize_with = "present")]
-        name: Option<Option<String>>,
-        #[serde(default, deserialize_with = "present")]
-        icon_name: Option<Option<String>>,
-        #[serde(default, deserialize_with = "present_non_null")]
-        user_ids: Option<Vec<i64>>,
-        #[serde(default, deserialize_with = "present")]
-        topic: Option<Option<String>>,
-        #[serde(default, deserialize_with = "present")]
-        voice_bitrate: Option<Option<i64>>,
-        #[serde(default, deserialize_with = "present")]
-        voice_user_limit: Option<Option<i64>>,
-    },
-    Board {
         #[serde(default, deserialize_with = "present")]
         name: Option<Option<String>>,
         #[serde(default, deserialize_with = "present")]
@@ -475,21 +416,6 @@ impl<'de> Deserialize<'de> for UpdateRoom {
                 voice_bitrate,
                 voice_user_limit,
             },
-            UpdateRoomFields::Board {
-                name,
-                icon_name,
-                user_ids,
-                topic,
-                voice_bitrate,
-                voice_user_limit,
-            } => Self::Board {
-                name,
-                icon_name,
-                user_ids,
-                topic,
-                voice_bitrate,
-                voice_user_limit,
-            },
         })
     }
 }
@@ -545,7 +471,7 @@ mod tests {
 
     #[test]
     fn voice_user_limit_patch_distinguishes_omitted_null_and_target() {
-        for kind in ["open", "closed", "voice", "stage", "board"] {
+        for kind in ["open", "closed", "voice", "stage"] {
             let mut omitted = json!({"type":kind});
             if kind != "open" {
                 omitted["userIds"] = json!([]);
@@ -568,7 +494,7 @@ mod tests {
 
     #[test]
     fn voice_bitrate_patch_distinguishes_omitted_null_and_target() {
-        for kind in ["open", "closed", "voice", "stage", "board"] {
+        for kind in ["open", "closed", "voice", "stage"] {
             let mut omitted = json!({"type":kind});
             if kind != "open" {
                 omitted["userIds"] = json!([]);
@@ -591,7 +517,7 @@ mod tests {
 
     #[test]
     fn tagged_room_requests_reject_direct_and_unsupported_fields() {
-        for kind in ["open", "closed", "voice", "stage", "board"] {
+        for kind in ["open", "closed", "voice", "stage"] {
             let mut input = json!({"type":kind,"name":null,"iconName":null});
             if kind != "open" {
                 input["userIds"] = json!([]);
@@ -662,7 +588,7 @@ mod tests {
                 ..
             }
         ));
-        for kind in ["closed", "voice", "stage", "board"] {
+        for kind in ["closed", "voice", "stage"] {
             assert!(
                 serde_json::from_value::<CreateRoom>(
                     json!({"type":kind,"clientRoomId":"room-key"})
@@ -674,7 +600,7 @@ mod tests {
 
     #[test]
     fn room_management_patch_accepts_omitted_and_explicit_member_lists() {
-        for kind in ["closed", "voice", "stage", "board"] {
+        for kind in ["closed", "voice", "stage"] {
             let omitted = json!({"type":kind,"topic":"New topic"});
             let explicit = json!({"type":kind,"topic":"New topic","userIds":[5, 9]});
             for input in [omitted, explicit] {
@@ -689,7 +615,7 @@ mod tests {
 
     #[test]
     fn room_patch_distinguishes_missing_null_and_strings_for_every_type() {
-        for kind in ["open", "closed", "voice", "stage", "board"] {
+        for kind in ["open", "closed", "voice", "stage"] {
             for value in [None, Some(json!(null)), Some(json!(" :FIRE: "))] {
                 let mut input = json!({"type":kind});
                 if kind != "open" {

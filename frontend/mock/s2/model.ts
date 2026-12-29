@@ -22,7 +22,6 @@ import type { User } from "../../src/gen/User.ts";
 import { notFound, validation } from "../http.ts";
 import { escapeHtml, type Mentionable, mentionsUser, renderMarkdown } from "../markdown.ts";
 import { messageText } from "../s3/model.ts";
-import { type WorkRecord, workFacts } from "../s4/work-model.ts";
 import { type RoomRecord, VIEWER_ID, type World } from "../seed.ts";
 import { mockSound } from "../sounds.ts";
 
@@ -45,7 +44,6 @@ export const DEFAULT_AUTO_ARCHIVE_MINUTES = 1440;
 export interface ThreadRecord {
   readonly id: number;
   readonly roomId: number;
-  isBoard?: boolean;
   updatedAt?: string;
   /** `null` once the parent message is deleted. */
   parentMessageId: number | null;
@@ -66,8 +64,6 @@ export interface ThreadRecord {
   readonly memberIds: Set<number>;
   /** The viewer's membership; `null` when they never touched the thread. */
   viewerMembership: ThreadMembership | null;
-  /** Its work columns, once anyone tracked it (s4/work-model.ts); absent for most threads. */
-  work?: WorkRecord;
 }
 
 /** One stored blob: what `POST /uploads` declared and, once `PUT`, the bytes. */
@@ -308,7 +304,7 @@ export function threadStatus(thread: ThreadRecord, now: number): ThreadStatus {
 
   const archiveAt = Date.parse(thread.lastActivityAt) + thread.autoArchiveAfterMinutes * 60_000;
 
-  return thread.closed || (!thread.isBoard && archiveAt <= now) ? "closed" : "active";
+  return thread.closed || archiveAt <= now ? "closed" : "active";
 }
 
 /** Replies that count: not system notes, not still streaming. */
@@ -401,7 +397,6 @@ export function threadDto(thread: ThreadRecord, now: number): Thread {
     autoArchiveAfterMinutes: thread.autoArchiveAfterMinutes,
     visibility: thread.visibility,
     createdAt: thread.createdAt,
-    work: workFacts(thread.work, thread.messages.length),
   };
 }
 

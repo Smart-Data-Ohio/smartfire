@@ -2,15 +2,16 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Queue } from "effect";
 import { NotFound, ServerError } from "../api/errors.ts";
 import { FakeApi } from "../api/testing.ts";
-import { membershipFixture, threadFixture } from "../features/threads/test-fixtures.ts";
-import { threadDetailFixture } from "../features/work/test-fixtures.ts";
+import {
+  membershipFixture,
+  threadFixture,
+  threadDetailFixture,
+} from "../features/threads/test-fixtures.ts";
 import type { ThreadList } from "../gen/ThreadList.ts";
 import type { ThreadMembership } from "../gen/ThreadMembership.ts";
-import { defaultBoardQuery } from "../store/boards.ts";
+import { captureThreadRead } from "../store/membership-changes.ts";
 import type { SyncEvent } from "../store/model.ts";
 import { mutations, store } from "../store/store.ts";
-import { captureWorkRead } from "../store/work.ts";
-import { BOARD, boardListing, boardThread } from "../test/board-fixtures.ts";
 import { list, markRead } from "./thread-actions.ts";
 import { beginThreadLoad, loadThreadHeader } from "./thread-loads.ts";
 import { reconcileMembership, unreadsToReconcile } from "./thread-membership-sync.ts";
@@ -38,7 +39,7 @@ const member = (extra: Partial<ThreadMembership> = {}) =>
   });
 
 const detail = (membership: ThreadMembership | null) => ({
-  ...threadDetailFixture(THREAD, null, null),
+  ...threadDetailFixture(THREAD),
   membership,
 });
 
@@ -665,7 +666,7 @@ describe("losing access to a private thread", () => {
   afterEach(() => mutations.reset());
 
   it("forgets its membership and which reply installed it", () => {
-    const read = captureWorkRead(store.getState());
+    const read = captureThreadRead(store.getState());
 
     mutations.loadThreadDetail(detail(member()), read.since, read);
     expect(store.getState().membershipReadAt[THREAD]).toBe(read.at);
@@ -688,7 +689,7 @@ describe("replies installed without a pane", () => {
 
   it("keep a thread.read that landed while a regained thread's detail was on its way", () => {
     mutations.setThreadMembership(THREAD, member());
-    const read = captureWorkRead(store.getState());
+    const read = captureThreadRead(store.getState());
 
     mutations.applyEvents([threadRead], NOW);
     mutations.regainedThread(detail(member()), read);
@@ -697,37 +698,4 @@ describe("replies installed without a pane", () => {
     expect(store.getState().threads[THREAD]).toBeDefined();
     expect(store.getState().threadPanes[THREAD]).toBeUndefined();
   });
-
-  it.each(["a thread.read landed", "a newer detail landed"])(
-    "keep the store's membership when %s while a board listing was on its way",
-    (overtaken) => {
-      const post = boardThread(THREAD);
-
-      mutations.setThreadMembership(THREAD, member());
-      mutations.setBoardLoading(BOARD, defaultBoardQuery);
-      const generation = store.getState().boards[BOARD]?.generation ?? -1;
-      const read = captureWorkRead(store.getState());
-
-      if (overtaken === "a thread.read landed") {
-        mutations.applyEvents([threadRead], NOW);
-      } else {
-        const newer = captureWorkRead(store.getState());
-
-        mutations.loadThreadDetail(
-          { ...detail(member({ unreadAt: null })), thread: post },
-          newer.since,
-          newer,
-        );
-      }
-
-      mutations.loadBoardListing(
-        { ...boardListing([post]), posts: [{ thread: post, membership: member() }] },
-        generation,
-        read,
-      );
-
-      expect(held()).toEqual(member({ unreadAt: null }));
-      expect(store.getState().boards[BOARD]?.status).toBe("ready");
-    },
-  );
 });

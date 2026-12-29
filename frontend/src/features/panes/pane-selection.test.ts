@@ -1,57 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  closeStep,
-  isPaneShowing,
-  PANE_TITLES,
-  paneRoute,
-  selectRightPaneView,
-  viewKey,
-} from "./pane-selection.ts";
+import { closeStep, isPaneShowing, selectRightPaneView, viewKey } from "./pane-selection.ts";
 import { clampPaneWidth } from "./right-pane.tsx";
 
 describe("selectRightPaneView", () => {
-  it("opens an automations URL on any room, and a remembered one only on a board", () => {
-    const input = {
-      threadId: null,
-      newThreadParent: null,
-      routePane: "automations",
-      openPane: "files",
-    } as const;
-
-    expect(selectRightPaneView({ ...input, roomKind: "board" })).toEqual({
-      kind: "pane",
-      pane: "automations",
-    });
-
-    for (const roomKind of ["open", "closed", "direct", "voice", "stage", undefined] as const) {
-      // The URL still opens the pane, so the pane can explain the refusal.
-      expect(selectRightPaneView({ ...input, roomKind })).toEqual({
-        kind: "pane",
-        pane: "automations",
-      });
-      expect(
-        selectRightPaneView({ ...input, roomKind, routePane: null, openPane: "automations" }),
-      ).toBeNull();
-    }
-
-    expect(selectRightPaneView({ ...input, roomKind: "board", threadId: 7 })).toEqual({
-      kind: "thread",
-      threadId: 7,
-    });
-    expect(paneRoute("automations")).toBe("/r/$roomId/automations");
-    expect(PANE_TITLES.automations).toBe("Automations");
-  });
-  it("opens posts/new without a remembered right pane", () => {
-    expect(
-      selectRightPaneView({
-        newBoardPost: true,
-        threadId: null,
-        newThreadParent: null,
-        routePane: "files",
-        openPane: "pins",
-      }),
-    ).toBeNull();
-  });
   it("opens a URL pane ahead of a locally remembered pane", () => {
     expect(
       selectRightPaneView({
@@ -96,7 +47,6 @@ describe("viewKey", () => {
       viewKey({ kind: "new-thread", parentId: 1 }),
       viewKey({ kind: "pane", pane: "pins" }),
       viewKey({ kind: "pane", pane: "files" }),
-      viewKey({ kind: "pane", pane: "automations" }),
     ];
 
     expect(new Set(keys).size).toBe(keys.length);

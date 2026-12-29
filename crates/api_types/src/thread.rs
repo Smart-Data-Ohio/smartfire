@@ -1,5 +1,4 @@
 //! Channel threads: a conversation hanging off one root message, shown in the right pane.
-//! Board posts are threads without a parent in board rooms (see `crate::BoardListing`).
 //!
 //! Replies are messages with `threadId` set. They never appear on the room's timeline and never
 //! make the room unread; they're published on `thread:<id>` (subscribe while the pane is open),
@@ -8,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{CreateMessage, MessageDTO, Timestamp, User, WorkDetail, WorkFacts};
+use crate::{CreateMessage, MessageDTO, Timestamp, User};
 
 /// A thread as a viewer with access sees it (`channel_threads`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -31,8 +30,6 @@ pub struct Thread {
     /// Idle this long, an active thread reads as closed: 60, 1440, 4320 or 10080.
     pub auto_archive_after_minutes: i64,
     pub created_at: Timestamp,
-    /// `null` unless the thread is tracked as work (see [`WorkFacts`]).
-    pub work: Option<WorkFacts>,
 }
 
 /// `ChannelThread#status_in_room`: `locked` when locked; else `closed` when closed or idle past
@@ -169,17 +166,6 @@ pub struct ThreadPermissions {
     /// it; the parent stays, its indicator cleared (`thread.indicator` with `thread: null`), and
     /// `thread.removed` follows. 204; 403 for anyone else.
     pub can_delete: bool,
-    /// An untracked thread: start tracking it as work. A moderator or the thread's creator
-    /// (`settings_manageable`) who is an active member of the room. `false` once tracked.
-    pub can_convert_work: bool,
-    /// A tracked thread: edit its result and hand it off. As `canConvertWork`, or its owner.
-    pub can_manage_work: bool,
-    /// A tracked thread: move its status. As `canManageWork`.
-    pub can_update_work_status: bool,
-    /// A tracked thread: assign its owner, or stop tracking it. As `canConvertWork`.
-    pub can_assign_work: bool,
-    /// Offer "stop tracking": `canAssignWork`, except on a board post, which stays tracked.
-    pub can_remove_work: bool,
 }
 
 /// `GET /api/v1/threads/:id` (`channel_threads#show`): the pane's header. The replies come from
@@ -194,11 +180,7 @@ pub struct ThreadDetail {
     /// `null` once deleted.
     pub parent_message: Option<MessageDTO>,
     pub permissions: ThreadPermissions,
-    /// The work section, for a tracked thread; `null` otherwise.
-    pub work: Option<WorkDetail>,
-    /// The thread's creator and the parent's, once each; for a tracked thread also the result's
-    /// editor, every history actor, owner candidate and handoff receiver. (The owner is whole
-    /// on [`crate::WorkFacts::owner`].)
+    /// The thread creator and parent author, once each.
     pub users: Vec<User>,
 }
 
@@ -206,8 +188,7 @@ pub struct ThreadDetail {
 /// (`channel_threads#create`). The creator joins it.
 ///
 /// Idempotent on `message.clientMessageId`: a retry returns the thread already made (200 instead
-/// of 201). A message that already has a thread is a 409 (open that one instead); a board room
-/// is a 403 (a board takes posts, which come with S6), and a parent off the room's root
+/// of 201). A message that already has a thread is a 409. A parent off the root
 /// timeline is a 404. In a direct room every thread is public (a private one is a 422 on
 /// `visibility`), and its human members join it involved in everything. A `clientMessageId`
 /// that an earlier message outside a thread already used is a 422 on `clientMessageId`.

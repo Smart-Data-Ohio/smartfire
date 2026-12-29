@@ -112,9 +112,6 @@ fn ws11_ui_owner_raw_caps_preserve_rails_cast_errors_and_form_values() {
             "daily_message_cap" => {
                 changes.daily_message_cap_before_type_cast = Some(row["input"].clone())
             }
-            "daily_board_post_cap" => {
-                changes.daily_board_post_cap_before_type_cast = Some(row["input"].clone())
-            }
             _ => changes.daily_external_action_cap_before_type_cast = Some(row["input"].clone()),
         }
         let input = changes.budget_cap_input(field).unwrap();
@@ -145,16 +142,8 @@ fn ws11_ui_owner_raw_caps_preserve_rails_cast_errors_and_form_values() {
             });
             assert_eq!(before.updated_at, after.updated_at);
             assert_eq!(
-                (
-                    before.daily_message_cap,
-                    before.daily_board_post_cap,
-                    before.daily_external_action_cap
-                ),
-                (
-                    after.daily_message_cap,
-                    after.daily_board_post_cap,
-                    after.daily_external_action_cap
-                )
+                (before.daily_message_cap, before.daily_external_action_cap),
+                (after.daily_message_cap, after.daily_external_action_cap)
             );
         } else if !input.value.is_null() && input.value.as_i64().is_none() {
             assert!(

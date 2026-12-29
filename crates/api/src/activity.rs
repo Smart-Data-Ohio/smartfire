@@ -123,8 +123,6 @@ fn wire<T: serde::de::DeserializeOwned>(value: &str) -> campfire_db::Result<T> {
     })
 }
 
-/// `activity_items.source_type`'s class name (`WorkThreadEvent`) as its wire form
-/// (`work_thread_event`).
 fn snake_case(class: &str) -> String {
     let mut out = String::with_capacity(class.len() + 4);
     for (index, letter) in class.chars().enumerate() {
@@ -368,8 +366,6 @@ mod tests {
         for class in [
             "Message",
             "SavedItem",
-            "WorkThreadEvent",
-            "BoardSlaNudge",
             "HuddleGrant",
             "Event",
             "AgentApproval",
@@ -387,7 +383,7 @@ mod tests {
             assert!(wire::<api::AgentApprovalStatus>(status).is_ok(), "{status}");
         }
         // `agent_posting::Cap`'s names, which `agent_budget_notices.cap` stores.
-        for cap in ["messages", "board_posts", "external_actions"] {
+        for cap in ["messages", "external_actions"] {
             assert!(wire::<api::AgentBudgetCap>(cap).is_ok(), "{cap}");
         }
     }
@@ -401,7 +397,6 @@ mod tests {
     fn source_classes_become_their_wire_names() {
         for (class, wire_name) in [
             ("Message", "message"),
-            ("WorkThreadEvent", "work_thread_event"),
             ("TwoFactorCredential", "two_factor_credential"),
         ] {
             assert_eq!(snake_case(class), wire_name);

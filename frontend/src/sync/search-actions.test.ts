@@ -231,15 +231,14 @@ describe("search actions", () => {
           ],
           sections: [
             {
-              kind: "board_posts",
+              kind: "events",
               rows: [
                 {
                   id: 88,
                   roomId: 1,
                   roomKind: "open",
-                  title: "Just us",
+                  title: "Team meeting",
                   time: reply.createdAt,
-                  workStatus: null,
                   cancelled: false,
                 },
               ],
@@ -274,7 +273,7 @@ describe("search actions", () => {
         expect(Object.values(list?.conversations ?? {}).map((name) => name.threadId)).toEqual([
           null,
         ]);
-        expect(list?.sections[0]?.rows).toEqual([]);
+        expect(list?.sections).toEqual(found.sections);
       }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 });

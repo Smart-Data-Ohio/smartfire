@@ -75,7 +75,7 @@ function consent(change: Partial<OAuthConsent> = {}): OAuthConsent {
       { id: 2, name: "Design", private: false },
       { id: 3, name: "Leads", private: true },
     ],
-    capabilities: ["read_messages", "post_messages", "react", "manage_threads"],
+    capabilities: ["read_messages", "post_messages", "react"],
     enabled: true,
     limit: 3,
     accessAppliesToAllConnections: true,
@@ -283,7 +283,7 @@ describe("the approval page", () => {
         avatar: "signed-avatar",
         botAvatar: expect.objectContaining({ accessory: null }),
         roomIds: [],
-        capabilities: ["read_messages", "post_messages", "react", "manage_threads"],
+        capabilities: ["read_messages", "post_messages", "react"],
       }),
     );
   });
@@ -356,7 +356,7 @@ describe("the approval page", () => {
         agentId: null,
         name: "Scout",
         roomIds: [1],
-        capabilities: ["read_messages", "post_messages", "manage_threads"],
+        capabilities: ["read_messages", "post_messages"],
       }),
     );
   });

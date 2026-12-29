@@ -208,11 +208,6 @@ fn management(
             agent.daily_message_cap,
         ),
         (
-            Cap::BoardPosts,
-            api::AgentBudgetCap::BoardPosts,
-            agent.daily_board_post_cap,
-        ),
-        (
             Cap::ExternalActions,
             api::AgentBudgetCap::ExternalActions,
             agent.daily_external_action_cap,
@@ -628,8 +623,7 @@ fn ledger_event_is_always_roomless(event_type: api::AgentLedgerEventType) -> boo
         api::AgentLedgerEventType::ApprovalDecided
         | api::AgentLedgerEventType::GithubActionCompleted => false,
         // db/src/models/agent_delivery.rs::enqueue_for_message always uses the message's room;
-        // ::perform_delivery copies that room for revoked/rate/hop suppression. Hop suppression is
-        // also created with the thread's room by agent_work_events.rs::record.
+        // ::perform_delivery copies that room for revoked/rate/hop suppression.
         api::AgentLedgerEventType::Mention
         | api::AgentLedgerEventType::DirectMessage
         | api::AgentLedgerEventType::Reply
@@ -637,10 +631,6 @@ fn ledger_event_is_always_roomless(event_type: api::AgentLedgerEventType) -> boo
         | api::AgentLedgerEventType::DeliverySuppressedRateLimit
         | api::AgentLedgerEventType::DeliverySuppressedHopLimit
         | api::AgentLedgerEventType::DeliverySuppressedRevoked => false,
-        // db/src/models/agent_work_events.rs::{record,record_deleted} use the thread's room.
-        api::AgentLedgerEventType::WorkAssigned
-        | api::AgentLedgerEventType::WorkUnassigned
-        | api::AgentLedgerEventType::WorkHandedOff => false,
         // db/src/models/agent_slash_command.rs::invoke uses the command context's room.
         api::AgentLedgerEventType::SlashCommand => false,
     }
@@ -761,20 +751,6 @@ fn ledger_event(
         status: text("status"),
         message: present(text("message").as_deref()).filter(|_| open),
     });
-    let handoff_summary = (event_type == api::AgentLedgerEventType::WorkHandedOff && open)
-        .then(|| {
-            event
-                .metadata
-                .get("handoff")
-                .filter(|handoff| handoff.is_object())
-                .map(|handoff| {
-                    cut(&handoff
-                        .get("summary")
-                        .map(metadata_text)
-                        .unwrap_or_default())
-                })
-        })
-        .flatten();
     Ok(Some(api::AgentLedgerEvent {
         id: event.id,
         event_type,
@@ -790,7 +766,6 @@ fn ledger_event(
         webhook_attempts: event.webhook_attempts,
         webhook_last_error: present(event.webhook_last_error.as_deref()),
         external,
-        handoff_summary,
         content,
     }))
 }

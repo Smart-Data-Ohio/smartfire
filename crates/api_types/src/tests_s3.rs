@@ -211,9 +211,6 @@ fn activity_enums_are_snake_case() {
         (ActivityEventType::Reply, "reply"),
         (ActivityEventType::ThreadActivity, "thread_activity"),
         (ActivityEventType::KeywordAlert, "keyword_alert"),
-        (ActivityEventType::WorkUpdate, "work_update"),
-        (ActivityEventType::WorkAssignment, "work_assignment"),
-        (ActivityEventType::WorkSla, "work_sla"),
         (ActivityEventType::HuddleStarted, "huddle_started"),
         (ActivityEventType::HuddleMissed, "huddle_missed"),
         (ActivityEventType::EventInvitation, "event_invitation"),
@@ -243,8 +240,6 @@ fn activity_enums_are_snake_case() {
     let sources = [
         (ActivitySourceType::Message, "message"),
         (ActivitySourceType::SavedItem, "saved_item"),
-        (ActivitySourceType::WorkThreadEvent, "work_thread_event"),
-        (ActivitySourceType::BoardSlaNudge, "board_sla_nudge"),
         (ActivitySourceType::HuddleGrant, "huddle_grant"),
         (ActivitySourceType::Event, "event"),
         (ActivitySourceType::AgentApproval, "agent_approval"),
@@ -317,7 +312,6 @@ fn activity_round_trips() {
     }
     let caps = [
         (AgentBudgetCap::Messages, "messages"),
-        (AgentBudgetCap::BoardPosts, "board_posts"),
         (AgentBudgetCap::ExternalActions, "external_actions"),
     ];
     for (value, wire) in caps {
@@ -493,14 +487,13 @@ fn search_round_trips() {
             conversations: vec![conversation()],
             next_cursor: Some("MjAyNi0xMC0wNlQwOToxNTowMC4xMjNafDkwMDE".into()),
             sections: vec![SearchSection {
-                kind: SearchSectionKind::WorkThreads,
+                kind: SearchSectionKind::Events,
                 rows: vec![SearchSectionRow {
                     id: 88,
                     room_id: 12,
                     room_kind: RoomKind::Open,
                     title: "Launch checklist".into(),
                     time: "2026-10-06T10:00:00.000Z".into(),
-                    work_status: Some(WorkStatus::InProgress),
                     cancelled: false,
                 }],
             }],
@@ -515,13 +508,12 @@ fn search_round_trips() {
             "users": [serde_json::to_value(user()).unwrap()],
             "conversations": [conversation_wire()],
             "nextCursor": "MjAyNi0xMC0wNlQwOToxNTowMC4xMjNafDkwMDE",
-            "sections": [{"kind": "work_threads", "rows": [{
+            "sections": [{"kind": "events", "rows": [{
                 "id": 88,
                 "roomId": 12,
                 "roomKind": "open",
                 "title": "Launch checklist",
                 "time": "2026-10-06T10:00:00.000Z",
-                "workStatus": "in_progress",
                 "cancelled": false,
             }]}],
         }),
@@ -538,7 +530,6 @@ fn search_round_trips() {
     for (value, wire) in operators {
         assert_wire(&value, json!(wire));
     }
-    assert_wire(&SearchSectionKind::BoardPosts, json!("board_posts"));
     assert_wire(&SearchSectionKind::Events, json!("events"));
 
     assert_wire(

@@ -224,7 +224,7 @@ describe("recent searches", () => {
 });
 
 describe("forgetThread", () => {
-  it("drops a lost thread's replies, name and section row from every cached query", () => {
+  it("drops a lost thread's replies and name but keeps events with the same id", () => {
     const reply = messageFixture(11, 1, { threadId: 70 });
     const root = messageFixture(12, 1);
 
@@ -232,15 +232,14 @@ describe("forgetThread", () => {
       conversations: [room(1), room(1, 70)],
       sections: [
         {
-          kind: "work_threads",
+          kind: "events",
           rows: [
             {
               id: 70,
               roomId: 1,
               roomKind: "open",
-              title: "thread 70",
+              title: "Team meeting",
               time: reply.createdAt,
-              workStatus: null,
               cancelled: false,
             },
           ],
@@ -254,7 +253,7 @@ describe("forgetThread", () => {
     expect(list?.messages.map((message) => message.id)).toEqual([12]);
     expect(list?.conversations[conversationKey(1, 70)]).toBeUndefined();
     expect(list?.conversations[conversationKey(1, null)]).toBeDefined();
-    expect(list?.sections[0]?.rows).toEqual([]);
+    expect(list?.sections).toEqual(results.sections);
   });
 
   it("leaves the state alone when no query holds the thread", () => {

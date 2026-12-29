@@ -11,19 +11,9 @@
         "Step must belong to exactly one message or thread"
       ]
     },
-    "both": {
-      "base": [
-        "Step must belong to exactly one message or thread"
-      ]
-    },
     "foreign": {
       "message": [
         "must be the agent's own message"
-      ]
-    },
-    "unowned": {
-      "channel_thread": [
-        "must be work the agent owns"
       ]
     },
     "oversized": {
@@ -48,7 +38,7 @@
     "orphan": {},
     "limit": {
       "base": [
-        "Steps are limited to 50 per message or thread"
+        "Steps are limited to 50 per message"
       ]
     }
   },
@@ -97,20 +87,6 @@
       "error": "Step not found",
       "payload": null
     },
-    "thread": {
-      "status": 201,
-      "error": null,
-      "payload": {
-        "id": 900050002,
-        "thread_id": 900060003,
-        "name": "Reproduce",
-        "status": "running",
-        "output_summary": "Found",
-        "position": 0,
-        "created_at": "2026-03-02T16:00:00.000Z",
-        "updated_at": "2026-03-02T16:00:00.000Z"
-      }
-    },
     "missing_post_grant": {
       "status": 403,
       "error": "Forbidden: agent lacks post_messages capability",
@@ -119,11 +95,6 @@
     "revoked_update": {
       "status": 403,
       "error": "Forbidden: agent lacks post_messages capability",
-      "payload": null
-    },
-    "revoked_thread": {
-      "status": 403,
-      "error": "Forbidden: agent lacks manage_threads capability",
       "payload": null
     }
   },

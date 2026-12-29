@@ -1,5 +1,4 @@
 //! Sync authentication, revocation and after-commit event delivery.
-pub mod board_digests;
 mod connection;
 mod event_cards;
 mod github_cards;

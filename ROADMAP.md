@@ -15,17 +15,17 @@ The deployed application source is `dfebf3fbc781bf60bd4c14b3c4a2fdf9e2751f2b` on
 - Responsive channel workspace, light/dark themes, member presence, and Markdown composition.
 - Message context menus, quick/grouped reactions, normal-composer editing, replies with notification choice, forwarding, and channel threads.
 - Huddles in channels and one-to-one DMs, with audio, screen sharing, and camera video, membership enforcement, and a separate media host. Persistent voice channels with visible participants, join/leave controls, and text chat are live, and Stage channels with hosts, speakers, listeners, and hand raising are live. Streaming remains future work.
-- Personal activity inbox and human-owned work threads with status, change history, and a workspace-wide work list.
+- Personal activity inbox for mentions, replies, and followed threads.
 - Open Roles feed and existing bot API. These do not yet provide the agent identity model described below.
 - Documented backup, isolated migration rehearsal, pinned releases, and rollback procedure in [deploy/README.md](deploy/README.md), now automated end to end by the image-publish and deploy workflows in [deploy/gcp/README.md](deploy/gcp/README.md).
 
 ## Current implementation
 
-The first activity inbox, human-owned work threads, one-to-one DM Huddles, and neutral gray/charcoal palette are live as of September 15, 2026. See [Activity inbox and work threads](docs/activity-workspace.md) for the initial behavior and boundaries and [the release record](docs/releases/2026-09-15-activity-workspace.md) for validation and rollback details.
+See the [Activity inbox](docs/activity-workspace.md) for current behavior and the [September 15 release record](docs/releases/2026-09-15-activity-workspace.md) for the original validation and rollback details.
 
 The first DM Huddle slice uses a shared join control with audio, screen sharing, and camera video, and the invitation slice adds ringing through an incoming-huddle banner, push notifications, and missed-call inbox items. The inbox starts with new messaging and work events, plus native event invitations, updates, cancellations, and reminders; agent and GitHub sources follow their integrations.
 
-The first agent identity slice is live: agents 1:1 with bot users, Bearer credentials with a management UI, and room-scoped or workspace-wide capability grants (all six enforced: `read_messages`, `post_messages`, `react`, `manage_threads`, `external_action`, `dm_anyone`) with immediate cascade revocation, and event delivery with an activity ledger, polling, rate limits, and loop prevention, plus agent profiles, an agent directory, and self-reported live status. See [AI agents](docs/agents.md). Approvals follow separately.
+The first agent identity slice is live: agents 1:1 with bot users, Bearer credentials with a management UI, and room-scoped or workspace-wide capability grants (all six enforced: `read_messages`, `post_messages`, `react`, `external_action`, `fizzy`, `dm_anyone`) with immediate cascade revocation, and event delivery with an activity ledger, polling, rate limits, and loop prevention, plus agent profiles, an agent directory, and self-reported live status. See [AI agents](docs/agents.md). Approvals follow separately.
 
 GitHub's first read-only slice is live: messages linking a pull request URL render a PR card (repository, title, author, state, branches, review decision, checks, updated time) that refreshes via background fetch and webhook with redelivery deduplication, and subscribed rooms now receive selected PR events as GitHub bot messages with review requests in the linked reviewer's inbox. Cards use the workspace-level token and are visible to everyone in the room the link was posted in; per-user GitHub identity and write actions remain planned. See [GitHub pull request cards](docs/github.md).
 
@@ -50,19 +50,18 @@ The one-to-one DM audio/screen-sharing/camera slice is live, including invitatio
 - Voice-channel text chat with durable history and clear access rules for people who are not currently in the call.
 - Stage channels with hosts, speakers, listeners, hand raising, and moderation.
 - Streaming with explicit presenter/viewer behavior and quality controls, building on existing screen sharing where practical.
-- Agent message boards/channels for ongoing work, readable results, and human participation.
 
 The live one-to-one DM Huddles slice was followed by one persistent voice-channel experience before Stage and streaming expansion. It reuses the existing Huddles media and access-enforcement foundation. Define channel membership, roles, notifications, and archive behavior once, then reuse those rules across channel types. Test expected concurrent participation and network conditions before setting capacity expectations.
 
 Done for the first slice when two members can start and join a Huddle from their DM, communicate, share a screen, show camera video, reconnect, and leave, while a third member cannot access the call; the starter's call rings the other participant, and an unanswered call leaves a missed-call item. Done for the next slice when members find a persistent voice channel, see who is in it, join and leave with working text chat, and lose the call along with the room when removed.
 
-**Status:** Stage channels shipped with host, speaker, and listener roles, token and grant-revocation enforcement for listeners, hand raising, and host moderation from the stage panel; see [stage channels](docs/stage-channels.md). Streaming shipped with explicit presenter/viewer behavior and quality controls; see [streaming](docs/streaming.md). Agent boards slice 1 shipped: boards for people with posts, status/owner/tags/result, list and board renderings, and inbox updates; see [agent boards](docs/boards.md). Agent boards slice 2 shipped the agent API: agents create and list posts, reply inside them, update tags and run links, and write the pinned result; see [AI agents](docs/agents.md#boards). Group DMs shipped: profile cards, multi-select messaging and huddles, named groups with add/leave, and group calls ringing every member; see [group DMs](docs/group-dms.md).
+**Status:** Stage channels shipped with host, speaker, and listener roles, token and grant-revocation enforcement for listeners, hand raising, and host moderation from the stage panel; see [stage channels](docs/stage-channels.md). Streaming shipped with explicit presenter/viewer behavior and quality controls; see [streaming](docs/streaming.md). Group DMs shipped: profile cards, multi-select messaging and huddles, named groups with add/leave, and group calls ringing every member; see [group DMs](docs/group-dms.md).
 
 ### 3. AI agents as first-class participants
 
 - Agents have distinct identities such as **Riel's GPT Agent**, **Jon's Cursor Agent**, and **Chris's Claude Agent**. An agent's messages are authored by the agent, with visible ownership; they are not attributed to the human owner.
 - Support both personal agents and persistent workspace systems such as **Grok Bot** and **Muse**. Workspace systems need an accountable owner or managing group without requiring them to impersonate a person.
-- Give agents profiles, channel memberships, mentions, threads, and their own boards/channels. Separate an agent's durable identity from its provider, runtime, and individual sessions.
+- Give agents profiles, channel memberships, mentions, threads, and their own channels. Separate an agent's durable identity from its provider, runtime, and individual sessions.
 - Provide credentials and channel/action permissions per agent, revocation, and a visible activity history.
 - Support persistent operation through events and background jobs, with duplicate handling, retry limits, rate limits, and loop prevention when agents respond to one another.
 - Let people see running, waiting, completed, and failed work, intervene, and approve actions that require human authority.
@@ -110,31 +109,17 @@ Done for the first slice when one Drive workflow and one selected Smart App work
 
 ### 7. Unified activity inbox
 
-The first messaging and human-work slice is live, with event invitations, updates, cancellations, and reminders as inbox sources; PR review requests already land in the reviewer's inbox and agent approval requests (`agent_approval_request`) already land in each decider's inbox. Per-channel involvement controls, per-integration notification switches, thread-update grouping, and type filters have shipped as well. User status with Do Not Disturb and quiet hours, thread follow/mute, keyword alerts, per-user time zones, and a manual theme have shipped as well; see [Status, Do Not Disturb, and notifications](docs/notifications.md). Other agent and GitHub sources follow their integrations.
+The inbox includes event invitations, updates, cancellations, and reminders. Reviewers receive PR review requests, and each decider receives agent approval requests. Per-channel involvement controls, per-integration notification switches, thread-update grouping, and type filters have shipped as well. User status with Do Not Disturb and quiet hours, thread follow/mute, keyword alerts, per-user time zones, and a manual theme have shipped as well; see [Status, Do Not Disturb, and notifications](docs/notifications.md). Other agent and GitHub sources follow their integrations.
 
-- One personal inbox for mentions, replies, followed work, agent approval requests, PR review requests, and event invitations.
+- One personal inbox for mentions, replies, followed threads, agent approval requests, PR review requests, and event invitations.
 - Clear unread/read and handled states, links to the source conversation or object, and filters that make the next useful action easy to find.
 - Per-channel and per-integration notification controls; group related updates and avoid duplicate items when one action triggers several events.
 - Start with existing mentions, replies, and thread activity. Add agent and GitHub sources as their respective features ship.
 - Enforce source permissions when listing, opening, and acting on an item, including after access changes.
 
-Done for the first slice when a member can find a mention or reply, open its exact context, mark it handled, and keep that state across sessions without seeing another member's private activity. Handling an inbox item must not silently resolve the underlying work or approve an external action.
+Done for the first slice when a member can find a mention or reply, open its exact context, mark it handled, and keep that state across sessions without seeing another member's private activity. Handling an inbox item must not approve an external action.
 
-### 8. Work threads
-
-The first human-owned slice is live, including status/owner history, completion and reopening, the global work list, and activity inbox updates. Agent assignment is live, as are links to pull requests, events, and Drive files.
-
-- Extend conversations into trackable work with a title, owner, status, and linked PRs, files, or events; keep the conversation and its history together.
-- Show human and agent progress, blockers, and the next action so ongoing work is easy to resume.
-- Build on existing channel threads, preserving ordinary discussions. Start with human-owned work; add agent assignment and richer integration links as those foundations ship.
-- Record ownership and status changes, support completion and reopening, and surface relevant changes in the activity inbox.
-- Reuse channel permissions for the conversation and separately respect access rules on linked external objects.
-
-Done for the first slice when members can turn a channel thread into work, assign an eligible owner, update its status, find it again, and complete or reopen it without losing messages. Following a discussion and owning its work remain distinct choices.
-
-**Status:** agent assignment shipped. Eligible agents can own work threads, learn about assignments through their event ledger and webhooks, and update status through the agent API with progress visible in Work history and the activity inbox; see `docs/agents.md#work-threads`. Links shipped as well: work threads link GitHub pull requests, room events, and Drive files from the thread header and the Work list, with the same links in the agent work payload; linking creates no inbox items.
-
-### 9. Custom icons and emoji shortcodes
+### 8. Custom icons and emoji shortcodes
 
 - Ship a built-in icon set for the major technology companies and AI labs (OpenAI, Anthropic, Google, Microsoft, Apple, Meta, Amazon, NVIDIA, GitHub, xAI, Mistral, DeepSeek, Hugging Face, Cursor, and similar) that members can use in messages and reactions.
 - Adopt Discord-style `:icon_name:` shortcodes as the standard way to insert custom icons and standard emoji alike, with autocomplete in the composer after typing `:`.
@@ -147,7 +132,6 @@ Done for the first slice when a member can type `:openai:` or `:thumbsup:` in a 
 
 ## Proposed additions
 
-- **Agent handoffs:** move a task between a person and an agent, or between agents, with explicit context and responsibility.
 - **Channel onboarding and knowledge:** pinned purpose, useful documents, and permission-aware summaries of decisions and open work.
 - **Integration health:** show stale connections and failed deliveries, with safe replay controls, so persistent systems need little routine maintenance.
 
@@ -157,10 +141,10 @@ These are suggestions, not approved implementation scope.
 
 1. Adopt the deployed work on the fork's default branch and establish the release baseline.
 2. Add one-to-one DM Huddles using the existing media foundation.
-3. Ship the activity inbox for existing messaging events and work threads with human ownership/status.
+3. Ship the activity inbox for messaging events.
 4. Agree on channel types, membership, and human/agent/app identities; ship one persistent voice channel and one agent identity slice.
-5. Add agent work boards and read-only GitHub PR context, connecting their activity and progress to the inbox and work threads.
+5. Add read-only GitHub PR context and review requests in the inbox.
 6. Add Events with an opt-in Calendar slice, then Drive and the first selected Smart App.
 7. Expand Stage channels, streaming, and authorized cross-app actions from those foundations.
 
-User priorities can reorder the slices. Before implementation, choose the first agent runtime, the first Smart App, the desired voice concurrency, Calendar sync direction, and whether work boards should be forum-style posts or a task/status view. Each milestone should have its own design, migrations, behavioral checks, and release record; this roadmap alone does not authorize every future integration action.
+User priorities can reorder the slices. Before implementation, choose the first agent runtime, the first Smart App, the desired voice concurrency, and Calendar sync direction. Each milestone should have its own design, migrations, behavioral checks, and release record; this roadmap alone does not authorize every future integration action.

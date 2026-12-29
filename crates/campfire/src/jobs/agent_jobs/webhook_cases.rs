@@ -12,7 +12,7 @@ use campfire_db::Webhook;
 use campfire_db::models::agent_delivery as domain;
 use campfire_db::models::agent_delivery::AgentEvent;
 use campfire_db::models::agent_delivery::AttemptOutcome;
-use campfire_db::{ChannelThread, NewChannelThread, NewMessage, RoomType};
+use campfire_db::{ChannelThread, NewChannelThread, NewMessage};
 use campfire_jobs::JobResult;
 use std::{
     collections::HashSet,
@@ -23,11 +23,11 @@ async fn setup(shape: &str, legacy: bool, locked: bool) -> (TestApp, AgentEvent,
     let shape = shape.to_owned();
     let (e,bot)=t.db().write(move|tx| {
         let bot=if legacy {User::create_bot(tx,"Legacy Sync",Some("http://bots.example:8080/hook"))?.id} else {BENDER};
-        let room=if shape=="board" {Room::create_for(tx,RoomType::Board,Some("Sync Board"),DAVID,&[DAVID,bot])?} else {let r=Room::find(tx.conn(),ALL_TALK)?;r.grant_to(tx,&[bot])?;r};
+let room=Room::find(tx.conn(),ALL_TALK)?;room.grant_to(tx,&[bot])?;
         tx.conn().execute("UPDATE webhooks SET url='http://bots.example:8080/hook',signing_secret=NULL WHERE user_id=?",[bot])?;
         let m=if shape=="root" {Message::create(tx,NewMessage {room_id:room.id,creator_id:DAVID,body:Some("First post!".into()),..Default::default()})?}
         else {
-            let mut thread=ChannelThread::create(tx,NewChannelThread {room_id:room.id,creator_id:DAVID,name:Some("Sync chat".into()),work_status:(shape=="board").then(||"in_progress".into()),..Default::default()})?;
+            let mut thread=ChannelThread::create(tx,NewChannelThread {room_id:room.id,creator_id:DAVID,name:Some("Sync chat".into()),..Default::default()})?;
             let m=thread.post_message(tx,DAVID,NewMessage {body:Some("First post!".into()),..Default::default()})?;
             if locked {thread.lock_conversation(tx)?;}
             m
@@ -164,10 +164,6 @@ async fn ws11_webhook_case_agent_thread_text_reply() {
 #[tokio::test]
 async fn ws11_webhook_case_legacy_thread_text_reply() {
     text("thread", true, false).await;
-}
-#[tokio::test]
-async fn ws11_webhook_case_board_text_reply() {
-    text("board", false, false).await;
 }
 #[tokio::test]
 async fn ws11_webhook_case_root_references_trigger() {

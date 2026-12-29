@@ -14,7 +14,7 @@ import type { IconName } from "../../ui/icons/icon.tsx";
 export type ManagedKind = Exclude<RoomKind, "direct">;
 
 /** What the create dialog offers: one text channel (public or private) and the call kinds. */
-export type Channel = "text" | "voice" | "stage" | "board";
+export type Channel = "text" | "voice" | "stage";
 
 export interface ChannelOption {
   readonly channel: Channel;
@@ -42,11 +42,10 @@ export const CHANNEL_OPTIONS: readonly ChannelOption[] = [
     blurb: "Hosts speak while everyone listens",
     icon: "radio",
   },
-  { channel: "board", title: "Board", blurb: "Posts and tasks for a team", icon: "boards" },
 ];
 
 /** The classic page names for the new-room routes (`/app/rooms/new/<slug>`). */
-export const NEW_ROOM_SLUGS = ["open", "closed", "voice", "stage", "board"] as const;
+export const NEW_ROOM_SLUGS = ["open", "closed", "voice", "stage"] as const;
 
 export type NewRoomSlug = (typeof NEW_ROOM_SLUGS)[number];
 
@@ -96,9 +95,9 @@ export const VOICE_BITRATES = [48_000, 64_000, 96_000, 128_000, 256_000, 384_000
 /** What a room without its own voice bitrate (`null`) gets: LiveKit's 48 kbps music preset. */
 export const DEFAULT_VOICE_BITRATE = 48_000;
 
-/** Whether a room's settings offer a voice bitrate: every kind that holds calls, not a board. */
+/** Whether a room's settings offer a voice bitrate: every kind that holds calls. */
 export function hasVoiceBitrate(kind: RoomKind): boolean {
-  return kind !== "board" && kind !== "direct";
+  return kind !== "direct";
 }
 
 /** A bitrate as people read it: `96 kbps`. */
@@ -153,8 +152,6 @@ export function createBody(
       return { type: "voice", clientRoomId, name, iconName, userIds };
     case "stage":
       return { type: "stage", clientRoomId, name, iconName, userIds };
-    case "board":
-      return { type: "board", clientRoomId, name, iconName, userIds };
   }
 }
 
@@ -215,8 +212,6 @@ export function updateBody(form: RoomForm, kind: ManagedKind, draft: RoomDraft):
       return { type: "voice", ...members };
     case "stage":
       return { type: "stage", ...members };
-    case "board":
-      return { type: "board", ...members };
   }
 }
 
@@ -325,7 +320,6 @@ export function roomLabel(kind: RoomKind, name: string): string {
 const LEAVE_NOUNS = {
   open: "channel",
   closed: "channel",
-  board: "board",
   voice: "voice channel",
   stage: "stage",
 } as const satisfies Record<ManagedKind, string>;

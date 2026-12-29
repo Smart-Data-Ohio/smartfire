@@ -517,12 +517,6 @@ async fn deliver(
         })
         .await
         .map_err(db_error)?;
-    if room.board() {
-        return Err(fail(
-            c,
-            validation("room", "cannot accept webhook messages"),
-        ));
-    }
     c.set_current(concerns::CurrentUser(author));
     let parameters = MessageParams {
         markdown_source: Some(input.content.unwrap_or_default()),

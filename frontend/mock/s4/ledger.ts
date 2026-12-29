@@ -8,7 +8,7 @@
  * viewer isn't in, and two pairs sharing a timestamp (one across the page boundary). Scout and
  * Atlas get a few each; the others none.
  *
- * Entries are presented per viewer: `roomName`, `detail`, `external.message`, `handoffSummary`
+ * Entries are presented per viewer: `roomName`, `detail`, `external.message`
  * and `content` are `null` unless the viewer is an administrator or a member of the entry's room
  * (an entry with no room is never gated).
  */
@@ -38,7 +38,7 @@ export const EMBER_LEDGER_SIZE = 84;
 /** A stored type this backend's contract doesn't know, omitted after paging. */
 export const UNKNOWN_LEDGER_TYPE = "budget_threshold_crossed";
 
-/** The cut `content` and `handoffSummary` get: 140 characters, the last three `...`. */
+/** The cut `content` gets: 140 characters, the last three `...`. */
 function cut(text: string): string {
   const chars = [...text];
 
@@ -62,7 +62,6 @@ interface LedgerRecord {
   readonly webhookAttempts: number;
   readonly webhookLastError: string | null;
   readonly external: AgentExternalResult | null;
-  readonly handoffSummary: string | null;
   /** Whether the agent could read the message (a member with `read_messages` there). */
   readonly readable: boolean;
 }
@@ -80,7 +79,6 @@ const BLANK = {
   webhookAttempts: 1,
   webhookLastError: null,
   external: null,
-  handoffSummary: null,
   readable: true,
 } as const;
 
@@ -161,17 +159,6 @@ export function createLedger(ctx: S2Context, agents: Agents): Ledger {
       roomId: ROOM_IDS.design,
       external: { action: "create_card", status: "created", message: "Card #42 on Launch board" },
     }),
-    (index) => ({
-      ...BLANK,
-      eventType: "work_handed_off",
-      outcome: "acknowledged",
-      roomId: ROOM_IDS.engineering,
-      actorId: person(index),
-      hop: 1,
-      handoffSummary: cut(
-        "Release 2.0.1 is green on staging; the only open item is the Safari reconnect bug, which Scout is reproducing. Production deploy waits on Riel's approval in #engineering.",
-      ),
-    }),
     () => ({
       ...BLANK,
       eventType: "posted",
@@ -210,14 +197,6 @@ export function createLedger(ctx: S2Context, agents: Agents): Ledger {
       actorId: person(index),
       detail: "/ember summarize since yesterday",
     }),
-    (index) => ({
-      ...BLANK,
-      eventType: "work_assigned",
-      outcome: "delivered",
-      roomId: ROOM_IDS.engineering,
-      actorId: person(index + 1),
-      detail: "Fix the Safari websocket reconnect",
-    }),
     () => ({
       ...BLANK,
       eventType: "delivery_suppressed_hop_limit",
@@ -245,14 +224,6 @@ export function createLedger(ctx: S2Context, agents: Agents): Ledger {
       detail: "Daily message budget 80% used",
       webhookStatus: "none",
       webhookAttempts: 0,
-    }),
-    (index) => ({
-      ...BLANK,
-      eventType: "work_unassigned",
-      outcome: "delivered",
-      roomId: ROOM_IDS.engineering,
-      actorId: person(index + 2),
-      detail: "Write the 2.0.1 release notes",
     }),
     () => ({
       ...BLANK,
@@ -310,8 +281,8 @@ export function createLedger(ctx: S2Context, agents: Agents): Ledger {
       });
     };
 
-    few(AGENT_IDS.scout, 6000, [0, 4, 8, 15]);
-    few(AGENT_IDS.atlas, 7000, [2, 12]);
+    few(AGENT_IDS.scout, 6000, [0, 4, 7, 13]);
+    few(AGENT_IDS.atlas, 7000, [2, 10]);
   };
 
   const present = (record: LedgerRecord): AgentLedgerEvent | null => {
@@ -339,7 +310,6 @@ export function createLedger(ctx: S2Context, agents: Agents): Ledger {
         record.external === null
           ? null
           : { ...record.external, message: open ? record.external.message : null },
-      handoffSummary: open ? record.handoffSummary : null,
       content: open && record.readable && message !== null ? cut(messageText(message)) : null,
     };
   };

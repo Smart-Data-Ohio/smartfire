@@ -19,9 +19,6 @@ export const EVENT_LABEL = {
   reply: "Reply",
   thread_activity: "Followed thread",
   keyword_alert: "Keyword alert",
-  work_update: "Work update",
-  work_assignment: "Work assignment",
-  work_sla: "SLA breach",
   huddle_started: "Incoming huddle",
   huddle_missed: "Missed huddle",
   event_invitation: "Event invitation",
@@ -43,9 +40,6 @@ export const EVENT_ICON = {
   reply: "reply",
   thread_activity: "thread",
   keyword_alert: "bell",
-  work_update: "briefcase",
-  work_assignment: "briefcase",
-  work_sla: "alarm-clock",
   huddle_started: "headphones",
   huddle_missed: "phone",
   event_invitation: "calendar",
@@ -69,9 +63,6 @@ export const EVENT_TONE = {
   reply: "accent",
   thread_activity: "neutral",
   keyword_alert: "mention",
-  work_update: "neutral",
-  work_assignment: "accent",
-  work_sla: "danger",
   huddle_started: "accent",
   huddle_missed: "neutral",
   event_invitation: "accent",
@@ -109,7 +100,7 @@ export const ACTIVITY_TABS: readonly ActivityTabItem[] = [
 const TAB_NOUN = {
   all: "activity",
   mentions: "mentions or replies",
-  threads: "thread or work updates",
+  threads: "thread updates",
   events: "event updates",
   agents: "agent requests",
   github: "review requests",
@@ -122,7 +113,7 @@ const TAB_NOUN = {
 const TAB_HINT = {
   all: "Mentions, replies, followed threads, reminders and requests land here.",
   mentions: "When someone @-mentions you, replies to you or trips a keyword, it shows up here.",
-  threads: "Replies in threads you follow and changes to your work show up here.",
+  threads: "Replies in threads you follow show up here.",
   events: "Invitations, changes and reminders for your events show up here.",
   agents: "Approval requests and budget notices from your agents show up here.",
   github: "Pull request reviews requested of you show up here.",
@@ -175,7 +166,6 @@ export const APPROVAL_STATUS_LABEL = {
 /** Which agent budget ran out, as a chip reads it. */
 export const BUDGET_CAP_LABEL = {
   messages: "Message cap",
-  board_posts: "Board post cap",
   external_actions: "External action cap",
 } as const satisfies Record<AgentBudgetCap, string>;
 

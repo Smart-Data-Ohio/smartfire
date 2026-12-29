@@ -15,16 +15,13 @@ use crate::controllers::presenters::test_support::{
 };
 
 /// Bender's agent: a workspace agent David owns. Bender is in All Talk, Archive, the release
-/// board and a direct room with Kevin.
+/// closed room and a direct room with Kevin.
 const AGENT: i64 = 773018776;
 const ARCHIVE: i64 = 699448327;
-const DESIGNERS: i64 = 654632876;
 /// The seed's pending request (in Designers), with inbox items for David and Jason.
 const SEEDED_APPROVAL: i64 = 1;
 /// A member in no room at all.
 const LOU: i64 = 773523958;
-/// Designers' thread.
-const THREAD: i64 = 1;
 /// One of Bender's own messages, in All Talk.
 const BENDERS_MESSAGE: i64 = 935961918;
 
@@ -145,7 +142,7 @@ async fn a_profile_shows_management_and_grants_only_to_its_managers() {
     let mut david = a.sign_in(DAVID).await;
     let profile: api::AgentProfile = parse(&david.send(get(&path)).await);
     let management = profile.management.expect("the owner manages it");
-    assert_eq!(management.budget_usage.len(), 3);
+    assert_eq!(management.budget_usage.len(), 2);
     assert!(profile.grants.is_some());
     assert!(profile.rooms.iter().any(|room| room.room_id == ALL_TALK));
 
@@ -1041,71 +1038,45 @@ async fn agent_steps_reach_the_parents_conversation_and_the_message() {
     let Some(a) = app(true).await else { return };
     let (addr, server) = serve(&a).await;
     let mut david = a.sign_in(DAVID).await;
-    let topics = [format!("room:{ALL_TALK}"), format!("thread:{THREAD}")];
+    let topics = [format!("room:{ALL_TALK}")];
     let mut sync = Sync::connect(addr, &david.cookie_header(), &topics).await;
     sync.welcome().await;
-    // Steps go on the agent's own messages, and on work it owns.
+    let message_id = BENDERS_MESSAGE;
     a.db()
-        .write(|tx| {
-            tx.conn().execute(
-                "UPDATE channel_threads SET work_status = 'in_progress', work_owner_id = ? WHERE id = ?",
-                [BENDER, THREAD],
+        .write(move |tx| {
+            AgentStep::create(
+                tx,
+                NewAgentStep {
+                    agent_id: AGENT,
+                    message_id,
+                    name: "Fetch the logs".into(),
+                    status: "done".into(),
+                    duration_ms: Some(420),
+                    ..Default::default()
+                },
             )?;
+            tx.emit_after_commit(Event::broadcast(&StepParentChange { message_id }));
             Ok(())
         })
         .await
         .unwrap();
-
-    for (message_id, thread_id) in [(Some(BENDERS_MESSAGE), None), (None, Some(THREAD))] {
-        a.db()
-            .write(move |tx| {
-                AgentStep::create(
-                    tx,
-                    NewAgentStep {
-                        agent_id: AGENT,
-                        message_id,
-                        channel_thread_id: thread_id,
-                        name: "Fetch the logs".into(),
-                        status: "done".into(),
-                        duration_ms: Some(420),
-                        ..Default::default()
-                    },
-                )?;
-                tx.emit_after_commit(Event::broadcast(&StepParentChange {
-                    message_id,
-                    thread_id,
-                }));
-                Ok(())
-            })
-            .await
-            .unwrap();
-        let event = sync
-            .until(
-                |event| matches!(&event.payload, api::SyncPayload::AgentSteps(_)),
-                |_| false,
-            )
-            .await;
-        let api::SyncPayload::AgentSteps(changed) = event.payload else {
-            unreachable!()
-        };
-        let expected_topic = match thread_id {
-            Some(thread) => format!("thread:{thread}"),
-            None => format!("room:{ALL_TALK}"),
-        };
-        assert_eq!(event.topic, expected_topic);
-        assert_eq!(
-            (changed.message_id, changed.thread_id),
-            (message_id, thread_id)
-        );
-        let step = changed.steps.last().expect("the new step");
-        assert_eq!(
-            (step.name.as_str(), step.status, step.duration_ms),
-            ("Fetch the logs", api::AgentStepStatus::Done, Some(420))
-        );
-        if thread_id.is_some() {
-            assert_eq!(changed.room_id, DESIGNERS);
-        }
-    }
+    let event = sync
+        .until(
+            |event| matches!(&event.payload, api::SyncPayload::AgentSteps(_)),
+            |_| false,
+        )
+        .await;
+    let api::SyncPayload::AgentSteps(changed) = event.payload else {
+        unreachable!()
+    };
+    let expected_topic = format!("room:{ALL_TALK}");
+    assert_eq!(event.topic, expected_topic);
+    assert_eq!((changed.message_id, changed.thread_id), (message_id, None));
+    let step = changed.steps.last().expect("the new step");
+    assert_eq!(
+        (step.name.as_str(), step.status, step.duration_ms),
+        ("Fetch the logs", api::AgentStepStatus::Done, Some(420))
+    );
 
     // The message carries its steps on every read.
     let page: api::MessagePage = parse(
@@ -1166,8 +1137,8 @@ async fn the_ledger_hides_an_owners_dm_from_an_administrator_outside_it() {
         })
         .await
         .unwrap();
-    let hidden = ledger_entry(&a, "work_handed_off", Some(owners), None, json!({}), 1).await;
-    let shown = ledger_entry(&a, "work_handed_off", Some(agents), None, json!({}), 2).await;
+    let hidden = ledger_entry(&a, "slash_command", Some(owners), None, json!({}), 1).await;
+    let shown = ledger_entry(&a, "slash_command", Some(agents), None, json!({}), 2).await;
 
     let mut david = a.sign_in(DAVID).await;
     let page: api::AgentLedgerPage = parse(
@@ -1199,13 +1170,12 @@ async fn the_ledger_is_for_managers_and_gates_what_a_room_outsider_reads() {
     let response = kevin.send(get("/api/v1/agents/999999/events")).await;
     assert_eq!(response.status, StatusCode::NOT_FOUND);
 
-    let summary = "x".repeat(200);
     let outside = ledger_entry(
         &a,
-        "work_handed_off",
+        "slash_command",
         Some(ALL_TALK),
         Some(BENDERS_MESSAGE),
-        json!({"handoff": {"summary": summary}}),
+        json!({}),
         1,
     )
     .await;
@@ -1233,12 +1203,9 @@ async fn the_ledger_is_for_managers_and_gates_what_a_room_outsider_reads() {
             .unwrap_or_else(|| panic!("entry {id}"))
     };
     let entry = find(&page, outside);
-    assert_eq!(entry.event_type, api::AgentLedgerEventType::WorkHandedOff);
+    assert_eq!(entry.event_type, api::AgentLedgerEventType::SlashCommand);
     assert_eq!(entry.room_name.as_deref(), Some("All Talk"));
     assert_eq!(entry.detail.as_deref(), Some("Room detail"));
-    let handoff = entry.handoff_summary.expect("the summary");
-    assert_eq!(handoff.chars().count(), 140);
-    assert!(handoff.ends_with("..."), "{handoff}");
     assert_eq!(
         (entry.webhook_status, entry.webhook_attempts),
         (api::AgentWebhookStatus::Failed, 2)
@@ -1262,13 +1229,8 @@ async fn the_ledger_is_for_managers_and_gates_what_a_room_outsider_reads() {
     let entry = find(&page, outside);
     assert_eq!(entry.room_id, Some(ALL_TALK));
     assert_eq!(
-        (
-            entry.room_name,
-            entry.detail,
-            entry.handoff_summary,
-            entry.content
-        ),
-        (None, None, None, None)
+        (entry.room_name, entry.detail, entry.content),
+        (None, None, None)
     );
     let entry = find(&page, inside);
     assert_eq!(entry.room_name.as_deref(), Some("Archive"));
@@ -1366,12 +1328,12 @@ async fn deleting_a_private_room_keeps_its_ledger_text_hidden_from_an_outside_ow
         })
         .await
         .unwrap();
-    let handoff = ledger_entry(
+    let command = ledger_entry(
         &a,
-        "work_handed_off",
+        "slash_command",
         Some(ALL_TALK),
         Some(BENDERS_MESSAGE),
-        json!({"handoff": {"summary": "Private handoff"}}),
+        json!({}),
         1,
     )
     .await;
@@ -1415,16 +1377,11 @@ async fn deleting_a_private_room_keeps_its_ledger_text_hidden_from_an_outside_ow
             .unwrap_or_else(|| panic!("entry {id}"))
     };
     let assert_hidden = |page: &api::AgentLedgerPage, room_id| {
-        let entry = find(page, handoff);
+        let entry = find(page, command);
         assert_eq!(entry.room_id, room_id);
         assert_eq!(
-            (
-                entry.room_name,
-                entry.detail,
-                entry.handoff_summary,
-                entry.content
-            ),
-            (None, None, None, None)
+            (entry.room_name, entry.detail, entry.content),
+            (None, None, None)
         );
         let entry = find(page, github);
         assert_eq!(entry.room_id, room_id);
@@ -1475,10 +1432,9 @@ async fn deleting_a_private_room_keeps_its_ledger_text_hidden_from_an_outside_ow
 
     let mut administrator = a.sign_in(DAVID).await;
     let page: api::AgentLedgerPage = parse(&administrator.send(get(&path)).await);
-    let entry = find(&page, handoff);
+    let entry = find(&page, command);
     assert_eq!(entry.room_id, None);
     assert_eq!(entry.detail.as_deref(), Some("Room detail"));
-    assert_eq!(entry.handoff_summary.as_deref(), Some("Private handoff"));
     let entry = find(&page, github);
     assert_eq!(entry.detail.as_deref(), Some("Room detail"));
     assert_eq!(
@@ -1507,7 +1463,7 @@ async fn the_ledger_pages_past_unknown_types_without_losing_timestamp_ties() {
             let now = tx.now().as_second();
             for index in (0..235).rev() {
                 let at = campfire_db::Timestamp::from_second(now - index / 7);
-                let event_type = if index < 125 { "future_unknown" } else { "work_assigned" };
+                let event_type = if index < 125 { "future_unknown" } else { "mention" };
                 tx.conn().execute(
                     "INSERT INTO agent_events (agent_id, room_id, event_type, outcome, created_at) VALUES (?, ?, ?, 'delivered', ?)",
                     rusqlite::params![AGENT, ARCHIVE, event_type, at],
@@ -1525,13 +1481,17 @@ async fn the_ledger_pages_past_unknown_types_without_losing_timestamp_ties() {
             for boundary in [50, 100, 150, 200] {
                 assert_eq!(rows[boundary - 1].2, rows[boundary].2, "a tie across page {boundary}");
             }
-            let expected = rows.iter().filter(|row| row.1 == "work_assigned").map(|row| row.0).collect::<Vec<_>>();
+            let expected = rows.iter().filter(|row| row.1 == "mention").map(|row| row.0).collect::<Vec<_>>();
             let unknown = rows.iter().filter(|row| row.1 == "future_unknown").map(|row| row.0).collect::<std::collections::BTreeSet<_>>();
             Ok((expected, unknown))
         })
         .await
         .unwrap();
     assert_eq!((expected.len(), unknown.len()), (110, 125));
+    // Known retired types must not consume any of the 50 slots in the first page.
+    for kind in ["work_assigned", "work_unassigned", "work_handed_off"] {
+        ledger_entry(&a, kind, Some(ARCHIVE), None, json!({}), 0).await;
+    }
     let mut david = a.sign_in(DAVID).await;
     let path = format!("/api/v1/agents/{AGENT}/events");
     let mut next = None;
@@ -1547,7 +1507,7 @@ async fn the_ledger_pages_past_unknown_types_without_losing_timestamp_ties() {
         let page: api::AgentLedgerPage = parse(&reply);
         lengths.push(page.events.len());
         for event in &page.events {
-            assert_eq!(event.event_type, api::AgentLedgerEventType::WorkAssigned);
+            assert_eq!(event.event_type, api::AgentLedgerEventType::Mention);
             assert!(!unknown.contains(&event.id));
         }
         events.extend(page.events);
@@ -1613,8 +1573,15 @@ async fn ledger_filters_private_context_for_owner_and_agent_before_pagination() 
     )
     .await;
     for _ in 0..52 {
-        ledger_entry(&a, "work_handed_off", Some(ALL_TALK), None,
-            json!({"thread_id":thread_id,"thread_visibility":"private","handoff":{"summary":"secret summary"}}), 0).await;
+        ledger_entry(
+            &a,
+            "slash_command",
+            Some(ALL_TALK),
+            None,
+            json!({"thread_id":thread_id,"thread_visibility":"private"}),
+            0,
+        )
+        .await;
     }
     a.db()
         .write(move |tx| {
@@ -1649,7 +1616,7 @@ async fn ledger_filters_private_context_for_owner_and_agent_before_pagination() 
     assert!(
         page.events
             .iter()
-            .all(|event| event.handoff_summary.as_deref() == Some("secret summary"))
+            .all(|event| event.detail.as_deref() == Some("Room detail"))
     );
     a.db()
         .write(move |tx| {
@@ -1676,7 +1643,7 @@ async fn ledger_filters_private_context_for_owner_and_agent_before_pagination() 
         .unwrap();
     ledger_entry(
         &a,
-        "work_unassigned",
+        "slash_command",
         Some(ALL_TALK),
         None,
         json!({"thread_id":thread_id,"thread_visibility":"private"}),
@@ -1685,7 +1652,7 @@ async fn ledger_filters_private_context_for_owner_and_agent_before_pagination() 
     .await;
     let public_snapshot = ledger_entry(
         &a,
-        "work_unassigned",
+        "slash_command",
         Some(ALL_TALK),
         None,
         json!({"thread_id":thread_id,"thread_visibility":"public"}),

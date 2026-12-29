@@ -4,7 +4,7 @@ import { HOME_TITLES, type HomeSectionKind } from "./sections.ts";
 
 /** Where one conversation in a deleted personal category goes back to. */
 export interface DeleteDestination {
-  /** Stable section identity (e.g. `shared-30` vs `shared-31`, or `boards`), not display name. */
+  /** Stable section identity (e.g. `shared-30` vs `shared-31`), not display name. */
   readonly key: string;
   readonly home: HomeSectionKind;
   readonly label: string;
@@ -28,7 +28,6 @@ interface DeleteCategoryDialogProps<C extends { readonly name: string }> {
 
 const NOUNS = {
   channels: { one: "channel", many: "channels" },
-  boards: { one: "board", many: "boards" },
   voice: { one: "voice channel", many: "voice channels" },
   direct: { one: "conversation", many: "conversations" },
 } as const satisfies Record<HomeSectionKind, { readonly one: string; readonly many: string }>;

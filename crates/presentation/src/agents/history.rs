@@ -37,7 +37,6 @@ pub struct LedgerEvent {
     pub external_action: Option<String>,
     pub external_status: Option<String>,
     pub external_message: Option<String>,
-    pub handoff_summary: Option<String>,
     pub content: Option<String>,
 }
 pub fn choices(all: &str, values: &[&str]) -> Vec<(String, String)> {

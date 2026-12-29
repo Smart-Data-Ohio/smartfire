@@ -119,13 +119,6 @@ fn ws11_agent_record_validation_matches_rails_and_workspace_backfill_stays_valid
                 },
             ),
             (
-                "negative_board",
-                NewAgent {
-                    daily_board_post_cap: Some(-1),
-                    ..base()
-                },
-            ),
-            (
                 "zero_actions",
                 NewAgent {
                     daily_external_action_cap: Some(0),

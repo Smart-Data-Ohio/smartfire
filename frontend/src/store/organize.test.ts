@@ -197,7 +197,7 @@ describe("sidebar organisation reducers", () => {
   });
 
   it("allows every sidebar room kind in a personal category", () => {
-    for (const kind of ["open", "closed", "board", "voice", "stage", "direct"] as const) {
+    for (const kind of ["open", "closed", "voice", "stage", "direct"] as const) {
       expect(canCategorize(sidebarRowFixture(10, kind, kind))).toBe(true);
     }
 

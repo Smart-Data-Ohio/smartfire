@@ -437,8 +437,6 @@ pub const ACTIONS: &[&str] = &[
     "room.create",
     "room.destroy",
     "room.membership.change",
-    "board.automation.change",
-    "work.handoff",
     "workspace_icon.create",
     "workspace_icon.destroy",
     "workspace_invite.create",

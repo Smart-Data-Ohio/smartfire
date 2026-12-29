@@ -237,38 +237,6 @@
       ]
     },
     {
-      "id": "c205",
-      "setup": [
-        "INSERT INTO messages(id,room_id,creator_id,markdown_source,client_message_id,created_at,updated_at) VALUES(9018650000,654632876,773523953,'Sequence anchor','ws12-source-identity-anchor','2026-03-02 16:00:00','2026-03-02 16:00:00')",
-        "DELETE FROM sqlite_sequence WHERE name='messages'",
-        "INSERT INTO sqlite_sequence(name,seq) VALUES('messages',9018650000)",
-        "DELETE FROM activity_items",
-        "DELETE FROM keyword_alerts",
-        "UPDATE memberships SET involvement='mentions' WHERE room_id=654632876",
-        "INSERT INTO channel_threads(id,name,room_id,creator_id,created_at,updated_at,last_activity_at) VALUES(901860001,'Recorder clauses',654632876,773523953,'2026-03-02 16:00:00','2026-03-02 16:00:00','2026-03-02 16:00:00')",
-        "INSERT INTO thread_memberships(thread_id,user_id,involvement,joined_at,created_at,updated_at) VALUES(901860001,773523953,'everything','2026-03-02 16:00:00','2026-03-02 16:00:00','2026-03-02 16:00:00')",
-        "INSERT INTO thread_memberships(thread_id,user_id,involvement,joined_at,created_at,updated_at) VALUES(901860001,127326141,'everything','2026-03-02 16:00:00','2026-03-02 16:00:00','2026-03-02 16:00:00')"
-      ],
-      "steps": [
-        {
-          "action": {
-            "kind": "work",
-            "status": "planned"
-          },
-          "items": [
-            [
-              127326141,
-              "WorkThreadEvent",
-              1,
-              "work_update",
-              null,
-              null
-            ]
-          ]
-        }
-      ]
-    },
-    {
       "id": "c208",
       "setup": [
         "INSERT INTO messages(id,room_id,creator_id,markdown_source,client_message_id,created_at,updated_at) VALUES(9018650000,654632876,773523953,'Sequence anchor','ws12-source-identity-anchor','2026-03-02 16:00:00','2026-03-02 16:00:00')",
@@ -478,8 +446,8 @@
         "INSERT INTO channel_threads(id,name,room_id,creator_id,created_at,updated_at,last_activity_at) VALUES(901860001,'Recorder clauses',654632876,773523953,'2026-03-02 16:00:00','2026-03-02 16:00:00','2026-03-02 16:00:00')",
         "INSERT INTO thread_memberships(thread_id,user_id,involvement,joined_at,created_at,updated_at) VALUES(901860001,773523953,'everything','2026-03-02 16:00:00','2026-03-02 16:00:00','2026-03-02 16:00:00')",
         "INSERT INTO thread_memberships(thread_id,user_id,involvement,joined_at,created_at,updated_at) VALUES(901860001,127326141,'everything','2026-03-02 16:00:00','2026-03-02 16:00:00','2026-03-02 16:00:00')",
-        "INSERT INTO channel_threads(id,name,room_id,creator_id,work_status,created_at,updated_at,last_activity_at) VALUES(901860002,'Unassigned post',654632876,773523953,'planned','2026-03-02 16:00:00','2026-03-02 16:00:00','2026-03-02 16:00:00')",
-        "UPDATE rooms SET type='Rooms::Board' WHERE id=654632876",
+        "INSERT INTO channel_threads(id,name,room_id,creator_id,created_at,updated_at,last_activity_at) VALUES(901860002,'Unassigned post',654632876,773523953,'2026-03-02 16:00:00','2026-03-02 16:00:00','2026-03-02 16:00:00')",
+        "UPDATE rooms SET type='Rooms::Closed' WHERE id=654632876",
         "DELETE FROM agent_grants WHERE agent_id=773018776",
         "INSERT OR IGNORE INTO memberships(room_id,user_id,involvement,created_at,updated_at) VALUES(654632876,394959859,'mentions','2026-03-02 16:00:00','2026-03-02 16:00:00')",
         "INSERT INTO agent_grants(agent_id,room_id,granted_by_id,capability,created_at,updated_at) VALUES(773018776,654632876,127326141,'post_messages','2026-03-02 16:00:00','2026-03-02 16:00:00')"

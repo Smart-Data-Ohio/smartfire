@@ -32,13 +32,17 @@ fn authorized_sql() -> &'static str {
     &SQL
 }
 
+fn event_types_sql() -> &'static str {
+    static TYPES: LazyLock<String> =
+        LazyLock::new(|| super::EVENT_TYPES.map(|kind| format!("'{kind}'")).join(","));
+    &TYPES
+}
+
 fn build_authorized_sql() -> String {
     let mut sql = include_str!("access.sql").to_owned();
     for (marker, expression) in [
         ("MESSAGE_THREAD_ACCESS", "activity_messages.thread_id"),
         ("SAVED_THREAD_ACCESS", "activity_saved_messages.thread_id"),
-        ("WORK_THREAD_ACCESS", "activity_work_threads.id"),
-        ("SLA_THREAD_ACCESS", "activity_sla_threads.id"),
         (
             "SCHEDULED_THREAD_ACCESS",
             "activity_scheduled_messages.thread_id",
@@ -48,6 +52,10 @@ fn build_authorized_sql() -> String {
             super::super::channel_thread::readable_by_sql(expression, "activity_items.user_id");
         sql = sql.replace(marker, &format!("({expression} IS NULL OR {access})"));
     }
+    sql.push_str(&format!(
+        " AND activity_items.event_type IN ({})",
+        event_types_sql()
+    ));
     sql
 }
 
@@ -88,6 +96,7 @@ fn unread_messages_sql() -> String {
     );
     let visible = crate::models::ignore_policy::visible_sql("?1", "messages.creator_id");
     let thread = super::super::channel_thread::readable_by_sql("messages.thread_id", "?1");
+    let event_types = event_types_sql();
     format!(
         "WITH open_rooms AS MATERIALIZED (
             SELECT memberships.room_id FROM memberships JOIN users ON users.id=memberships.user_id
@@ -96,6 +105,7 @@ fn unread_messages_sql() -> String {
         SELECT COUNT(*) FROM activity_items INDEXED BY index_activity_items_on_unread_message_pings
         CROSS JOIN messages ON messages.id=activity_items.source_id
         WHERE activity_items.user_id=?1 AND activity_items.source_type='Message'
+            AND activity_items.event_type IN ({event_types})
             AND activity_items.read_at IS NULL AND activity_items.handled_at IS NULL
             AND messages.room_id IN (SELECT room_id FROM open_rooms) AND {visible}
             AND (messages.thread_id IS NULL OR {thread})"
@@ -103,9 +113,9 @@ fn unread_messages_sql() -> String {
 }
 
 fn activity_author_sql() -> &'static str {
-    // All eleven ActivitySource kinds: SavedItem remains accessible by choice; Session and
+    // SavedItem remains accessible by choice. Session and
     // TwoFactorCredential are the recipient's own security events, with no external author.
-    "COALESCE(activity_messages.creator_id, activity_saved_messages.creator_id, activity_work_events.actor_id, activity_sla_threads.creator_id, activity_huddle_grants.user_id, activity_events.organizer_id, activity_approval_agents.user_id, activity_budget_agents.user_id, activity_scheduled_messages.user_id)"
+    "COALESCE(activity_messages.creator_id, activity_saved_messages.creator_id, activity_huddle_grants.user_id, activity_events.organizer_id, activity_approval_agents.user_id, activity_budget_agents.user_id, activity_scheduled_messages.user_id)"
 }
 
 fn unread_activity_sql() -> String {
@@ -117,9 +127,9 @@ fn unread_activity_sql() -> String {
 }
 
 fn unmuted_activity_sql() -> String {
-    let room = "COALESCE(activity_messages.room_id, activity_saved_messages.room_id, activity_work_threads.room_id, activity_sla_nudges.room_id, activity_huddle_grants.room_id, activity_events.room_id)";
-    let favorite = "COALESCE(activity_message_memberships.favorite_position, activity_saved_memberships.favorite_position, activity_work_memberships.favorite_position, activity_sla_memberships.favorite_position, activity_huddle_memberships.favorite_position, activity_event_memberships.favorite_position)";
-    let room_category = "COALESCE(activity_message_memberships.room_category_id, activity_saved_memberships.room_category_id, activity_work_memberships.room_category_id, activity_sla_memberships.room_category_id, activity_huddle_memberships.room_category_id, activity_event_memberships.room_category_id)";
+    let room = "COALESCE(activity_messages.room_id, activity_saved_messages.room_id, activity_huddle_grants.room_id, activity_events.room_id)";
+    let favorite = "COALESCE(activity_message_memberships.favorite_position, activity_saved_memberships.favorite_position, activity_huddle_memberships.favorite_position, activity_event_memberships.favorite_position)";
+    let room_category = "COALESCE(activity_message_memberships.room_category_id, activity_saved_memberships.room_category_id, activity_huddle_memberships.room_category_id, activity_event_memberships.room_category_id)";
     format!(
         " AND {}",
         crate::models::notification_policy::unmuted_scope_sql(
@@ -252,12 +262,7 @@ impl ActivityItem {
         }
         let types: &[&str] = match query.type_filter {
             Some("mentions") => &["mention", "reply", "keyword_alert"],
-            Some("threads") => &[
-                "thread_activity",
-                "work_update",
-                "work_assignment",
-                "work_sla",
-            ],
+            Some("threads") => &["thread_activity"],
             Some("events") => &[
                 "event_invitation",
                 "event_update",
@@ -313,11 +318,8 @@ impl ActivityItem {
                ORDER BY activity_items.id";
         let active_huddles = query_all(tx.conn(), &huddle_sql, [user.id], Self::from_row)?;
 
-        let sql = access_sql().replacen(
-            "SELECT activity_items.*",
-            "SELECT activity_items.id",
-            1,
-        ) + &unread_activity_sql();
+        let sql = access_sql().replacen("SELECT activity_items.*", "SELECT activity_items.id", 1)
+            + &unread_activity_sql();
         let ids: Vec<i64> = query_all(tx.conn(), &sql, [user.id], |row| row.get(0))?;
         let marked_ids: BTreeSet<i64> = ids.iter().copied().collect();
         if !ids.is_empty() {
@@ -382,6 +384,7 @@ impl ActivityItem {
             return Ok(Vec::new());
         };
         let visible = crate::models::ignore_policy::visible_sql("ai.user_id", "m.creator_id");
+        let event_types = event_types_sql();
         let sql = format!(
             "SELECT ai.id
              FROM activity_items ai
@@ -389,6 +392,7 @@ impl ActivityItem {
              LEFT JOIN messages read_msg ON read_msg.id = ?3
              WHERE ai.user_id = ?1
                AND ai.source_type = 'Message'
+               AND ai.event_type IN ({event_types})
                AND ai.read_at IS NULL
                AND ai.handled_at IS NULL
                AND m.room_id = ?2
@@ -418,12 +422,14 @@ impl ActivityItem {
             return Ok(Vec::new());
         };
         let visible = crate::models::ignore_policy::visible_sql("ai.user_id", "m.creator_id");
+        let event_types = event_types_sql();
         let sql = format!(
             "SELECT ai.id
              FROM activity_items ai
              INNER JOIN messages m ON m.id = ai.source_id
              WHERE ai.user_id = ?1
                AND ai.source_type = 'Message'
+               AND ai.event_type IN ({event_types})
                AND ai.read_at IS NULL
                AND ai.handled_at IS NULL
                AND m.thread_id = ?2
@@ -451,12 +457,14 @@ impl ActivityItem {
         }
         let visible = crate::models::ignore_policy::visible_sql("ai.user_id", "m.creator_id");
         let readable = super::super::channel_thread::readable_by_sql("m.thread_id", "ai.user_id");
+        let event_types = event_types_sql();
         let sql = format!(
             "SELECT ai.id
              FROM activity_items ai
              INNER JOIN messages m ON m.id = ai.source_id
              WHERE ai.user_id = ?1
                AND ai.source_type = 'Message'
+               AND ai.event_type IN ({event_types})
                AND ai.read_at IS NULL
                AND ai.handled_at IS NULL
                AND m.room_id IN (SELECT value FROM json_each(?2))
@@ -472,11 +480,7 @@ impl ActivityItem {
         Self::mark_message_ids_read(tx, user_id, ids)
     }
 
-    fn mark_message_ids_read(
-        tx: &mut Tx<'_>,
-        user_id: i64,
-        ids: Vec<i64>,
-    ) -> Result<Vec<i64>> {
+    fn mark_message_ids_read(tx: &mut Tx<'_>, user_id: i64, ids: Vec<i64>) -> Result<Vec<i64>> {
         let now = tx.now();
         if !ids.is_empty() {
             tx.conn().execute(
@@ -570,10 +574,19 @@ mod tests {
                 }
             }
             for room in 1..=5i64 {
-                let kind = if room == 5 { "Rooms::Direct" } else { "Rooms::Open" };
+                let kind = if room == 5 {
+                    "Rooms::Direct"
+                } else {
+                    "Rooms::Open"
+                };
                 run(
                     "INSERT INTO rooms(id,name,type,creator_id,workspace_category_id,deleted_at,created_at,updated_at) VALUES (?,'r',?,1,?,?,'x','x')",
-                    &[&room, &kind, &(pick(2) == 0).then_some(8), &(pick(8) == 0).then_some("x")],
+                    &[
+                        &room,
+                        &kind,
+                        &(pick(2) == 0).then_some(8),
+                        &(pick(8) == 0).then_some("x"),
+                    ],
                 );
                 let visibility = if pick(2) == 0 { "private" } else { "public" };
                 run(
@@ -584,7 +597,12 @@ mod tests {
                     if pick(5) > 0 {
                         run(
                             "INSERT INTO memberships(room_id,user_id,favorite_position,room_category_id,created_at,updated_at) VALUES (?,?,?,?,'x','x')",
-                            &[&room, &user, &(pick(4) == 0).then_some(1), &(pick(3) == 0).then_some(7)],
+                            &[
+                                &room,
+                                &user,
+                                &(pick(4) == 0).then_some(1),
+                                &(pick(3) == 0).then_some(7),
+                            ],
                         );
                     }
                     if pick(2) == 0 {
@@ -599,7 +617,12 @@ mod tests {
                 let room = 1 + pick(5) as i64;
                 run(
                     "INSERT INTO messages(id,client_message_id,room_id,thread_id,creator_id,created_at,updated_at) VALUES (?1,?1,?2,?3,?4,'x','x')",
-                    &[&message, &room, &(pick(3) == 0).then_some(room), &(1 + pick(6) as i64)],
+                    &[
+                        &message,
+                        &room,
+                        &(pick(3) == 0).then_some(room),
+                        &(1 + pick(6) as i64),
+                    ],
                 );
             }
             for user in 1..=6i64 {
@@ -613,7 +636,13 @@ mod tests {
                     }
                     run(
                         "INSERT INTO activity_items(user_id,source_type,source_id,event_type,read_at,handled_at,created_at,updated_at) VALUES (?,?,?,'mention',?,?,'x','x')",
-                        &[&user, &kind, &source, &(pick(4) == 0).then_some("x"), &(pick(6) == 0).then_some("x")],
+                        &[
+                            &user,
+                            &kind,
+                            &source,
+                            &(pick(4) == 0).then_some("x"),
+                            &(pick(6) == 0).then_some("x"),
+                        ],
                     );
                 }
                 let count = |sql: &str| -> i64 {
@@ -621,11 +650,18 @@ mod tests {
                         .unwrap()
                 };
                 let expected = count(&full);
-                assert_eq!(count(unread_count_sql()), expected, "round {round}, user {user}");
+                assert_eq!(
+                    count(unread_count_sql()),
+                    expected,
+                    "round {round}, user {user}"
+                );
                 counted += expected;
                 differed_by_room += i64::from(expected > 0 && expected < 20);
             }
         }
-        assert!(counted > 2000 && differed_by_room > 100, "{counted} {differed_by_room}");
+        assert!(
+            counted > 2000 && differed_by_room > 100,
+            "{counted} {differed_by_room}"
+        );
     }
 }

@@ -238,12 +238,7 @@ fn afk_stage_audiences_stay_and_speakers_move() {
 
 #[test]
 fn afk_policy_never_moves_calls_from_other_room_types() {
-    for kind in [
-        RoomType::Direct,
-        RoomType::Open,
-        RoomType::Closed,
-        RoomType::Board,
-    ] {
+    for kind in [RoomType::Direct, RoomType::Open, RoomType::Closed] {
         let (db, grant, _) = setup(kind, true);
         for _ in 0..12 {
             assert!(!tick(&db, grant.id, false), "{kind:?}");

@@ -317,10 +317,6 @@ fn finish_destroy(
     for table in [
         "github_repository_subscriptions",
         "message_pins",
-        "board_tag_assignments",
-        "board_sla_rules",
-        "board_sla_nudges",
-        "board_stale_digests",
         "agent_slash_commands",
         "scheduled_messages",
         "memberships",

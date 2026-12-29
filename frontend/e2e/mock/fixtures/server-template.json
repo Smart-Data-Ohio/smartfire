@@ -12,8 +12,7 @@
           "topic": "Team conversation",
           "announcement": true,
           "voiceBitrate": null,
-          "voiceUserLimit": null,
-          "board": null
+          "voiceUserLimit": null
         },
         {
           "kind": "stage",
@@ -22,26 +21,20 @@
           "topic": "Weekly updates",
           "announcement": false,
           "voiceBitrate": 96000,
-          "voiceUserLimit": 20,
-          "board": null
+          "voiceUserLimit": 20
         }
       ]
     }
   ],
   "rooms": [
     {
-      "kind": "board",
+      "kind": "closed",
       "name": "Ideas",
       "iconName": null,
       "topic": "Share ideas",
       "announcement": false,
       "voiceBitrate": null,
-      "voiceUserLimit": null,
-      "board": {
-        "tags": [{ "name": "Idea", "emoji": "💡" }],
-        "tagsRequired": true,
-        "defaultTag": 0
-      }
+      "voiceUserLimit": null
     }
   ]
 }

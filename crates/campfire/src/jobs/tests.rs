@@ -1427,7 +1427,7 @@ async fn slow_links_and_agent_endpoints_leave_the_default_queue_free() {
                 embed_id: id,
                 sibling: false,
             }),
-            JobRequest::new(&agent_jobs::EventWebhook::Published(EventWebhookJob {
+            JobRequest::new(&agent_jobs::EventWebhook(EventWebhookJob {
                 event_id: id,
                 attempt: None,
             })),
@@ -1908,9 +1908,6 @@ fn ws8_periodic_tasks_match_rails_names_and_intervals() {
             })
             .cloned(),
     );
-    let board =
-        crate::controllers::presenters::test_support::repo_json("vectors/board_automations.json");
-    expected.extend(board["cadence"].as_array().unwrap().iter().cloned());
     assert_eq!(serde_json::json!(tasks), serde_json::json!(expected));
     let events = periodic
         .tasks()

@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 pub use campfire_api_types::WorkspaceBranding;
 use campfire_api_types::{
-    BoardAutomationsChanged, CustomStyles, MessageCards, MessageDTO, MessageReactions,
-    MessageRemoved, PinState, PollBallot, PollUpdated, RoomRead, RoomUnread, SavedChanged,
-    SidebarRow, SidebarRowRemoved, SyncPayload, Thread, ThreadIndicator, ThreadIndicatorChanged,
-    ThreadRead, ThreadRemoved, ThreadUnread, Typing,
+    CustomStyles, MessageCards, MessageDTO, MessageReactions, MessageRemoved, PinState, PollBallot,
+    PollUpdated, RoomRead, RoomUnread, SavedChanged, SidebarRow, SidebarRowRemoved, SyncPayload,
+    Thread, ThreadIndicator, ThreadIndicatorChanged, ThreadRead, ThreadRemoved, ThreadUnread,
+    Typing,
 };
 use campfire_cable::sync::{Audience, SyncPublication};
 use campfire_db::models::activity_item::{ActivityItemsRead, ActivityItemsRemoved};
@@ -85,13 +85,11 @@ pub trait SyncRenderer: Send + Sync + 'static {
         conn: &Connection,
         agent_id: i64,
     ) -> campfire_db::Result<Option<campfire_api_types::AgentStatusChanged>>;
-    /// A parent's steps (a message's, else a work thread's) as `agent.steps` carries them;
-    /// `Ok(None)` when the parent is gone.
+    /// Returns `None` if the message was deleted.
     fn agent_steps(
         &self,
         conn: &Connection,
-        message_id: Option<i64>,
-        thread_id: Option<i64>,
+        message_id: i64,
     ) -> campfire_db::Result<Option<campfire_api_types::AgentStepsChanged>>;
     /// The approval request as `user_id` sees it on its agent's approvals page; `Ok(None)` when
     /// they can't read that page (any more).
@@ -571,7 +569,7 @@ pub fn room_unread_with_policy(
     send_unread_change(server, user_id, room_id, &payload);
 }
 
-/// Resolve the source policy once for the complete fan-out, including title-only board posts.
+/// Resolve the source policy once for the complete fan-out.
 pub fn unread_room(
     server: &Cable,
     db: Option<&Database>,
@@ -1354,20 +1352,6 @@ pub fn thread_removed(server: &Cable, thread_id: i64, room_id: i64) {
     );
 }
 
-/// `board.automations.changed` on the board's room topic, which only its members follow.
-pub fn board_automations_changed(server: &Cable, room_id: i64) {
-    if !server.sync_wanted() {
-        return;
-    }
-    let payload = SyncPayload::BoardAutomationsChanged(BoardAutomationsChanged { room_id });
-    send(
-        server,
-        Audience::Topic(room_topic(room_id)),
-        &payload,
-        |publication| publication,
-    );
-}
-
 /// Who a room's row publication is for.
 #[derive(Clone, Copy)]
 enum Viewers<'a> {
@@ -2050,14 +2034,7 @@ fn agent_audience(conn: &Connection, agent_id: i64) -> campfire_db::Result<Vec<(
     Ok(rows)
 }
 
-/// `agent.steps` on the parent's conversation topic (a message's room or thread, or the work
-/// thread's), read afresh later.
-pub fn agent_steps_later(
-    server: &Cable,
-    slot: &RendererSlot,
-    message_id: Option<i64>,
-    thread_id: Option<i64>,
-) {
+pub fn agent_steps_later(server: &Cable, slot: &RendererSlot, message_id: i64) {
     let Some(renderer) = slot.get(server) else {
         return;
     };
@@ -2069,7 +2046,7 @@ pub fn agent_steps_later(
         let Some(renderer) = slot.get(&server) else {
             return;
         };
-        match renderer.agent_steps(conn, message_id, thread_id) {
+        match renderer.agent_steps(conn, message_id) {
             Ok(Some(changed)) => {
                 let topic = changed
                     .thread_id
@@ -2083,7 +2060,7 @@ pub fn agent_steps_later(
             }
             Ok(None) => {}
             Err(error) => {
-                tracing::warn!(%error, ?message_id, ?thread_id, "sync: agent steps not read")
+                tracing::warn!(%error, message_id, "sync: agent steps not read")
             }
         }
     }));

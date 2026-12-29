@@ -746,7 +746,6 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
       case "unread":
         return <UnreadDivider key={item.key} count={item.count} />;
       case "earlier":
-        // Room timelines page older messages on scroll; only a board post's thread has this row.
         return <div key={item.key} />;
       case "agents":
         // Only threads fold agent replies.

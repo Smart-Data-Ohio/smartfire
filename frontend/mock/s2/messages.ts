@@ -575,7 +575,6 @@ export function createMessages(
     const rooms = [...ctx.world().rooms.values()]
       .flatMap((record) =>
         record.membership.involvement !== "invisible" &&
-        record.room.kind !== "board" &&
         (only === null || record.room.id === Number(only))
           ? [{ record, name: ctx.displayName(record) }]
           : [],
@@ -644,11 +643,7 @@ export function createMessages(
       const threadId = isRecord(target) ? intField(target, "threadId") : null;
       const record = roomId === null ? undefined : world.rooms.get(roomId);
 
-      if (
-        record === undefined ||
-        record.membership.involvement === "invisible" ||
-        record.room.kind === "board"
-      ) {
+      if (record === undefined || record.membership.involvement === "invisible") {
         throw validation("destinations", "You can't forward to that room");
       }
 

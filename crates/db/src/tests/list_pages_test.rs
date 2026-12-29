@@ -2,7 +2,7 @@
 use super::*;
 use crate::channel_thread::{RoomThreads, THREADS_PER_PAGE, ThreadCursor, ThreadPage};
 use crate::models::calendar_event::{EVENTS_PER_PAGE, EventCursor, EventPage, EventSection};
-use crate::{CalendarEvent, ChannelThread, Room, RoomType, ThreadStatus, Timestamp, User};
+use crate::{CalendarEvent, ChannelThread, Room, RoomType, ThreadStatus, Timestamp};
 use rusqlite::params;
 use std::collections::HashMap;
 
@@ -35,10 +35,9 @@ fn threads(t: &TestDb, room: i64, first: i64, count: i64) {
     t.write(move |tx| {
         tx.conn().execute(
             "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i+1<?1)
-             INSERT INTO channel_threads(id,room_id,creator_id,name,visibility,closed_at,locked_at,work_status,result_markdown,last_activity_at,created_at,updated_at)
+             INSERT INTO channel_threads(id,room_id,creator_id,name,visibility,closed_at,locked_at,last_activity_at,created_at,updated_at)
              SELECT ?2+i,?3,?4,'Thread '||i,CASE WHEN i%10=9 THEN 'private' ELSE 'public' END,
                CASE WHEN i%4=1 THEN '2026-09-20 12:00:00' END,CASE WHEN i%8 IN (1,2) THEN '2026-09-20 12:00:00' END,
-               CASE i%5 WHEN 1 THEN 'planned' WHEN 2 THEN 'done' END,'A long result',
                datetime('2026-09-22 11:00:00','-'||(i/3)||' hours'),'2026-08-01 12:00:00',
                datetime('2026-09-22 11:00:00','-'||(i/3)||' minutes') FROM n",
             params![count, first, room, id("david")],
@@ -73,7 +72,7 @@ fn ids(threads: &[ChannelThread]) -> Vec<i64> {
 }
 
 #[test]
-fn room_thread_pages_hold_each_readable_thread_once_without_its_result() {
+fn room_thread_pages_hold_each_readable_thread_once() {
     let t = frozen();
     let room = room(&t, "Many threads");
     threads(&t, room, FIRST, COUNT);
@@ -91,16 +90,13 @@ fn room_thread_pages_hold_each_readable_thread_once_without_its_result() {
             RoomThreads::Locked,
             RoomThreads::All,
             RoomThreads::Following,
-            RoomThreads::Working,
-            RoomThreads::Done,
         ] {
             let rows = all_threads(|cursor| {
                 ChannelThread::page_for_room(conn, room, id("jz"), shown, now, cursor)
             })?;
             let mut expected = Vec::new();
             for thread in &readable {
-                let status = thread.status(conn, now)?;
-                let work = thread.work_status.as_deref();
+                let status = thread.status(now);
                 if match shown {
                     RoomThreads::Active => status == ThreadStatus::Active,
                     RoomThreads::Closed => {
@@ -109,46 +105,12 @@ fn room_thread_pages_hold_each_readable_thread_once_without_its_result() {
                     RoomThreads::Locked => thread.locked_at.is_some(),
                     RoomThreads::All => true,
                     RoomThreads::Following => thread.id % 2 == 0,
-                    RoomThreads::Working => work.is_some_and(|work| work != "done"),
-                    RoomThreads::Done => work == Some("done"),
                 } {
                     expected.push(thread.id);
                 }
             }
             assert!(!expected.is_empty(), "{shown:?}");
             assert_eq!(ids(&rows), expected, "{shown:?}");
-            assert!(rows.iter().all(|thread| thread.result_markdown.is_none()));
-        }
-        Ok(())
-    });
-}
-
-#[test]
-fn work_pages_hold_each_tracked_thread_once_without_its_result() {
-    let t = frozen();
-    let room = room(&t, "Much work");
-    t.write(|tx| {
-        tx.conn()
-            .execute("UPDATE channel_threads SET work_status=NULL", [])?;
-        Ok(())
-    });
-    threads(&t, room, FIRST, THREADS_PER_PAGE * 6);
-    t.read(|conn| {
-        let viewer = User::find(conn, id("jz"))?;
-        for (state, statuses) in [
-            ("all", &["planned", "done"][..]),
-            ("open", &["planned"]),
-            ("done", &["done"]),
-        ] {
-            let rows = all_threads(|cursor| {
-                ChannelThread::visible_work_threads(conn, &viewer, state, cursor)
-            })?;
-            let expected = conn
-                .prepare("SELECT id FROM channel_threads WHERE room_id=? AND visibility='public' AND work_status IN (SELECT value FROM json_each(?)) ORDER BY updated_at DESC,id DESC")?
-                .query_map(params![room, serde_json::json!(statuses).to_string()], |row| row.get(0))?
-                .collect::<rusqlite::Result<Vec<i64>>>()?;
-            assert_eq!(ids(&rows), expected, "{state}");
-            assert!(rows.iter().all(|thread| thread.result_markdown.is_none()));
         }
         Ok(())
     });
@@ -177,12 +139,6 @@ fn the_forward_picker_takes_a_few_threads_of_each_room_and_searches_all_of_them(
         // The other two are locked.
         assert_eq!(ids(&rooms[&quiet].threads), [FIRST + 1000]);
         assert_eq!(rooms[&quiet].next, None);
-        assert!(
-            rooms[&busy]
-                .threads
-                .iter()
-                .all(|thread| thread.result_markdown.is_none())
-        );
 
         let mut seen = Vec::new();
         let mut cursor = None;
@@ -288,37 +244,6 @@ fn event_pages_hold_each_row_once_and_a_series_once() {
         assert_eq!(
             CalendarEvent::remaining_in_series(conn, &[77], now)?,
             HashMap::from([(77, 6)])
-        );
-        Ok(())
-    });
-}
-
-#[test]
-fn work_link_candidate_pages_skip_linked_events() {
-    let t = frozen();
-    t.write(|tx| {
-        tx.conn().execute("DELETE FROM events", [])?;
-        Ok(())
-    });
-    events(&t, FIRST, 210, "2026-09-23 12:00:00", false, None);
-    let thread = channel_thread_test::create_thread(&t, "designers", "david", None, Some("Plan"));
-    t.write(move |tx| {
-        tx.conn().execute(
-            "INSERT INTO work_thread_links(channel_thread_id,event_id,created_by_id,kind,created_at,updated_at) VALUES(?,?,?,'event','2026-09-22 12:00:00','2026-09-22 12:00:00')",
-            [thread.id, FIRST + 5, id("david")],
-        )?;
-        Ok(())
-    });
-    t.read(|conn| {
-        let rows = all_events(|cursor| {
-            CalendarEvent::work_link_candidates(conn, id("designers"), thread.id, t.now(), cursor)
-        })?;
-        assert_eq!(
-            rows.iter().map(|event| event.id).collect::<Vec<_>>(),
-            (0..210)
-                .filter(|i| *i != 5)
-                .map(|i| FIRST + i)
-                .collect::<Vec<_>>()
         );
         Ok(())
     });

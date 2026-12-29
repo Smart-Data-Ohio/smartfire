@@ -645,26 +645,21 @@ async fn ignore_mixed_workload_preserves_the_authors_sequences_and_event_types()
             .expect("seed required")
             .without_job_runner()
             .await;
-        let (room, board, thread) = a.db().write(move |tx| {
+        let (room, thread) = a.db().write(move |tx| {
             let users = [JASON, DAVID];
             let room = Room::create_for(tx, RoomType::Closed, Some("Sequence room"), JASON, &users)?;
-            let board = Room::create_for(tx, RoomType::Board, Some("Sequence board"), JASON, &users)?;
             let thread = ChannelThread::create(tx, NewChannelThread { room_id: room.id, creator_id: JASON, name: Some("Sequence thread".into()), ..Default::default() })?;
             ThreadMembership::join(tx, thread.id, DAVID)?.update_involvement(tx, ThreadInvolvement::Everything)?;
             Membership::find_by_room_and_user(tx.conn(), room.id, DAVID)?.unwrap().read(tx)?;
             tx.conn().execute("UPDATE memberships SET connected_at=NULL,connections=0 WHERE room_id=? AND user_id=?", [room.id, DAVID])?;
             campfire_db::models::user_block::UserBlock::set(tx, DAVID, JASON, ignored)?;
-            Ok((room.id, board.id, thread.id))
+            Ok((room.id, thread.id))
         }).await.unwrap();
         let mut jason = a.sign_in(JASON).await;
         let mut david = a.sign_in(DAVID).await;
         a.booted.app.broadcasts.settle_sync().await;
         let (addr, server) = serve(&a).await;
-        let topics = [
-            format!("room:{room}"),
-            format!("room:{board}"),
-            format!("thread:{thread}"),
-        ];
+        let topics = [format!("room:{room}"), format!("thread:{thread}")];
         let mut author = Sync::connect(addr, &jason.cookie_header(), &topics).await;
         let mut blocker = Sync::connect(addr, &david.cookie_header(), &topics).await;
         author.welcome().await;
@@ -750,18 +745,13 @@ async fn ignore_mixed_workload_preserves_the_authors_sequences_and_event_types()
                 json!({"clientMessageId":"sequence-reply", "markdownSource":"A reply"}),
             ),
             (
-                Method::POST,
-                format!("/api/v1/rooms/{board}/posts"),
-                json!({"name":"Board post", "status":"planned", "ownerId":null, "tags":[], "message":{"clientMessageId":"sequence-board", "markdownSource":"Board opener"}}),
-            ),
-            (
                 Method::PUT,
-                format!("/api/v1/rooms/{board}/involvement"),
+                format!("/api/v1/rooms/{room}/involvement"),
                 json!({"involvement":"muted"}),
             ),
             (
                 Method::PUT,
-                format!("/api/v1/rooms/{board}/involvement"),
+                format!("/api/v1/rooms/{room}/involvement"),
                 json!({"involvement":"everything"}),
             ),
             (
@@ -920,80 +910,6 @@ async fn ignore_unread_fanout_batches_policy_through_the_real_sync_sink() {
         serde_json::to_value(event.payload).unwrap()["data"]["unchanged"],
         true
     );
-    server.abort();
-}
-
-#[tokio::test]
-async fn ignore_board_unread_publication_keeps_its_slot_and_unchanged_state() {
-    use campfire_db::{ChannelThread, NewChannelThread, Room, RoomType};
-    let a = app(true)
-        .await
-        .expect("seed required")
-        .without_job_runner()
-        .await;
-    let room = a
-        .db()
-        .write(|tx| {
-            let room = Room::create_for(
-                tx,
-                RoomType::Board,
-                Some("Board policy"),
-                JASON,
-                &[JASON, DAVID],
-            )?;
-            campfire_db::models::user_block::UserBlock::set(tx, DAVID, JASON, true)?;
-            Ok(room.id)
-        })
-        .await
-        .unwrap();
-    let mut david = a.sign_in(DAVID).await;
-    let (addr, server) = serve(&a).await;
-    let mut sync = Sync::connect(addr, &david.cookie_header(), &[format!("room:{room}")]).await;
-    sync.welcome().await;
-    for opener in [None, Some("Board opener".to_owned())] {
-        a.db()
-            .write(move |tx| {
-                ChannelThread::create_board_post(
-                    tx,
-                    NewChannelThread {
-                        room_id: room,
-                        creator_id: JASON,
-                        name: Some("Ignored post".into()),
-                        work_status: Some("planned".into()),
-                        ..Default::default()
-                    },
-                    opener,
-                )?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-        let event = sync
-            .until(
-                |e| matches!(e.payload, campfire_api_types::SyncPayload::RoomUnread(_)),
-                |_| false,
-            )
-            .await;
-        assert_eq!(
-            serde_json::to_value(event.payload).unwrap()["data"]["unchanged"],
-            true
-        );
-        a.booted.app.broadcasts.settle_sync().await;
-        let row = sync.until(|e| matches!(&e.payload, campfire_api_types::SyncPayload::SidebarRowUpserted(row) if row.room.id == room), |_| false).await;
-        assert!(
-            serde_json::to_value(row.payload).unwrap()["data"]["membership"]["unreadAt"].is_null()
-        );
-        let sidebar: Value = parse(&david.send(get("/api/v1/sidebar")).await);
-        let row = sidebar["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["room"]["id"] == room)
-            .unwrap();
-        assert!(row["membership"]["unreadAt"].is_null());
-        let detail: Value = parse(&david.send(get(&format!("/api/v1/rooms/{room}"))).await);
-        assert!(detail["membership"]["unreadAt"].is_null());
-    }
     server.abort();
 }
 

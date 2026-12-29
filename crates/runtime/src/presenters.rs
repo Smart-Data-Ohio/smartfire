@@ -26,7 +26,6 @@ pub mod status_settings;
 pub mod stickers;
 pub mod switcher;
 pub mod twitter_cards;
-pub mod work_links;
 pub mod workspace_branding;
 
 use std::cell::RefCell;
@@ -108,7 +107,6 @@ pub fn room_kind(room_type: RoomType) -> RoomKind {
         RoomType::Direct => RoomKind::Direct,
         RoomType::Voice => RoomKind::Voice,
         RoomType::Stage => RoomKind::Stage,
-        RoomType::Board => RoomKind::Board,
     }
 }
 
@@ -364,6 +362,25 @@ impl<'a> Presenter<'a> {
             preloads: self.search_preloads.as_ref(),
         }
     }
+    fn preload_threads(&self, threads: &[campfire_db::ChannelThread], viewer: i64) -> Result<Self> {
+        use campfire_db::models::message_rendering::ThreadRenderingRecords;
+        let mut data = search_preloads::Preloads::load_plain_text(self, &[])?;
+        let mut counts = ThreadRenderingRecords {
+            viewer_id: viewer,
+            ..Default::default()
+        };
+        counts.load_counts(self.conn, &threads.iter().map(|t| t.id).collect::<Vec<_>>())?;
+        data.threads = Some(counts);
+        let creators = threads.iter().map(|t| t.creator_id).collect::<Vec<_>>();
+        data.users = data.records.users(self.conn, &[], &creators)?;
+        let rooms = threads.iter().map(|t| t.room_id).collect::<Vec<_>>();
+        data.records.rooms = Room::for_ids(self.conn, &rooms)?
+            .into_iter()
+            .map(|room| (room.id, room))
+            .collect();
+        Ok(self.with_preloaded_facts(data))
+    }
+
     pub fn preload_payload(&self, messages: &[Message]) -> Result<Self> {
         self.with_preloads(
             search_preloads::Preloads::load_payload(self, messages)?,

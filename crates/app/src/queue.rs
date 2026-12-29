@@ -8,7 +8,6 @@ use std::future::Future;
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
-use campfire_db::models::board_automations::DigestNotes;
 use campfire_db::{Event, EventSink, Job, JobRequest, Tx};
 use campfire_jobs::{JobError, JobKind, JobQueue, QueueConfig, RetryPolicy, RunnerConfig, Wait};
 use futures_util::future::BoxFuture;
@@ -190,13 +189,12 @@ pub fn runner_config(config: &Config) -> RunnerConfig {
     RunnerConfig::new(QUEUES.map(queue).to_vec())
 }
 
-/// Where the sink hands what goes out over the cable (disconnects, broadcasts, board digest
-/// notes): the channels' renderers, which sit above this layer. [`crate::jobs::start`] installs
+/// The cable sink delegates disconnects and broadcasts to the channels' renderers.
+/// [`crate::jobs::start`] installs
 /// them with the cable server.
 #[derive(Clone, Copy)]
 pub struct Delivery {
     pub broadcast: fn(&Cable, Option<&App>, &Event, Option<&campfire_db::Connection>) -> bool,
-    pub digest_notes: fn(&Cable, &App, &DigestNotes) -> anyhow::Result<Vec<i64>>,
 }
 
 pub type AdHocWork = (&'static str, BoxFuture<'static, anyhow::Result<()>>);
@@ -304,26 +302,6 @@ impl Jobs {
 }
 
 impl EventSink for Jobs {
-    fn broadcast_digest_notes(
-        &self,
-        notes: &campfire_db::models::board_automations::DigestNotes,
-    ) -> campfire_db::Result<Vec<i64>> {
-        let cable = self
-            .cable
-            .get()
-            .and_then(campfire_cable::WeakServer::upgrade)
-            .ok_or_else(|| campfire_db::Error::Other("digest cable server not booted".into()))?;
-        let app = self
-            .current_app()
-            .ok_or_else(|| campfire_db::Error::Other("digest app not booted".into()))?;
-        // Installed with the cable server, so it's there whenever the cable server is.
-        let delivery = self
-            .delivery
-            .get()
-            .ok_or_else(|| campfire_db::Error::Other("digest cable server not booted".into()))?;
-        (delivery.digest_notes)(&cable, &app, notes)
-            .map_err(|error| campfire_db::Error::Other(error.to_string()))
-    }
     fn model_callback(
         &self,
         tx: &mut Tx<'_>,
@@ -456,8 +434,8 @@ fn attachment_render_message_ids(event: &Event) -> Vec<i64> {
         Broadcast as _,
         broadcasts::Broadcast,
         models::{
-            agent_step::StepParentChange, board_automations::DigestNotes,
-            huddle_effects::StageEndedNote, user::lifecycle::QuietStreamFinal,
+            agent_step::StepParentChange, huddle_effects::StageEndedNote,
+            user::lifecycle::QuietStreamFinal,
         },
     };
     let Event::Broadcast(request) = event else {
@@ -477,7 +455,7 @@ fn attachment_render_message_ids(event: &Event) -> Vec<i64> {
         StepParentChange::KIND => request
             .decode::<StepParentChange>()
             .and_then(Result::ok)
-            .and_then(|change| change.message_id)
+            .map(|change| change.message_id)
             .into_iter()
             .collect(),
         QuietStreamFinal::KIND => request
@@ -498,11 +476,6 @@ fn attachment_render_message_ids(event: &Event) -> Vec<i64> {
             .map(|change| change.message_id)
             .into_iter()
             .collect(),
-        DigestNotes::KIND => request
-            .decode::<DigestNotes>()
-            .and_then(Result::ok)
-            .map(|notes| notes.message_ids)
-            .unwrap_or_default(),
         _ => Vec::new(),
     }
 }

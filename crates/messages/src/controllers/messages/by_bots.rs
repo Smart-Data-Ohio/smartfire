@@ -50,9 +50,6 @@ async fn create_action(c: &mut Ctx) -> Result {
     let room = set_room(c).await?;
     concerns::ensure_agent_capability(c, "post_messages", room.id).await?;
     ensure_body_or_attachment_present(c)?;
-    if room.board() {
-        return Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY));
-    }
     let input = c
         .params
         .get("message")

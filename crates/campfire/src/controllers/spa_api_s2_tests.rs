@@ -13,10 +13,10 @@ use crate::controllers::presenters::test_support::{
 
 /// David's newest root message in All Talk.
 const DAVIDS: i64 = 935962034;
-/// The board where David replied in thread 4.
-const BOARD: i64 = 699448332;
-const BOARD_THREAD: i64 = 4;
-const BOARD_REPLY: i64 = 935962049;
+/// David replied in thread 4 in this closed room.
+const RELEASE_ROOM: i64 = 699448332;
+const RELEASE_THREAD: i64 = 4;
+const RELEASE_REPLY: i64 = 935962049;
 /// A message in All Pets, which Kevin isn't in.
 const ALL_PETS_MESSAGE: i64 = 935961886;
 
@@ -34,7 +34,10 @@ async fn edits_and_deletes_answer_and_publish() {
     let (addr, server) = serve(&a).await;
     let mut david = a.sign_in(DAVID).await;
     let mut jason = a.sign_in(JASON).await;
-    let topics = [format!("room:{ALL_TALK}"), format!("thread:{BOARD_THREAD}")];
+    let topics = [
+        format!("room:{ALL_TALK}"),
+        format!("thread:{RELEASE_THREAD}"),
+    ];
     let mut sync = Sync::connect(addr, &david.cookie_header(), &topics).await;
     sync.welcome().await;
 
@@ -87,7 +90,7 @@ async fn edits_and_deletes_answer_and_publish() {
     );
 
     // A reply in a thread: the thread hears it, until the thread is locked.
-    let reply_path = format!("/api/v1/messages/{BOARD_REPLY}");
+    let reply_path = format!("/api/v1/messages/{RELEASE_REPLY}");
     let reply = david
         .write(json_body(
             Method::PATCH,
@@ -96,8 +99,8 @@ async fn edits_and_deletes_answer_and_publish() {
         ))
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    let event = sync.until(updated(BOARD_REPLY), |_| false).await;
-    assert_eq!(event.topic, format!("thread:{BOARD_THREAD}"));
+    let event = sync.until(updated(RELEASE_REPLY), |_| false).await;
+    assert_eq!(event.topic, format!("thread:{RELEASE_THREAD}"));
     let api::SyncPayload::MessageUpdated(message) = event.payload else {
         unreachable!()
     };
@@ -106,7 +109,7 @@ async fn edits_and_deletes_answer_and_publish() {
         .write(|tx| {
             tx.conn().execute(
                 "UPDATE channel_threads SET locked_at = '2026-03-02 15:30:00' WHERE id = ?",
-                [BOARD_THREAD],
+                [RELEASE_THREAD],
             )?;
             Ok(())
         })
@@ -489,8 +492,10 @@ async fn forwards_list_destinations_copy_and_publish() {
         "{names:?}"
     );
     assert!(
-        list.destinations.iter().all(|room| room.room_id != BOARD),
-        "boards are left out"
+        list.destinations
+            .iter()
+            .any(|room| room.room_id == RELEASE_ROOM),
+        "members can forward to a closed room"
     );
     let designers = list
         .destinations
@@ -529,11 +534,7 @@ async fn forwards_list_destinations_copy_and_publish() {
         forward.clone()
     );
 
-    for destinations in [
-        json!([]),
-        json!([{"roomId": BOARD, "threadId": null}]),
-        json!([{"roomId": 654632876, "threadId": 3}]),
-    ] {
+    for destinations in [json!([]), json!([{"roomId": 654632876, "threadId": 3}])] {
         let body = json!({"note": null, "destinations": destinations});
         let reply = david.write(json_body(Method::POST, &path, &body)).await;
         assert_eq!(
@@ -697,12 +698,12 @@ async fn a_message_reads_with_its_conversation_or_not_at_all() {
     assert_eq!(read.saved, None);
 
     let reply = david
-        .send(get(&format!("/api/v1/messages/{BOARD_REPLY}")))
+        .send(get(&format!("/api/v1/messages/{RELEASE_REPLY}")))
         .await;
     let read: api::MessageRead = parse(&reply);
     assert_eq!(
         (read.conversation.room_id, read.conversation.thread_id),
-        (BOARD, Some(BOARD_THREAD))
+        (RELEASE_ROOM, Some(RELEASE_THREAD))
     );
     assert!(read.conversation.thread_name.is_some());
 

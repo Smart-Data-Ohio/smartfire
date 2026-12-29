@@ -293,39 +293,6 @@
       "jobs": []
     },
     {
-      "name": "legacy_board",
-      "method": "post",
-      "body": "Board",
-      "setup": {
-        "board": true
-      },
-      "suffix": "",
-      "path": "/rooms/486777696/{key}/messages",
-      "status": 422,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "application/json",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Total-Count": null,
-        "Link": null
-      },
-      "delta": 0,
-      "state": [
-        {
-          "id": 1901100100,
-          "creator_id": 1901100001,
-          "markdown_source": "Starter",
-          "plain_text": "Starter",
-          "attachment_blob_id": null
-        }
-      ],
-      "events": [],
-      "jobs": []
-    },
-    {
       "name": "legacy_update",
       "method": "patch",
       "body": "Edited",

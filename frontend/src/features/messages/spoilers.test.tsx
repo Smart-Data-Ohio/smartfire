@@ -4,8 +4,6 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { workDetailFixture } from "../work/test-fixtures.ts";
-import { WorkResult } from "../work/work-details.tsx";
 import { BodyHtml } from "./body-html.tsx";
 import { SPOILER_LABEL, useSpoilerReveal } from "./spoilers.ts";
 
@@ -341,29 +339,5 @@ describe("binding", () => {
     expect(covered.textContent).toBe("second secret");
     await user.click(covered);
     expect(covered.hasAttribute("data-revealed")).toBe(true);
-  });
-
-  it("keeps a work result's spoilers covered and revealable after Edit, then Cancel", async () => {
-    const user = userEvent.setup();
-
-    const work = workDetailFixture({
-      resultMarkdown: "||[ending](https://example.com)||",
-      resultHtml: html,
-    });
-
-    render(<WorkResult threadId={1} work={work} updatedAt={null} canEdit announce={vi.fn()} />);
-
-    await user.click(screen.getByRole("button", { name: "Edit result" }));
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-
-    const covered = screen.getByRole("button", { name: SPOILER_LABEL });
-
-    expect(document.querySelector("a")?.getAttribute("title")).toBeNull();
-    expect(document.querySelector("a")?.tabIndex).toBe(-1);
-
-    await user.click(covered);
-
-    expect(covered.hasAttribute("data-revealed")).toBe(true);
-    expect(screen.getByRole("link", { name: "ending" }).getAttribute("title")).toBe("Alice dies");
   });
 });

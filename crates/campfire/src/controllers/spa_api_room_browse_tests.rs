@@ -100,7 +100,6 @@ async fn only_alive_open_rooms_are_listed_even_by_exact_name() {
         RoomType::Direct,
         RoomType::Voice,
         RoomType::Stage,
-        RoomType::Board,
     ] {
         let name = format!("Hidden Cove {}", kind.class_name());
         refused.push((

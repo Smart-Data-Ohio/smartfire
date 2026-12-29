@@ -2,12 +2,6 @@
 //! validations, the lifecycle (stale, closed, locked), posting, `receive`, the reply counter and
 //! the parent's thread indicator, and destroy. `channel_thread/message_pusher.rb` is
 //! [`ChannelThread::push_recipients`].
-//!
-//! Boards and work tracking keep their state in this model. Human work/result writes,
-//! fresh-owner policy, board creation and agent-assignment ledger integration live in
-//! `channel_thread/work`. Agent writes and committed tag assignment live in the
-//! adjacent modules; their services reuse the real agent ledger and delivery APIs.
-//! Board listings, post/row broadcasts and their commit callbacks live in `channel_thread/board`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,69 +15,23 @@ use crate::error::{Error, Errors, OptionalExt, Result};
 use crate::events::{Event, Job};
 use crate::models::{
     Membership, Message, NewMessage, PushPayload, PushSubscription, Room, ThreadInvolvement,
-    ThreadMembership, ThreadTag, User, thread_tag,
+    ThreadMembership, User,
 };
 use crate::rich_text::RichText;
 use crate::sql::{self, CachedStatements, placeholders, query_all, query_one};
 use crate::time::Timestamp;
 
 mod access;
-mod agent_work;
-mod board;
 mod listing;
-mod tag_assignment;
-mod work;
-mod work_listing;
 pub use access::{
     ThreadAccessChange, ThreadAccessError, ThreadAccessMembership, ThreadVisibility,
     readable_by_sql,
 };
-pub use agent_work::{AgentWorkChanges, normalized_tag_value, tag_names_from_value};
-pub use board::{BOARD_POSTS_MAX_PAGE, BOARD_POSTS_PER_PAGE, WorkOwners, board_page_number};
 pub use listing::{RoomThreads, THREADS_PER_PAGE, ThreadCursor, ThreadPage};
-pub use work::{WORK_UPDATE_FORBIDDEN, WorkChanges, normalize_owner_id};
-pub use work_listing::{WorkReadFacts, WorkReadPermissions};
-
-/// A tracked thread's work facts changed, a link changed, or a board post's row changed.
-/// The classic app has no broadcast for it (only the board rows, which
-/// `register_board_update` emits as before); the cable sink publishes the single-page app's
-/// `thread.updated` with the new facts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ThreadWorkChange {
-    pub thread_id: i64,
-}
-impl crate::events::Broadcast for ThreadWorkChange {
-    const KIND: &'static str = "ChannelThread#sync_work";
-}
-impl ThreadWorkChange {
-    pub fn emit(tx: &mut Tx<'_>, thread_id: i64) {
-        // Include tag auto-assignment's after-commit write before publishing the final facts.
-        tx.broadcast_after_commit_settled_once(&ThreadWorkChange { thread_id });
-    }
-
-    pub fn pending(tx: &Tx<'_>, thread_id: i64) -> bool {
-        tx.has_settled_broadcast(&Self { thread_id })
-    }
-}
-
-/// The JSON twin of a board post's list and column prepends, including all committed facts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ThreadBoardCreation {
-    pub thread_id: i64,
-}
-impl crate::events::Broadcast for ThreadBoardCreation {
-    const KIND: &'static str = "ChannelThread#sync_board_creation";
-}
-
 /// `ChannelThread::AUTO_ARCHIVE_OPTIONS`, in minutes.
 pub const AUTO_ARCHIVE_OPTIONS: [i64; 4] = [60, 1_440, 4_320, 10_080];
 pub const DEFAULT_AUTO_ARCHIVE_AFTER_MINUTES: i64 = 4_320;
 pub const NAME_LIMIT: usize = 100;
-/// Tags per board post.
-pub const TAG_LIMIT: usize = 5;
-pub const RESULT_LIMIT: usize = 20_000;
-pub const RUN_URL_LIMIT: usize = 500;
-pub const WORK_STATUSES: [&str; 4] = ["planned", "in_progress", "blocked", "done"];
 
 /// `REPLY_COUNT_SQL`: what `messages_count` counts, recomputed from the rows.
 const REPLY_COUNT_SQL: &str = "messages_count = ( SELECT COUNT(*) FROM messages WHERE messages.thread_id = channel_threads.id AND messages.system_note = 0 AND messages.streaming = 0 )";
@@ -97,7 +45,7 @@ pub struct ChannelThread {
     pub id: i64,
     pub room_id: i64,
     pub creator_id: i64,
-    /// The root message the thread was started from; nil for a board post or once it's deleted.
+    /// The root message the thread was started from; nil once it's deleted.
     pub parent_message_id: Option<i64>,
     pub name: String,
     pub visibility: ThreadVisibility,
@@ -107,13 +55,6 @@ pub struct ChannelThread {
     pub last_activity_at: Timestamp,
     /// The thread's finished, non-system messages (`REPLY_COUNT_SQL`).
     pub messages_count: i64,
-    pub result_markdown: Option<String>,
-    pub result_updated_at: Option<Timestamp>,
-    pub result_updated_by_id: Option<i64>,
-    pub run_url: Option<String>,
-    pub work_owner_id: Option<i64>,
-    pub work_status: Option<String>,
-    pub work_status_changed_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -124,22 +65,13 @@ pub struct NewChannelThread {
     pub room_id: i64,
     pub creator_id: i64,
     pub parent_message_id: Option<i64>,
-    /// Defaults from the parent message's first line (`set_default_name`), except in boards.
+    /// Defaults from the parent message's first line (`set_default_name`).
     pub name: Option<String>,
     pub visibility: ThreadVisibility,
     /// Defaults to [`DEFAULT_AUTO_ARCHIVE_AFTER_MINUTES`].
     pub auto_archive_after_minutes: Option<i64>,
     /// Defaults to now (`set_default_last_activity_at`).
     pub last_activity_at: Option<Timestamp>,
-    /// Required in boards.
-    pub work_status: Option<String>,
-    /// `tag_names=`: normalised (stripped, downcased, deduplicated, blanks dropped).
-    pub tag_names: Option<Vec<String>>,
-    pub work_owner_id: Option<i64>,
-    pub run_url: Option<String>,
-    /// The SPA's retry identity for a board post (`CreateBoardPost.clientPostId`): unique per
-    /// room and creator, so a retried creation finds the post the first attempt made.
-    pub client_post_id: Option<String>,
 }
 
 /// `ChannelThread::LockedError`, raised by `post_message!` into a locked thread.
@@ -211,13 +143,6 @@ impl ChannelThread {
             locked_at: row.get("locked_at")?,
             last_activity_at: row.get("last_activity_at")?,
             messages_count: row.get("messages_count")?,
-            result_markdown: row.get("result_markdown")?,
-            result_updated_at: row.get("result_updated_at")?,
-            result_updated_by_id: row.get("result_updated_by_id")?,
-            run_url: row.get("run_url")?,
-            work_owner_id: row.get("work_owner_id")?,
-            work_status: row.get("work_status")?,
-            work_status_changed_at: row.get("work_status_changed_at")?,
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,
         })
@@ -258,21 +183,6 @@ impl ChannelThread {
         )
     }
 
-    /// The post `creator_id` made in `room_id` with this [`NewChannelThread::client_post_id`].
-    pub fn find_by_client_post_id(
-        conn: &Connection,
-        room_id: i64,
-        creator_id: i64,
-        client_post_id: &str,
-    ) -> Result<Option<Self>> {
-        query_one(
-            conn,
-            r#"SELECT * FROM "channel_threads" WHERE "channel_threads"."room_id" = ? AND "channel_threads"."creator_id" = ? AND "channel_threads"."client_post_id" = ? LIMIT 1"#,
-            params![room_id, creator_id, client_post_id],
-            Self::from_row,
-        )
-    }
-
     /// `user.followed_threads`: the threads a user has a thread membership in, in live rooms.
     pub fn followed_by(conn: &Connection, user_id: i64) -> Result<Vec<Self>> {
         let threads: Vec<Self> = query_all(
@@ -296,16 +206,9 @@ impl ChannelThread {
 
     // Creating
 
-    /// `ChannelThread.create!(attributes)`: the default name and activity stamp
-    /// (`before_validation ... on: :create`), the validations, then the row and its tags
-    /// (`apply_pending_tag_names`), with `work_status_changed_at` stamped when a work status is
-    /// set (`stamp_work_status_changed_at`).
-    ///
-    /// `announce_board_post` broadcasts the rows and marks the board unread after commit.
-    /// Added tags register the Rails after-commit auto-assignment callback.
+    /// `ChannelThread.create!(attributes)`
     pub fn create(tx: &mut Tx<'_>, attributes: NewChannelThread) -> Result<Self> {
         let now = tx.now();
-        let client_post_id = attributes.client_post_id.clone();
         let room = Room::find(tx.conn(), attributes.room_id)?;
         if let Some(parent_id) = attributes.parent_message_id
             && let Some(existing) = Self::find_by_parent_message(tx.conn(), parent_id)?
@@ -314,32 +217,15 @@ impl ChannelThread {
             return Err(Error::RecordNotFound("ChannelThread"));
         }
         let name = match attributes.name.filter(|name| !name.trim().is_empty()) {
-            Some(name) => Some(name),
-            None if room.board() => None,
-            None => Some(default_name(
-                tx.conn(),
-                tx.rich_text(),
-                attributes.parent_message_id,
-            )?),
+            Some(name) => name,
+            None => default_name(tx.conn(), tx.rich_text(), attributes.parent_message_id)?,
         };
-        let tag_names = if room.board() {
-            Some(crate::BoardTagPolicy::post_tags(
-                tx.conn(),
-                room.id,
-                attributes.tag_names.as_deref().unwrap_or_default(),
-            )?)
-        } else {
-            attributes
-                .tag_names
-                .map(|names| normalize_tag_names(&names))
-        };
-        let work_status = attributes.work_status.filter(|status| !status.is_empty());
         let mut thread = ChannelThread {
             id: 0,
             room_id: attributes.room_id,
             creator_id: attributes.creator_id,
             parent_message_id: attributes.parent_message_id,
-            name: name.unwrap_or_default(),
+            name,
             visibility: attributes.visibility,
             auto_archive_after_minutes: attributes
                 .auto_archive_after_minutes
@@ -348,22 +234,13 @@ impl ChannelThread {
             locked_at: None,
             last_activity_at: attributes.last_activity_at.unwrap_or(now),
             messages_count: 0,
-            result_markdown: None,
-            result_updated_at: None,
-            result_updated_by_id: None,
-            run_url: attributes.run_url,
-            work_owner_id: attributes.work_owner_id,
-            work_status_changed_at: work_status.is_some().then_some(now),
-            work_status,
             created_at: now,
             updated_at: now,
         };
-        thread
-            .validate_for_save(tx.conn(), &room, tag_names.as_deref(), true)?
-            .into_result()?;
+        thread.validate(tx.conn(), &room)?.into_result()?;
 
         let id: i64 = tx.conn().query_row_cached(
-            r#"INSERT INTO "channel_threads" ("auto_archive_after_minutes", "created_at", "creator_id", "last_activity_at", "name", "parent_message_id", "room_id", "updated_at", "work_status", "work_status_changed_at", "work_owner_id", "run_url", "client_post_id", "visibility") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING "id""#,
+            r#"INSERT INTO "channel_threads" ("auto_archive_after_minutes", "created_at", "creator_id", "last_activity_at", "name", "parent_message_id", "room_id", "updated_at", "visibility") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING "id""#,
             params![
                 thread.auto_archive_after_minutes,
                 now,
@@ -373,23 +250,11 @@ impl ChannelThread {
                 thread.parent_message_id,
                 thread.room_id,
                 now,
-                thread.work_status,
-                thread.work_status_changed_at,
-                thread.work_owner_id,
-                thread.run_url,
-                client_post_id,
                 thread.visibility
             ],
             |r| r.get(0),
         )?;
         tx.register_record("channel_threads", id);
-        Self::register_board_creation(tx, id, &room);
-        let tag_names = tag_names.unwrap_or_default();
-        Self::register_tag_assignment(tx, id, tag_names.clone(), thread.work_owner_id);
-        for name in tag_names {
-            thread.id = id;
-            ThreadTag::create_for_thread(tx, &thread, &name)?;
-        }
         thread.id = id;
         if thread.visibility == ThreadVisibility::Private {
             thread.add_access_member(tx, thread.creator_id, thread.creator_id)?;
@@ -447,22 +312,7 @@ impl ChannelThread {
     }
 
     /// The validations of `app/models/channel_thread.rb`, including new owner eligibility.
-    pub fn validate(
-        &self,
-        conn: &Connection,
-        room: &Room,
-        tag_names: Option<&[String]>,
-    ) -> Result<Errors> {
-        self.validate_for_save(conn, room, tag_names, self.id == 0)
-    }
-
-    fn validate_for_save(
-        &self,
-        conn: &Connection,
-        room: &Room,
-        tag_names: Option<&[String]>,
-        owner_changed: bool,
-    ) -> Result<Errors> {
+    pub fn validate(&self, conn: &Connection, room: &Room) -> Result<Errors> {
         let mut errors = Errors::default();
         if self.name.trim().is_empty() {
             errors.add("name", "can't be blank");
@@ -475,34 +325,6 @@ impl ChannelThread {
         }
         if !AUTO_ARCHIVE_OPTIONS.contains(&self.auto_archive_after_minutes) {
             errors.add("auto_archive_after_minutes", "is not included in the list");
-        }
-        if let Some(status) = &self.work_status
-            && !WORK_STATUSES.contains(&status.as_str())
-        {
-            errors.add("work_status", "is not included in the list");
-        }
-        if let Some(result) = &self.result_markdown
-            && result.chars().count() > RESULT_LIMIT
-        {
-            errors.add(
-                "result_markdown",
-                format!("is too long (maximum is {RESULT_LIMIT} characters)"),
-            );
-        }
-        if let Some(run_url) = &self.run_url
-            && run_url.chars().count() > RUN_URL_LIMIT
-        {
-            errors.add(
-                "run_url",
-                format!("is too long (maximum is {RUN_URL_LIMIT} characters)"),
-            );
-        }
-        // work_owner_requires_work
-        if self.work_owner_id.is_some() && self.work_status.as_deref().is_none_or(str::is_empty) {
-            errors.add("work_owner", "requires work tracking");
-        }
-        if owner_changed {
-            errors.0.extend(self.validate_work_owner(conn)?.0);
         }
         // A direct conversation is already private to its members.
         if room.direct() && self.visibility == ThreadVisibility::Private {
@@ -518,43 +340,6 @@ impl ChannelThread {
                 "must be a root message in the parent room",
             );
         }
-        // work_status_required_in_boards
-        if room.board() && self.work_status.as_deref().is_none_or(str::is_empty) {
-            errors.add("work_status", "must be tracked in a board");
-        }
-        // run_url_must_be_https
-        if let Some(run_url) = self.run_url.as_deref().filter(|url| !url.trim().is_empty())
-            && !run_url.starts_with("https://")
-        {
-            errors.add("run_url", "must be an https URL");
-        }
-        // tag_names_within_limits: the staged names, or the stored ones.
-        let stored;
-        let names = match tag_names {
-            Some(names) => names,
-            None => {
-                stored = if self.id == 0 {
-                    Vec::new()
-                } else {
-                    ThreadTag::for_thread(conn, self.id)?
-                        .into_iter()
-                        .map(|tag| tag.name)
-                        .collect()
-                };
-                &stored
-            }
-        };
-        check_tag_sizes(names, &mut errors);
-        for name in names {
-            if name.chars().count() <= thread_tag::TAG_NAME_LIMIT
-                && !thread_tag::valid_tag_name(name)
-                && !(room.board()
-                    && crate::BoardTag::canonical_name(conn, room.id, name)?.as_deref()
-                        == Some(name.as_str()))
-            {
-                errors.add("tags", "use lowercase letters, digits, and hyphens");
-            }
-        }
         Ok(errors)
     }
 
@@ -569,40 +354,13 @@ impl ChannelThread {
             return Ok(());
         }
         let room = Room::find(tx.conn(), changed.room_id)?;
-        if let Err(error) = changed
-            .validate_for_save(
-                tx.conn(),
-                &room,
-                None,
-                changed.work_owner_id != self.work_owner_id,
-            )?
-            .into_result()
-        {
+        if let Err(error) = changed.validate(tx.conn(), &room)?.into_result() {
             // Like Active Record, the operation instance retains assigned values
             // after a validation failure while its transaction rolls back the rows.
             *self = changed;
             return Err(error);
         }
-        self.save_validated(tx, changed, &room)
-    }
-
-    // Called only after validation under this same writer lock. Tag writes between
-    // validation and this save cannot change room, agent or membership authority.
-    fn save_validated(
-        &mut self,
-        tx: &mut Tx<'_>,
-        changed: ChannelThread,
-        room: &Room,
-    ) -> Result<()> {
-        if changed == *self {
-            return Ok(());
-        }
         let now = tx.now();
-        let mut changed = changed;
-        // WS12: `stamp_work_status_changed_at` on an update that changes the work status.
-        if changed.work_status != self.work_status {
-            changed.work_status_changed_at = Some(now);
-        }
         // Active Record writes dirty columns only. In particular, a stale settings
         // instance must not overwrite an owner, result or status saved by another caller.
         let mut fields: Vec<(&str, &dyn rusqlite::ToSql)> = Vec::new();
@@ -615,13 +373,6 @@ impl ChannelThread {
             last_activity_at,
             locked_at,
             name,
-            work_status,
-            work_status_changed_at,
-            work_owner_id,
-            result_markdown,
-            result_updated_at,
-            result_updated_by_id,
-            run_url
         );
         let assignments = fields
             .iter()
@@ -662,27 +413,8 @@ impl ChannelThread {
                 .or_not_found("ChannelThread")?
             }
         };
-        let status_changed = changed.work_status != self.work_status;
-        let row_changed = status_changed
-            || changed.name != self.name
-            || changed.work_owner_id != self.work_owner_id
-            || changed.last_activity_at != self.last_activity_at;
-        if changed.work_changed_from(self) {
-            ThreadWorkChange::emit(tx, self.id);
-        }
         *self = saved;
-        self.register_board_update(tx, room, row_changed, status_changed)?;
         Ok(())
-    }
-
-    /// Whether a work column differs from `before`'s: the change [`ThreadWorkChange`] publishes
-    /// as `thread.updated`.
-    pub fn work_changed_from(&self, before: &ChannelThread) -> bool {
-        self.work_status != before.work_status
-            || self.work_owner_id != before.work_owner_id
-            || self.run_url != before.run_url
-            || self.result_markdown != before.result_markdown
-            || self.result_updated_at != before.result_updated_at
     }
 
     /// `update!(name:, auto_archive_after_minutes:)`: the thread settings form.
@@ -702,43 +434,14 @@ impl ChannelThread {
         self.save(tx, changed)
     }
 
-    /// The ordinary thread metadata update with Rails' pending tag set and callbacks.
-    pub fn update_metadata(
-        &mut self,
-        tx: &mut Tx<'_>,
-        name: Option<&str>,
-        minutes: Option<i64>,
-        tags: Option<&[String]>,
-    ) -> Result<()> {
-        let mut changed = self.clone();
-        if let Some(name) = name {
-            changed.name = name.into();
-        }
-        if let Some(minutes) = minutes {
-            changed.auto_archive_after_minutes = minutes;
-        }
-        self.save_with_tags(tx, changed, tags.map(normalize_tag_names))
-    }
-
     // Lifecycle
 
     /// `status`: locked, else closed (explicitly, or stale), else active. Reads report a stale
     /// thread closed before any write persists it.
-    pub fn status(&self, conn: &Connection, now: Timestamp) -> Result<ThreadStatus> {
-        Ok(if self.locked_at.is_some() {
-            ThreadStatus::Locked
-        } else if self.closed_at.is_some() || self.stale(conn, now)? {
-            ThreadStatus::Closed
-        } else {
-            ThreadStatus::Active
-        })
-    }
-
-    /// Same lifecycle read with the already-preloaded parent room (destination pickers).
-    pub fn status_in_room(&self, room: &Room, now: Timestamp) -> ThreadStatus {
+    pub fn status(&self, now: Timestamp) -> ThreadStatus {
         if self.locked_at.is_some() {
             ThreadStatus::Locked
-        } else if self.closed_at.is_some() || (!room.board() && self.auto_archive_at() <= now) {
+        } else if self.closed_at.is_some() || self.auto_archive_at() <= now {
             ThreadStatus::Closed
         } else {
             ThreadStatus::Active
@@ -751,26 +454,10 @@ impl ChannelThread {
             .since(SignedDuration::from_mins(self.auto_archive_after_minutes))
     }
 
-    /// `stale?`: open, unlocked, outside a board, and quiet past its auto-archive window.
-    pub fn stale(&self, conn: &Connection, now: Timestamp) -> Result<bool> {
-        if self.closed_at.is_some() || self.locked_at.is_some() || self.auto_archive_at() > now {
-            return Ok(false);
-        }
-        Ok(!Room::find(conn, self.room_id)?.board())
+    pub fn stale(&self, now: Timestamp) -> bool {
+        self.closed_at.is_none() && self.locked_at.is_none() && self.auto_archive_at() <= now
     }
-
-    /// `board_post?`
-    pub fn board_post(&self, conn: &Connection) -> Result<bool> {
-        Ok(Room::find(conn, self.room_id)?.board())
-    }
-
-    pub fn work(&self) -> bool {
-        self.work_status
-            .as_deref()
-            .is_some_and(|status| !status.is_empty())
-    }
-
-    /// `ChannelThread.close_stale_in(room:)`: closes every stale thread outside boards
+    /// `ChannelThread.close_stale_in(room:)`: closes every stale thread
     /// (in the room, or everywhere), stamping `closed_at` and advancing each row's version.
     pub fn close_stale_in(tx: &Tx<'_>, room_id: Option<i64>) -> Result<usize> {
         let now = tx.now();
@@ -780,7 +467,7 @@ impl ChannelThread {
             ""
         };
         let sql = format!(
-            r#"SELECT "channel_threads"."id", "channel_threads"."updated_at" FROM "channel_threads" WHERE {room_filter}"channel_threads"."room_id" NOT IN (SELECT "rooms"."id" FROM "rooms" WHERE "rooms"."type" = 'Rooms::Board') AND "channel_threads"."closed_at" IS NULL AND "channel_threads"."locked_at" IS NULL AND ({STALE_SQL})"#
+            r#"SELECT "channel_threads"."id", "channel_threads"."updated_at" FROM "channel_threads" WHERE {room_filter}"channel_threads"."closed_at" IS NULL AND "channel_threads"."locked_at" IS NULL AND ({STALE_SQL})"#
         );
         let mut values: Vec<rusqlite::types::Value> = vec![];
         if let Some(room_id) = room_id {
@@ -810,7 +497,7 @@ impl ChannelThread {
         if expected_last_activity_at.is_some_and(|expected| expected != self.last_activity_at) {
             return Ok(());
         }
-        if self.stale(tx.conn(), tx.now())? {
+        if self.stale(tx.now()) {
             let mut changed = self.clone();
             changed.closed_at = Some(tx.now());
             self.save(tx, changed)?;
@@ -823,12 +510,12 @@ impl ChannelThread {
     pub fn reopen(&mut self, tx: &mut Tx<'_>) -> Result<()> {
         self.reload(tx.conn())?;
         let now = tx.now();
-        if self.status(tx.conn(), now)? == ThreadStatus::Closed {
+        if self.status(now) == ThreadStatus::Closed {
             let mut changed = self.clone();
             changed.closed_at = None;
             self.save(tx, changed)?;
         }
-        if self.stale(tx.conn(), now)? {
+        if self.stale(now) {
             let mut changed = self.clone();
             changed.last_activity_at = now;
             self.save(tx, changed)?;
@@ -866,7 +553,7 @@ impl ChannelThread {
         changed.closed_at = None;
         self.save(tx, changed)?;
         let now = tx.now();
-        if self.stale(tx.conn(), now)? {
+        if self.stale(now) {
             let mut changed = self.clone();
             changed.last_activity_at = now;
             self.save(tx, changed)?;
@@ -885,9 +572,30 @@ impl ChannelThread {
         creator_id: i64,
         attributes: NewMessage,
     ) -> Result<Message> {
-        self.post_message_with_agent_delivery(tx, creator_id, attributes, false)
+        self.reload(tx.conn())?;
+        if self.locked_at.is_some() {
+            return Err(Error::Other(LOCKED_MESSAGE.into()));
+        }
+        Membership::find_by_room_and_user(tx.conn(), self.room_id, creator_id)?
+            .or_not_found("Membership")?;
+        if !self.readable_by(tx.conn(), creator_id)? {
+            return Err(Error::RecordNotFound("ChannelThread"));
+        }
+        ThreadMembership::join(tx, self.id, creator_id)?;
+        let mut changed = self.clone();
+        changed.closed_at = None;
+        changed.last_activity_at = tx.now();
+        self.save(tx, changed)?;
+        Message::create(
+            tx,
+            NewMessage {
+                room_id: self.room_id,
+                thread_id: Some(self.id),
+                creator_id,
+                ..attributes
+            },
+        )
     }
-
     pub(super) fn post_owner_dm_message(
         &mut self,
         tx: &mut Tx<'_>,
@@ -922,39 +630,6 @@ impl ChannelThread {
                 thread_id: Some(self.id),
                 ..attributes
             },
-        )
-    }
-
-    fn post_message_with_agent_delivery(
-        &mut self,
-        tx: &mut Tx<'_>,
-        creator_id: i64,
-        attributes: NewMessage,
-        defer_agent_delivery: bool,
-    ) -> Result<Message> {
-        self.reload(tx.conn())?;
-        if self.locked_at.is_some() {
-            return Err(Error::Other(LOCKED_MESSAGE.into()));
-        }
-        Membership::find_by_room_and_user(tx.conn(), self.room_id, creator_id)?
-            .or_not_found("Membership")?;
-        if !self.readable_by(tx.conn(), creator_id)? {
-            return Err(Error::RecordNotFound("ChannelThread"));
-        }
-        ThreadMembership::join(tx, self.id, creator_id)?;
-        let mut changed = self.clone();
-        changed.closed_at = None;
-        changed.last_activity_at = tx.now();
-        self.save(tx, changed)?;
-        Message::create_with_agent_delivery(
-            tx,
-            NewMessage {
-                room_id: self.room_id,
-                thread_id: Some(self.id),
-                creator_id,
-                ..attributes
-            },
-            defer_agent_delivery,
         )
     }
 
@@ -1078,11 +753,6 @@ impl ChannelThread {
     pub(crate) fn broadcast_thread_indicators(tx: &mut Tx<'_>, thread_ids: &[i64]) -> Result<()> {
         for &thread_id in thread_ids {
             if let Some(thread) = Self::find_by_id(tx.conn(), thread_id)? {
-                if thread.board_post(tx.conn())?
-                    && !tx.has_settled_broadcast(&ThreadBoardCreation { thread_id })
-                {
-                    ThreadWorkChange::emit(tx, thread_id);
-                }
                 Self::broadcast_thread_indicator_change(
                     tx,
                     thread.parent_message_id,
@@ -1095,32 +765,19 @@ impl ChannelThread {
 
     // Destroying
 
-    /// `destroy`: its tags, its messages (each destroyed, without recounting this thread), its
+    /// `destroy`: its messages (each destroyed, without recounting this thread), its
     /// memberships and the other dependents' rows, then the thread; the parent message is stamped
     /// (`after_destroy :stamp_parent_message`) and its indicator hidden after commit.
-    ///
-    /// Work/SLA dependents commit with deletion. The agent ledger runs after
-    /// commit; a captured deletion job keeps its durable enqueue atomic without
-    /// reserving an event ID ahead of ledger publication.
     pub fn destroy(&self, tx: &mut Tx<'_>) -> Result<()> {
-        self.destroy_by(tx, None)
-    }
-
-    pub fn destroy_by(&self, tx: &mut Tx<'_>, deleted_by_id: Option<i64>) -> Result<()> {
-        self.destroy_inner(tx, false, deleted_by_id)
+        self.destroy_inner(tx, false)
     }
 
     /// Slack undo propagates `importing` to dependent messages, suppressing delivery callbacks.
     pub fn destroy_imported(&self, tx: &mut Tx<'_>) -> Result<()> {
-        self.destroy_inner(tx, true, None)
+        self.destroy_inner(tx, true)
     }
 
-    fn destroy_inner(
-        &self,
-        tx: &mut Tx<'_>,
-        importing: bool,
-        deleted_by_id: Option<i64>,
-    ) -> Result<()> {
+    fn destroy_inner(&self, tx: &mut Tx<'_>, importing: bool) -> Result<()> {
         let fresh = Self::find(tx.conn(), self.id)?;
         if !importing && fresh.visibility == ThreadVisibility::Private {
             for membership in Membership::for_room(tx.conn(), fresh.room_id)? {
@@ -1139,13 +796,7 @@ impl ChannelThread {
             }
         }
         tx.register_record("channel_threads", self.id);
-        let snapshot = super::agent_work_events::capture_deleted(tx, &fresh, deleted_by_id)?;
         crate::ScheduledMessage::drop_for_thread(tx, self.id, importing)?;
-        // Rails suppresses a dependent tag's row replacement while its parent is destroyed.
-        tx.conn().execute_cached(
-            "DELETE FROM thread_tags WHERE channel_thread_id=?",
-            [self.id],
-        )?;
         for message in Message::in_thread(tx.conn(), self.id)? {
             if importing {
                 message.destroy_imported_with_conversation(tx)?;
@@ -1153,26 +804,9 @@ impl ChannelThread {
                 message.destroy_with_conversation(tx)?;
             }
         }
-        // WorkThreadEvent's dependent inbox rows must be destroyed before its FK cascade.
-        for sql in [
-            "DELETE FROM activity_items WHERE source_type='WorkThreadEvent' AND source_id IN (SELECT id FROM work_thread_events WHERE channel_thread_id=?) RETURNING id, user_id",
-            "DELETE FROM activity_items WHERE source_type='BoardSlaNudge' AND source_id IN (SELECT id FROM board_sla_nudges WHERE channel_thread_id=?) RETURNING id, user_id",
-        ] {
-            let removed = crate::sql::query_all(tx.conn(), sql, [self.id], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })?;
-            if !importing {
-                crate::ActivityItem::emit_removed_in_room(tx, removed, self.room_id, None)?;
-            }
-        }
         for sql in [
             r#"DELETE FROM "github_pull_request_threads" WHERE "channel_thread_id" = ?"#,
             r#"DELETE FROM "thread_memberships" WHERE "thread_id" = ?"#,
-            r#"DELETE FROM "work_thread_events" WHERE "channel_thread_id" = ?"#,
-            r#"DELETE FROM "work_thread_links" WHERE "channel_thread_id" = ?"#,
-            r#"DELETE FROM "work_handoffs" WHERE "channel_thread_id" = ?"#,
-            r#"DELETE FROM "board_sla_nudges" WHERE "channel_thread_id" = ?"#,
-            r#"DELETE FROM "agent_steps" WHERE "channel_thread_id" = ?"#,
         ] {
             tx.conn().execute_cached(sql, [self.id])?;
         }
@@ -1186,16 +820,12 @@ impl ChannelThread {
                 params![tx.now(), parent_id],
             )?;
         }
-        fresh.register_board_destruction(tx)?;
         if !importing {
             let parent_message_id = self.parent_message_id;
-            // Rails registers the indicator before emit_deleted_work_unassigned.
-            // Slack undo suppresses the indicator along with dependent delivery.
             tx.after_commit_record("channel_threads", self.id, move |tx| {
                 Self::broadcast_thread_indicator_change(tx, parent_message_id, 0)
             });
         }
-        super::agent_work_events::record_deleted(tx, &fresh, deleted_by_id, snapshot)?;
         Ok(())
     }
 
@@ -1203,14 +833,6 @@ impl ChannelThread {
 
     pub fn room(&self, conn: &Connection) -> Result<Room> {
         Room::find(conn, self.room_id)
-    }
-
-    pub fn tags(&self, conn: &Connection) -> Result<Vec<ThreadTag>> {
-        ThreadTag::for_thread(conn, self.id)
-    }
-
-    pub fn tag_names(&self, conn: &Connection) -> Result<Vec<String>> {
-        Ok(self.tags(conn)?.into_iter().map(|tag| tag.name).collect())
     }
 
     /// `membership_for(user)`
@@ -1603,47 +1225,4 @@ pub fn truncate(text: &str, limit: usize, omission: &str) -> String {
     let mut out: String = text.chars().take(keep).collect();
     out.push_str(omission);
     out
-}
-
-/// Distinct names read from one tag list. Past [`TAG_LIMIT`] the list is refused, so the rest of a
-/// longer one is never looked at.
-const TAG_NAMES_READ: usize = 50;
-
-/// `tag_names=`: stripped, downcased, blanks dropped, deduplicated in order.
-pub fn normalize_tag_names(names: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for name in names {
-        let name = rails_compat::unicode::downcase(campfire_richtext::ruby::strip(name));
-        if !campfire_richtext::ruby::is_blank(&name) && !out.contains(&name) {
-            out.push(name);
-            if out.len() == TAG_NAMES_READ {
-                break;
-            }
-        }
-    }
-    out
-}
-
-fn check_tag_sizes(names: &[String], errors: &mut Errors) {
-    if names.len() > TAG_LIMIT {
-        errors.add("tags", format!("are limited to {TAG_LIMIT} per post"));
-    }
-    for name in names {
-        if name.chars().count() > thread_tag::TAG_NAME_LIMIT {
-            errors.add(
-                "tags",
-                format!("must be at most {} characters", thread_tag::TAG_NAME_LIMIT),
-            );
-        }
-    }
-}
-
-/// The normalized names, refused when they're too many or too long. Callers run this before they
-/// take the writer; saving the thread checks again.
-pub fn checked_tag_names(names: &[String]) -> Result<Vec<String>> {
-    let names = normalize_tag_names(names);
-    let mut errors = Errors::default();
-    check_tag_sizes(&names, &mut errors);
-    errors.into_result()?;
-    Ok(names)
 }

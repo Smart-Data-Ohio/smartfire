@@ -1,4 +1,3 @@
-import type { BoardTagCatalog } from "../gen/BoardTagCatalog.ts";
 import type { ConversationName } from "../gen/ConversationName.ts";
 import type { HuddlePresence } from "../gen/HuddlePresence.ts";
 import type { NotificationSettings } from "../gen/NotificationSettings.ts";
@@ -7,7 +6,6 @@ import type { WorkspaceLayout } from "../gen/WorkspaceLayout.ts";
 import { type ActivitySlice, emptyActivity } from "./activity.ts";
 import { type AgentsSlice, emptyAgents } from "./agents.ts";
 import { type ApprovalsSlice, emptyApprovals } from "./approvals.ts";
-import type { BoardState } from "./boards.ts";
 import { type CardsState, emptyCards } from "./cards.ts";
 import { emptyFreshness, type Freshness } from "./freshness.ts";
 import { emptyIgnores, type IgnoreSet } from "./ignores.ts";
@@ -35,7 +33,6 @@ import { noRowTouches, type RowTouches } from "./row-touches.ts";
 import { emptySavedList, type SavedListSlice } from "./saved-list.ts";
 import { emptyScheduled, type ScheduledSlice } from "./scheduled.ts";
 import type { ServerClock } from "./server-clock.ts";
-import { emptyWork, type WorkSlice } from "./work.ts";
 
 /**
  * The whole live store. Normalized: every entity lives once, by id; views hold ids. The sync
@@ -95,7 +92,7 @@ export interface State {
   readonly threadMemberships: Readonly<Record<number, ThreadMembership | null>>;
   /**
    * Counts changes to memberships made here (reads, unreads, follows, leaves, removals), not
-   * replies: a request's mark (`WorkRead.mark`) is the count at send.
+   * replies: a request's mark (`ThreadRead.mark`) is the count at send.
    */
   readonly membershipClock: number;
   /**
@@ -105,14 +102,13 @@ export interface State {
    */
   readonly membershipChanges: Readonly<Record<number, number>>;
   /**
-   * Per thread, the send order (`WorkRead.at`) of the request whose reply installed the held
+   * Per thread, the send order (`ThreadRead.at`) of the request whose reply installed the held
    * membership: a reply to a request sent before it doesn't replace it (see `membershipCurrent`).
    */
   readonly membershipReadAt: Readonly<Record<number, number>>;
   readonly threadPanes: Readonly<Record<number, ThreadPaneState>>;
   /** Each open thread's loaded window of replies (the unread fields stay unused). */
   readonly threadTimelines: Readonly<Record<number, Timeline>>;
-  readonly boards: Readonly<Record<number, BoardState>>;
   readonly roomThreads: Readonly<Record<number, RoomThreadList>>;
   /** Typists per topic (`room:12`): user id to the time (ms) their entry expires. */
   readonly typing: Readonly<Record<string, Readonly<Record<number, number>>>>;
@@ -133,16 +129,6 @@ export interface State {
    * `removedSince`).
    */
   readonly forgottenRemoval: number;
-  /**
-   * How many `board.automations.changed` events each board has had: an open automations pane
-   * refetches when its board's count moves.
-   */
-  readonly boardAutomationsChanged: Readonly<Record<number, number>>;
-  /**
-   * Each board's curated tags and tag policy, by room id, as the newest answer had them: the
-   * listing, the new-post form, a catalog read or a catalog write.
-   */
-  readonly boardTagCatalogs: Readonly<Record<number, BoardTagCatalog>>;
   /** Who is in each room's call, by room id; rooms with nobody in their call are absent. */
   readonly huddles: Readonly<Record<number, HuddlePresence>>;
   /** Each loaded stage's roster and live stream, by room id. */
@@ -155,8 +141,6 @@ export interface State {
   readonly scheduled: ScheduledSlice;
   /** Names for cross-room rows, by `conversationKey(roomId, threadId)` (S3). */
   readonly conversationNames: Readonly<Record<string, ConversationName>>;
-  /** Work detail for open thread panes and the work lists (S4); facts live on threads. */
-  readonly work: WorkSlice;
   /** Agents: the directory, profiles and working presence (S4). */
   readonly agents: AgentsSlice;
   /** Agents' approval requests and their per-agent lists (S4). */
@@ -235,22 +219,18 @@ export const initialState: State = {
   membershipReadAt: {},
   threadPanes: {},
   threadTimelines: {},
-  boards: {},
   roomThreads: {},
   typing: {},
   tombstones: {},
   removedThreads: {},
   removalCount: 0,
   forgottenRemoval: 0,
-  boardAutomationsChanged: {},
-  boardTagCatalogs: {},
   huddles: {},
   stages: {},
   activity: emptyActivity,
   savedList: emptySavedList,
   scheduled: emptyScheduled,
   conversationNames: {},
-  work: emptyWork,
   agents: emptyAgents,
   approvals: emptyApprovals,
   ledger: emptyLedger,

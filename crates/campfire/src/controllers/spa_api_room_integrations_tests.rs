@@ -83,7 +83,6 @@ async fn github_subscriptions_follow_classic_authorization_and_validation() {
     let closed = room(&app, RoomType::Closed, "Integrations", &[DAVID, KEVIN]).await;
     let voice = room(&app, RoomType::Voice, "Integrations voice", &[DAVID]).await;
     let stage = room(&app, RoomType::Stage, "Integrations stage", &[DAVID]).await;
-    let board = room(&app, RoomType::Board, "Integrations board", &[DAVID]).await;
     let kevin_room = app
         .db()
         .write(|tx| {
@@ -286,7 +285,7 @@ async fn github_subscriptions_follow_classic_authorization_and_validation() {
     let cross = write(&mut david, Method::DELETE, &other, Value::Null).await;
     assert_eq!(cross.status, StatusCode::NOT_FOUND, "{}", cross.text());
 
-    for id in [voice, stage, board] {
+    for id in [voice, stage] {
         let reply = write(
             &mut david,
             Method::POST,
@@ -325,7 +324,6 @@ async fn inbound_email_follows_classic_authorization_and_rotation() {
     let mut david = app.sign_in(DAVID).await;
     david.authenticity_token().await;
     let closed = room(&app, RoomType::Closed, "Inbound", &[DAVID, KEVIN]).await;
-    let board = room(&app, RoomType::Board, "Inbound board", &[DAVID]).await;
     let path = format!("/api/v1/rooms/{closed}/inbound_email");
 
     let mut kevin = app.sign_in(KEVIN).await;
@@ -347,7 +345,7 @@ async fn inbound_email_follows_classic_authorization_and_rotation() {
         })
         .await
         .unwrap();
-    for id in [kevins, DIRECT_DAVID_JASON, board] {
+    for id in [kevins, DIRECT_DAVID_JASON] {
         let path = format!("/api/v1/rooms/{id}/inbound_email");
         for method in [Method::GET, Method::POST] {
             let reply = write(&mut david, method, &path, Value::Null).await;

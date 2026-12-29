@@ -5,7 +5,6 @@ mod activity_item_test;
 mod agent_access_model_test;
 mod agent_approval_cases_test;
 mod agent_approval_test;
-mod agent_assignment_cases_test;
 mod agent_bot_cases_test;
 mod agent_budget_cases_test;
 mod agent_cases_test;
@@ -35,18 +34,10 @@ mod agent_streaming_cases_test;
 mod agent_streaming_test;
 mod agent_ui_owner_test;
 mod agent_user_removal_test;
-mod agent_work_events_test;
-mod agent_work_payload_cases_test;
-mod agent_work_test;
 mod agent_working_presence_test;
 mod announcement_test;
 mod assistant_controls_test;
 mod audit_log_test;
-mod board_automations_test;
-mod board_catalog_test;
-mod board_sla_nudge_test;
-mod board_tag_assignment_test;
-mod board_test;
 mod bot_avatar_test;
 mod bot_webhook_fanout_test;
 mod calendar_dispatch_test;
@@ -128,16 +119,10 @@ mod user_block_test;
 mod user_device_test;
 mod user_star_test;
 mod user_test;
-mod work_mutations_test;
-mod work_read_test;
-mod work_recorder_review_test;
-mod work_thread_link_test;
 mod workspace_invite_test;
 mod workspace_presence_lease_test;
-mod ws12_agent_named_test;
 mod ws12_generic_recorder_test;
-mod ws12_handoff_named_test;
-mod ws12_recorder_race_test;
+
 mod ws12_recorder_remaining_test;
 mod ws17_case_guard_test;
 mod ws17_endpoint_review_test;
@@ -296,8 +281,6 @@ pub(crate) fn repo_json(rel: &'static str) -> &'static serde_json::Value {
 mod slash_commands_test;
 
 mod agent_next2_cases_test;
-mod board_automation_review_casts_test;
-mod board_automation_review_races_test;
 
 mod agent_budget_notice_reader_test;
 

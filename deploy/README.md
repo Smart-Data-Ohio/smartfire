@@ -38,7 +38,7 @@ The VMs have no runtime GCP service account. An authorized operator supplies a s
 2. Keep a verified off-machine copy. Treat the entire archive as secret because it contains user data and application keys.
 3. Separately preserve `/opt/campfire-open-roles`, `/etc/campfire-open-roles`, its systemd service and timer, and a SQLite backup of `/var/lib/campfire-open-roles/state.sqlite3`. The ONCE application archive does not include these host paths.
 4. Extract an isolated copy and retain an untouched `before.sqlite3` snapshot. With network access disabled, run the candidate image's `campfire db-migrate` against only the copy, then `campfire db-check` (the server's strict boot schema check).
-5. Run `campfire verify-additive-sqlite-migration BEFORE.sqlite3 AFTER.sqlite3`. Require exit zero and every preexisting table's schema and row data to match. This checks all old typed values, rather than counts alone. Separately compare every uploaded file's contents.
+5. Run `campfire verify-additive-sqlite-migration BEFORE.sqlite3 AFTER.sqlite3` and require exit zero. The verifier checks each existing table's schema and typed row values, with the version-specific retirements described in [ops/README.md](../ops/README.md). Separately compare every uploaded file's contents.
 6. If you boot the candidate against the copy, do it with no external network. Never execute copied production background jobs during the rehearsal.
 
 Migrations live in `crates/db/migrations/`; see [ops/README.md](../ops/README.md) for how to write one. SQLite may renumber foreign-key IDs when adding a constraint; the verifier compares complete constraint definitions while preserving their column order and referential actions.

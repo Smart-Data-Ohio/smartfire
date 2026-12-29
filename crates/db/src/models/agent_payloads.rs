@@ -1,21 +1,20 @@
-//! Agent::Delivery payloads and Agents::WorkPayload. These readers never perform HTTP.
+//! Agent::Delivery payloads. These readers never perform HTTP.
 //! Private repository decisions must be resolved by the GitHub domain before taking a DB
 //! transaction. Production batches retain Rails payload order and revalidate their account
 //! snapshot on the same connection used for serialization.
-use super::agent_delivery::{AgentEvent, MESSAGE_TYPES, WORK_TYPES};
+use super::agent_delivery::{AgentEvent, MESSAGE_TYPES};
 use crate::rich_text::RichText;
-use crate::sql::{query_all, query_one};
-use crate::{ChannelThread, Connection, Message, Result, Room, Timestamp, User, Webhook};
+use crate::sql::query_one;
+use crate::{ChannelThread, Connection, Message, Result, Timestamp, User, Webhook};
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// An occurrence in Rails' serialization order. Repository-wide grants alone
 /// cannot distinguish a repeated private repository before and after a 401.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RepositoryEntry {
-    WorkLink(i64),
     Thread(i64),
 }
 
@@ -300,31 +299,6 @@ pub fn build(
             json!({"approval_id":metadata.get("approval_id"),"action":metadata.get("action"),"status":metadata.get("status"),"url":metadata.get("url"),"message":metadata.get("message")}),
         );
         data
-    } else if WORK_TYPES.contains(&event.event_type.as_str()) {
-        let thread = metadata
-            .get("thread_id")
-            .map(super::agent_delivery::ruby_i64)
-            .map(|id| ChannelThread::find_by_id(conn, id))
-            .transpose()?
-            .flatten();
-        let work = if let Some(thread) = thread {
-            let mut work = work_payload(conn, &thread, owner_id, access)?;
-            work["thread_id"] = json!(thread.id);
-            work["status"] = json!(thread.work_status);
-            work["assigned_by"] = metadata.get("assigned_by").cloned().unwrap_or(Value::Null);
-            Some(work)
-        } else {
-            metadata
-                .get("work_snapshot")
-                .filter(|v| !v.is_null() && **v != Value::Bool(false))
-                .cloned()
-        };
-        let Some(work) = work else {
-            return Ok(Payload::Unavailable("Thread no longer available".into()));
-        };
-        compact(
-            json!({"agent":agent,"event_type":event.event_type,"work":work,"handoff":if event.event_type=="work_handed_off" {metadata.get("handoff")} else {None}}),
-        )
     } else {
         return Ok(Payload::Unavailable(format!(
             "Event type {} has no webhook payload",
@@ -378,186 +352,6 @@ pub(crate) fn json_time(time: Timestamp) -> String {
         time.jiff().strftime("%Y-%m-%dT%H:%M:%S"),
         time.subsec_microsecond() / 1000
     )
-}
-
-pub fn work_payload(
-    conn: &Connection,
-    thread: &ChannelThread,
-    owner_id: Option<i64>,
-    access: &RepositoryAccess,
-) -> Result<Value> {
-    Ok(work_payloads(conn, std::slice::from_ref(thread), owner_id, access)?.remove(0))
-}
-
-/// Agents::WorkPayload associations are loaded once per bounded window. WS15g still
-/// supplies occurrence-specific access; its account snapshot is checked before and after.
-pub fn work_payloads(
-    conn: &Connection,
-    threads: &[ChannelThread],
-    owner_id: Option<i64>,
-    access: &RepositoryAccess,
-) -> Result<Vec<Value>> {
-    work_payload_batch(conn, threads, owner_id, access, None)
-}
-
-/// Polling can render the same thread in different events with different private
-/// repository decisions. Share associations without sharing those decisions.
-pub fn work_payloads_for_events(
-    conn: &Connection,
-    entries: &[(i64, ChannelThread)],
-    owner_id: Option<i64>,
-    access: &RepositoryAccess,
-) -> Result<Vec<Value>> {
-    let scopes = entries.iter().map(|(event, _)| *event).collect::<Vec<_>>();
-    let threads = entries
-        .iter()
-        .map(|(_, thread)| thread.clone())
-        .collect::<Vec<_>>();
-    work_payload_batch(conn, &threads, owner_id, access, Some(&scopes))
-}
-
-fn work_payload_batch(
-    conn: &Connection,
-    threads: &[ChannelThread],
-    owner_id: Option<i64>,
-    access: &RepositoryAccess,
-    scopes: Option<&[i64]>,
-) -> Result<Vec<Value>> {
-    use crate::sql::placeholders;
-    use rusqlite::params_from_iter;
-    if threads.is_empty() {
-        return Ok(vec![]);
-    }
-    let ids = threads.iter().map(|t| t.id).collect::<Vec<_>>();
-    let rooms = threads
-        .iter()
-        .map(|t| t.room_id)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    let rooms = query_all(
-        conn,
-        &format!(
-            "SELECT * FROM rooms WHERE id IN ({})",
-            placeholders(rooms.len())
-        ),
-        params_from_iter(rooms),
-        Room::from_row,
-    )?
-    .into_iter()
-    .map(|r| (r.id, r))
-    .collect::<HashMap<_, _>>();
-    let owners = User::where_ids(
-        conn,
-        &threads
-            .iter()
-            .filter_map(|t| t.work_owner_id)
-            .collect::<Vec<_>>(),
-    )?
-    .into_iter()
-    .map(|u| (u.id, u))
-    .collect::<HashMap<_, _>>();
-    let mut tags: HashMap<i64, Vec<String>> = HashMap::new();
-    for tag in crate::ThreadTag::for_threads(conn, &ids)? {
-        tags.entry(tag.channel_thread_id)
-            .or_default()
-            .push(tag.name);
-    }
-    let links = query_all(
-        conn,
-        &format!(
-            "SELECT channel_thread_id,kind,url,title,github_pull_request_id,event_id,id FROM work_thread_links WHERE channel_thread_id IN ({}) ORDER BY id",
-            placeholders(ids.len())
-        ),
-        params_from_iter(&ids),
-        |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<String>>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, Option<i64>>(4)?,
-                r.get::<_, Option<i64>>(5)?,
-                r.get::<_, i64>(6)?,
-            ))
-        },
-    )?;
-    let prs = links
-        .iter()
-        .filter_map(|r| r.4)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    let prs = if prs.is_empty() {
-        HashMap::new()
-    } else {
-        query_all(
-            conn,
-            &format!(
-                "SELECT * FROM github_pull_requests WHERE id IN ({})",
-                placeholders(prs.len())
-            ),
-            params_from_iter(prs),
-            |r| {
-                Ok((
-                    r.get::<_, i64>("id")?,
-                    (
-                        r.get::<_, Option<bool>>("private")? == Some(false),
-                        pull_request_row(r, true)?,
-                    ),
-                ))
-            },
-        )?
-        .into_iter()
-        .collect::<HashMap<_, _>>()
-    };
-    let events = links
-        .iter()
-        .filter_map(|r| r.5)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    let events = if events.is_empty() {
-        HashMap::new()
-    } else {
-        query_all(conn,&format!("SELECT id,title,starts_at,ends_at,cancelled_at FROM events WHERE id IN ({})",placeholders(events.len())),params_from_iter(events),|r|Ok((r.get::<_,i64>(0)?,json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"starts_at":r.get::<_,Option<Timestamp>>(2)?.map(json_time),"ends_at":r.get::<_,Option<Timestamp>>(3)?.map(json_time),"cancelled":r.get::<_,Option<Timestamp>>(4)?.is_some()}))))?.into_iter().collect::<HashMap<_,_>>()
-    };
-    let mut checked = access.clone();
-    if !checked.valid(conn)? {
-        checked = RepositoryAccess::default();
-    }
-    checked.guard = None;
-    let render = |access: &RepositoryAccess| -> Result<Vec<Value>> {
-        threads.iter().enumerate().map(|(index, thread)| {
-            let scoped = scopes.map(|scopes| access.in_event(scopes[index]));
-            let access = scoped.as_ref().unwrap_or(access);
-            let room=rooms.get(&thread.room_id).ok_or(crate::Error::RecordNotFound("Room"))?;
-            let owner=thread.work_owner_id.and_then(|id|owners.get(&id));
-            let mut values=Vec::new();
-            for (_,kind,url,title,pr,event,link_id) in links.iter().filter(|r|r.0==thread.id) {
-                match kind.as_str() {
-                    "drive_file"=>values.push(json!({"kind":kind,"url":url,"title":title,"pull_request":null,"event":null})),
-                    "pull_request"=>if let Some((public,record))=pr.and_then(|id|prs.get(&id)) {
-                        let mut record=record.clone();
-                        let allowed=owner_id.map(|user|access.readable(conn,RepositoryEntry::WorkLink(*link_id),user,record["owner"].as_str().unwrap(),record["repo"].as_str().unwrap())).transpose()?.unwrap_or(false);
-                        if !public && !allowed {for key in ["title","head_branch","base_branch"] {record[key]=Value::Null;}}
-                        values.push(json!({"kind":kind,"url":record["url"],"title":record["title"],"pull_request":record,"event":null}));
-                    },
-                    "event"=>if let Some(record)=event.and_then(|id|events.get(&id)) {
-                        let mut record=record.clone();record["url"]=format!("/rooms/{}/events/{}",thread.room_id,record["id"]).into();
-                        values.push(json!({"kind":kind,"url":record["url"],"title":record["title"],"pull_request":null,"event":record}));
-                    },
-                    _=>{},
-                }
-            }
-            Ok(json!({"id":thread.id,"room_id":thread.room_id,"board_id":room.board().then_some(room.id),"board_name":if room.board(){room.name.as_deref()}else{None},"title":thread.name,"work_status":thread.work_status,"owner":owner.map(|u|json!({"id":u.id,"name":u.display_name(),"agent":u.is_bot()})),"tags":tags.get(&thread.id).cloned().unwrap_or_default(),"result":thread.result_markdown,"result_updated_at":thread.result_updated_at.map(json_time),"run_url":thread.run_url,"url":format!("/rooms/{}?thread={}",thread.room_id,thread.id),"updated_at":json_time(thread.updated_at),"links":values}))
-        }).collect()
-    };
-    let payloads = render(&checked)?;
-    if !access.valid(conn)? {
-        return render(&RepositoryAccess::default());
-    }
-    Ok(payloads)
 }
 
 pub fn pull_request_for_message(

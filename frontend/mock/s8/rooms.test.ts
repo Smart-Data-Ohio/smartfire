@@ -20,7 +20,7 @@ describe("room management mock", () => {
     const { server } = harness();
     const events = collect(server);
 
-    for (const type of ["open", "closed", "voice", "stage", "board"] as const) {
+    for (const type of ["open", "closed", "voice", "stage"] as const) {
       const body: CreateRoom =
         type === "open"
           ? { type, clientRoomId: `replay-${type}`, name: " Once ", iconName: " :FIRE: " }
@@ -63,7 +63,7 @@ describe("room management mock", () => {
     const { server } = harness();
     const events = collect(server);
 
-    for (const type of ["open", "closed", "voice", "stage", "board"] as const) {
+    for (const type of ["open", "closed", "voice", "stage"] as const) {
       const common = { clientRoomId: `conflict-${type}`, name: "Once", iconName: "fire" };
 
       const body =
@@ -145,7 +145,7 @@ describe("room management mock", () => {
   it("supplies defaults for every type and readable form capabilities", async () => {
     const { server } = harness();
 
-    for (const type of ["open", "closed", "direct", "voice", "stage", "board"] as const) {
+    for (const type of ["open", "closed", "direct", "voice", "stage"] as const) {
       const form = await get<RoomForm>(server, `/api/v1/rooms/new?type=${type}`);
 
       expect(form.type).toBe(type);
@@ -172,7 +172,7 @@ describe("room management mock", () => {
     const { server } = harness();
     const events = collect(server);
 
-    for (const type of ["open", "closed", "voice", "stage", "board"] as const) {
+    for (const type of ["open", "closed", "voice", "stage"] as const) {
       const body =
         type === "open"
           ? { type, clientRoomId: `room-${type}`, name: null, iconName: " :FIRE: " }
@@ -239,7 +239,7 @@ describe("room management mock", () => {
 
     expect(cleared.room.name).toBeNull();
     expect(cleared.room.iconName).toBeNull();
-    const conversion = await send(server, "PATCH", path, { type: "board", userIds: [viewer] });
+    const conversion = await send(server, "PATCH", path, { type: "stage", userIds: [viewer] });
 
     expect(conversion.status).toBe(422);
     expect(field(field(conversion.json, "error"), "_tag")).toBe("Validation");

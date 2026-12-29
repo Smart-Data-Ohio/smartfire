@@ -64,11 +64,6 @@ describe("the templates section", () => {
       "general (2)",
       "Town hall",
     ]);
-    expect(after.rooms.find((room) => room.name === "Ideas")?.board).toEqual({
-      tags: [{ name: "Idea", emoji: "💡" }],
-      tagsRequired: true,
-      defaultTag: 0,
-    });
   });
 
   it("shows validation errors and never enables confirmation for malformed, unsupported or oversized files", async () => {

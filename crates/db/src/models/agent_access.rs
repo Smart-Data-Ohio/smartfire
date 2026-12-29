@@ -9,17 +9,15 @@ use rusqlite::params;
 use crate::sql::{CachedStatements, exists, query_all, query_one};
 use crate::{Agent, ChannelThread, Connection, Result, Room, Timestamp, Tx, User};
 
-pub const CAPABILITIES: [&str; 7] = [
+pub const CAPABILITIES: [&str; 6] = [
     "read_messages",
     "post_messages",
     "react",
-    "manage_threads",
     "external_action",
     "fizzy",
     "dm_anyone",
 ];
-pub const PERSONAL_CAPABILITIES: [&str; 4] =
-    ["read_messages", "post_messages", "react", "manage_threads"];
+pub const PERSONAL_CAPABILITIES: [&str; 3] = ["read_messages", "post_messages", "react"];
 
 /// SQL expressions here and in capability_sql are supplied by code, never requests.
 /// A personal agent is live only while its owner is active and the workspace allows personal
@@ -54,7 +52,14 @@ pub(crate) fn event_capability_sql(agent: &str, room: &str, cap: &str) -> String
     capability_policy_sql(agent, room, cap, true)
 }
 
+pub(super) fn capabilities_sql() -> String {
+    CAPABILITIES
+        .map(|capability| format!("'{capability}'"))
+        .join(",")
+}
+
 fn capability_policy_sql(agent: &str, room: &str, cap: &str, event_history: bool) -> String {
+    let capabilities = capabilities_sql();
     let workspace_room = format!(
         "({}NOT EXISTS (SELECT 1 FROM rooms policy_deleted WHERE policy_deleted.id=({room}) AND policy_deleted.deleted_at IS NOT NULL))",
         if event_history {
@@ -67,10 +72,10 @@ fn capability_policy_sql(agent: &str, room: &str, cap: &str, event_history: bool
     let owner_dm = owner_dm_sql("policy_agent", room);
     let live = agent_live("policy_agent");
     let legacy = legacy_sql("policy_agent");
-    format!("EXISTS (SELECT 1 FROM agents policy_agent WHERE policy_agent.id=({agent}) AND ({live}) AND ({cap}) IN ('read_messages','post_messages','react','manage_threads','external_action','fizzy','dm_anyone') AND (
+    format!("EXISTS (SELECT 1 FROM agents policy_agent WHERE policy_agent.id=({agent}) AND ({live}) AND ({cap}) IN ({capabilities}) AND (
         (policy_agent.kind!='personal' AND {workspace_room} AND (
             (({cap}) IN ('read_messages','post_messages','react') AND ({legacy})) OR EXISTS (SELECT 1 FROM agent_grants policy_grant WHERE policy_grant.agent_id=policy_agent.id AND policy_grant.capability=({cap}) AND policy_grant.revoked_at IS NULL AND (policy_grant.room_id IS NULL OR policy_grant.room_id=({room})))) )
-        OR (policy_agent.kind='personal' AND ({cap}) IN ('read_messages','post_messages','react','manage_threads') AND EXISTS (
+        OR (policy_agent.kind='personal' AND ({cap}) IN ('read_messages','post_messages','react') AND EXISTS (
             SELECT 1 FROM rooms policy_room JOIN memberships policy_member ON policy_member.room_id=policy_room.id AND policy_member.user_id=policy_agent.user_id
             WHERE policy_room.id=({room}) AND policy_room.deleted_at IS NULL AND (
                 (({personal_room}) AND EXISTS (SELECT 1 FROM agent_grants policy_grant WHERE policy_grant.agent_id=policy_agent.id AND policy_grant.capability=({cap}) AND policy_grant.room_id=policy_room.id AND policy_grant.revoked_at IS NULL))
@@ -95,7 +100,14 @@ pub fn chosen_capabilities(conn: &Connection, agent_id: i64) -> Result<Option<Ve
         |row| row.get(0),
     )?;
     chosen
-        .map(|chosen| serde_json::from_str(&chosen).map_err(|e| crate::Error::Other(e.to_string())))
+        .map(|chosen| {
+            serde_json::from_str::<Vec<String>>(&chosen)
+                .map(|mut values| {
+                    values.retain(|value| CAPABILITIES.contains(&value.as_str()));
+                    values
+                })
+                .map_err(|e| crate::Error::Other(e.to_string()))
+        })
         .transpose()
 }
 

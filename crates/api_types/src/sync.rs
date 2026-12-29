@@ -5,13 +5,12 @@ use ts_rs::TS;
 
 use crate::{
     ActivityItemChanged, ActivityItemRemoved, ActivityItemsRead, AgentStatusChanged,
-    AgentStepsChanged, ApprovalUpdated, BoardAutomationsChanged, CustomStyles, EventsChanged,
-    HuddleAfkMoved, HuddleNotice, HuddlePresence, HuddleRing, HuddleRoleChanged,
-    HuddleSoundboardPlayed, MessageCards, MessageDTO, MessageReactions, MessageRemoved, PinState,
-    PollBallot, PollUpdated, RoomCategory, RoomCategoryRemoved, RoomFilesChanged, RoomRead,
-    RoomUnread, SavedChanged, ScheduledMessage, ScheduledMessageRemoved, SidebarRow,
-    SidebarRowRemoved, StageState, StageStreamStopped, Thread, ThreadIndicatorChanged, ThreadRead,
-    ThreadRemoved, ThreadUnread, UserPresence,
+    AgentStepsChanged, ApprovalUpdated, CustomStyles, EventsChanged, HuddleAfkMoved, HuddleNotice,
+    HuddlePresence, HuddleRing, HuddleRoleChanged, HuddleSoundboardPlayed, MessageCards,
+    MessageDTO, MessageReactions, MessageRemoved, PinState, PollBallot, PollUpdated, RoomCategory,
+    RoomCategoryRemoved, RoomFilesChanged, RoomRead, RoomUnread, SavedChanged, ScheduledMessage,
+    ScheduledMessageRemoved, SidebarRow, SidebarRowRemoved, StageState, StageStreamStopped, Thread,
+    ThreadIndicatorChanged, ThreadRead, ThreadRemoved, ThreadUnread, UserPresence,
 };
 
 /// A frame the client sends.
@@ -196,25 +195,17 @@ pub enum SyncPayload {
     ThreadIndicator(ThreadIndicatorChanged),
     /// On `room:<id>` only: a thread was started there (a new thread has no followers yet but
     /// its creator, whose tab has the `POST` response). New: the classic app shows new threads
-    /// only through the parent's indicator. A board post publishes it too, however it was created
-    /// (the JSON twin of the classic board-row prepend).
+    /// only through the parent's indicator.
     #[serde(rename = "thread.created")]
     ThreadCreated(Thread),
     /// On `room:<id>` and `thread:<id>`: a thread was renamed, closed, reopened, locked or
-    /// unlocked, or its reply count or last activity moved, or its work changed (status, owner,
-    /// result, run URL, links, a handoff, a board post's tags; see [`crate::WorkFacts`]). New, as
-    /// `thread.created`; on a board it is the JSON twin of the board-row replace, so a board
-    /// post's reply also publishes it (its `replyCount` and `lastActivityAt` moved).
+    /// unlocked, or its reply count or last activity changed.
     #[serde(rename = "thread.updated")]
     ThreadUpdated(Thread),
     /// On `room:<id>` and `thread:<id>`: a thread was deleted. Connections following
     /// `thread:<id>` stop following it.
     #[serde(rename = "thread.removed")]
     ThreadRemoved(ThreadRemoved),
-    /// On `room:<id>`: a board's tag catalog, tag policy, tag rules or SLA timers changed (see
-    /// [`BoardAutomationsChanged`]). New.
-    #[serde(rename = "board.automations.changed")]
-    BoardAutomationsChanged(BoardAutomationsChanged),
     /// On a member's `user` topic: a thread went unread for them, or needs refreshing.
     #[serde(rename = "thread.unread")]
     ThreadUnread(ThreadUnread),

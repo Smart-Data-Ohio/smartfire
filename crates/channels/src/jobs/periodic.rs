@@ -24,8 +24,6 @@
 //! | presence leases | 1 min | WS17 |
 //! | meeting status | 1 min | WS17 (WS14 refresh execution) |
 //! | out of office | 1 min | WS17 (WS14 refresh execution) |
-//! | board sla nudges | 5 min | WS12 |
-//! | board stale digests | 1 h | WS12 |
 //! | streaming messages | 30 s | WS11 |
 //! | slack imports (`SlackImport.sweep_stalled!`) | 30 s | WS16 |
 //!
@@ -276,9 +274,6 @@ pub fn periodic(intervals: PeriodicIntervals) -> Periodic<App> {
             Ok(())
         },
     ));
-    for task in board_automation_tasks() {
-        periodic.task(task);
-    }
     periodic.task(Task::new(
         "streaming messages",
         Duration::from_secs(30),
@@ -286,33 +281,6 @@ pub fn periodic(intervals: PeriodicIntervals) -> Periodic<App> {
     ));
     periodic
 }
-/// The pinned runner registers SLA at five minutes and quiet digests hourly.
-pub fn board_automation_tasks() -> [Task<App>; 2] {
-    [
-        Task::new(
-            "board sla nudges",
-            Duration::from_secs(5 * MINUTE),
-            |app: App| async move {
-                campfire_db::models::board_automations::dispatch_sla(&app.db, app.db.env().now())
-                    .await?;
-                Ok(())
-            },
-        ),
-        Task::new(
-            "board stale digests",
-            Duration::from_secs(HOUR),
-            |app: App| async move {
-                campfire_db::models::board_automations::dispatch_digests(
-                    &app.db,
-                    app.db.env().now(),
-                )
-                .await?;
-                Ok(())
-            },
-        ),
-    ]
-}
-
 /// The real registered messaging consumers, isolated for exact periodic proofs.
 pub(crate) fn message_delivery_tasks(interval: Duration) -> [Task<App>; 2] {
     [

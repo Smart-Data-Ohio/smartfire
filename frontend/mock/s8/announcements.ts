@@ -134,14 +134,6 @@ export function createAnnouncements(ctx: S2Context): Announcements {
       throw invalid("targetRoomId", "Target room", "cannot be a direct message");
     }
 
-    if (target.room.kind === "board") {
-      throw invalid(
-        "targetRoomId",
-        "Target room",
-        "must show plain timeline messages; boards are not supported",
-      );
-    }
-
     if (cycle(source.room.id, target.room.id)) {
       throw invalid("targetRoomId", "Target room", "would create an announcement cycle");
     }
@@ -259,7 +251,7 @@ export function createAnnouncements(ctx: S2Context): Announcements {
 
       if (target === undefined) continue;
 
-      if (target.room.kind === "direct" || target.room.kind === "board") continue;
+      if (target.room.kind === "direct") continue;
 
       deliver(published, target);
     }

@@ -648,7 +648,7 @@
         "inbound_email_token": null,
         "name": "Release board",
         "pins_changed_at": null,
-        "type": "Rooms::Board",
+        "type": "Rooms::Closed",
         "updated_at": "2026-03-02 15:13:00"
       },
       {
@@ -1644,7 +1644,6 @@
       {
         "id": 773018776,
         "created_at": "2026-03-02 16:00:00",
-        "daily_board_post_cap": null,
         "daily_external_action_cap": null,
         "daily_message_cap": null,
         "description": null,
@@ -1762,22 +1761,14 @@
         "messages_count": 1,
         "name": "Caller-authorized opener",
         "parent_message_id": null,
-        "result_markdown": null,
-        "result_updated_at": null,
-        "result_updated_by_id": null,
         "room_id": 654632876,
-        "run_url": null,
-        "updated_at": "2026-03-02 16:00:00",
-        "work_owner_id": null,
-        "work_status": null,
-        "work_status_changed_at": null
+        "updated_at": "2026-03-02 16:00:00"
       }
     ],
     "messages": [
       {
         "id": 901840005,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "ws12-generic-opener",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 773523953,
@@ -1802,7 +1793,6 @@
       {
         "id": 935961887,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "d0d2d586-e072-567c-905c-9836d4023856",
         "created_at": "2026-03-01 09:00:00",
         "creator_id": 149087659,
@@ -1827,7 +1817,6 @@
       {
         "id": 935962043,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "8713fd2f-91e7-5aa4-bfaf-1e5fc848a596",
         "created_at": "2026-03-02 14:00:00",
         "creator_id": 127326141,
@@ -1980,7 +1969,7 @@
       {
         "id": 901840003,
         "agent_id": 773018776,
-        "cap": "board_posts",
+        "cap": "messages",
         "created_at": "2026-03-02 16:00:00",
         "day": "2026-03-02",
         "updated_at": "2026-03-02 16:00:00"
@@ -2089,7 +2078,7 @@
       "source_type": "Message",
       "source_id": 901840005,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2101,7 +2090,7 @@
       "source_type": "Message",
       "source_id": 901840005,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2113,7 +2102,7 @@
       "source_type": "Message",
       "source_id": 901840005,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2125,7 +2114,7 @@
       "source_type": "Message",
       "source_id": 901840005,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2137,7 +2126,7 @@
       "source_type": "Message",
       "source_id": 901840005,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2146,7 +2135,7 @@
             "user": 127326141,
             "source_type": "Message",
             "source_id": 901840005,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2160,7 +2149,7 @@
       "source_type": "Message",
       "source_id": 901840005,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -2172,7 +2161,7 @@
       "source_type": "Message",
       "source_id": 901840005,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2181,7 +2170,7 @@
             "user": 712064548,
             "source_type": "Message",
             "source_id": 901840005,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2195,7 +2184,7 @@
       "source_type": "Message",
       "source_id": 901840005,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -2207,7 +2196,7 @@
       "source_type": "Message",
       "source_id": -1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -2219,7 +2208,7 @@
       "source_type": "SavedItem",
       "source_id": 1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2231,7 +2220,7 @@
       "source_type": "SavedItem",
       "source_id": 1,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2243,7 +2232,7 @@
       "source_type": "SavedItem",
       "source_id": 1,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2255,7 +2244,7 @@
       "source_type": "SavedItem",
       "source_id": 1,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2267,7 +2256,7 @@
       "source_type": "SavedItem",
       "source_id": 1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2276,7 +2265,7 @@
             "user": 127326141,
             "source_type": "SavedItem",
             "source_id": 1,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2290,7 +2279,7 @@
       "source_type": "SavedItem",
       "source_id": 1,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2299,7 +2288,7 @@
             "user": 773523953,
             "source_type": "SavedItem",
             "source_id": 1,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2313,7 +2302,7 @@
       "source_type": "SavedItem",
       "source_id": 1,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2322,7 +2311,7 @@
             "user": 712064548,
             "source_type": "SavedItem",
             "source_id": 1,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2336,7 +2325,7 @@
       "source_type": "SavedItem",
       "source_id": 1,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -2348,7 +2337,7 @@
       "source_type": "SavedItem",
       "source_id": -1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -2360,7 +2349,7 @@
       "source_type": "Event",
       "source_id": 390339825,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2372,7 +2361,7 @@
       "source_type": "Event",
       "source_id": 390339825,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2384,7 +2373,7 @@
       "source_type": "Event",
       "source_id": 390339825,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2396,7 +2385,7 @@
       "source_type": "Event",
       "source_id": 390339825,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2408,7 +2397,7 @@
       "source_type": "Event",
       "source_id": 390339825,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2417,7 +2406,7 @@
             "user": 127326141,
             "source_type": "Event",
             "source_id": 390339825,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2431,7 +2420,7 @@
       "source_type": "Event",
       "source_id": 390339825,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2440,7 +2429,7 @@
             "user": 773523953,
             "source_type": "Event",
             "source_id": 390339825,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2454,7 +2443,7 @@
       "source_type": "Event",
       "source_id": 390339825,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2463,7 +2452,7 @@
             "user": 712064548,
             "source_type": "Event",
             "source_id": 390339825,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2477,7 +2466,7 @@
       "source_type": "Event",
       "source_id": 390339825,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -2489,7 +2478,7 @@
       "source_type": "Event",
       "source_id": -1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -2501,7 +2490,7 @@
       "source_type": "HuddleGrant",
       "source_id": 901840002,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": true,
@@ -2510,7 +2499,7 @@
             "user": 127326141,
             "source_type": "HuddleGrant",
             "source_id": 901840002,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2524,7 +2513,7 @@
       "source_type": "HuddleGrant",
       "source_id": 901840002,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2536,7 +2525,7 @@
       "source_type": "HuddleGrant",
       "source_id": 901840002,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": true,
@@ -2545,7 +2534,7 @@
             "user": 712064548,
             "source_type": "HuddleGrant",
             "source_id": 901840002,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2559,7 +2548,7 @@
       "source_type": "HuddleGrant",
       "source_id": 901840002,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2571,7 +2560,7 @@
       "source_type": "HuddleGrant",
       "source_id": 901840002,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2580,7 +2569,7 @@
             "user": 127326141,
             "source_type": "HuddleGrant",
             "source_id": 901840002,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2594,7 +2583,7 @@
       "source_type": "HuddleGrant",
       "source_id": 901840002,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2603,7 +2592,7 @@
             "user": 773523953,
             "source_type": "HuddleGrant",
             "source_id": 901840002,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2617,7 +2606,7 @@
       "source_type": "HuddleGrant",
       "source_id": 901840002,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2626,7 +2615,7 @@
             "user": 712064548,
             "source_type": "HuddleGrant",
             "source_id": 901840002,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2640,7 +2629,7 @@
       "source_type": "HuddleGrant",
       "source_id": 901840002,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -2652,7 +2641,7 @@
       "source_type": "HuddleGrant",
       "source_id": -1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -2664,7 +2653,7 @@
       "source_type": "AgentApproval",
       "source_id": 1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": true,
@@ -2673,7 +2662,7 @@
             "user": 127326141,
             "source_type": "AgentApproval",
             "source_id": 1,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2687,7 +2676,7 @@
       "source_type": "AgentApproval",
       "source_id": 1,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2699,7 +2688,7 @@
       "source_type": "AgentApproval",
       "source_id": 1,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2711,7 +2700,7 @@
       "source_type": "AgentApproval",
       "source_id": 1,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2723,7 +2712,7 @@
       "source_type": "AgentApproval",
       "source_id": 1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2732,7 +2721,7 @@
             "user": 127326141,
             "source_type": "AgentApproval",
             "source_id": 1,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2746,7 +2735,7 @@
       "source_type": "AgentApproval",
       "source_id": 1,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2755,7 +2744,7 @@
             "user": 773523953,
             "source_type": "AgentApproval",
             "source_id": 1,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2769,7 +2758,7 @@
       "source_type": "AgentApproval",
       "source_id": 1,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2778,7 +2767,7 @@
             "user": 712064548,
             "source_type": "AgentApproval",
             "source_id": 1,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2792,7 +2781,7 @@
       "source_type": "AgentApproval",
       "source_id": 1,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -2804,7 +2793,7 @@
       "source_type": "AgentApproval",
       "source_id": -1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -2816,7 +2805,7 @@
       "source_type": "AgentBudgetNotice",
       "source_id": 901840003,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": true,
@@ -2825,7 +2814,7 @@
             "user": 127326141,
             "source_type": "AgentBudgetNotice",
             "source_id": 901840003,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2839,7 +2828,7 @@
       "source_type": "AgentBudgetNotice",
       "source_id": 901840003,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2851,7 +2840,7 @@
       "source_type": "AgentBudgetNotice",
       "source_id": 901840003,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2863,7 +2852,7 @@
       "source_type": "AgentBudgetNotice",
       "source_id": 901840003,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2875,7 +2864,7 @@
       "source_type": "AgentBudgetNotice",
       "source_id": 901840003,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2884,7 +2873,7 @@
             "user": 127326141,
             "source_type": "AgentBudgetNotice",
             "source_id": 901840003,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2898,7 +2887,7 @@
       "source_type": "AgentBudgetNotice",
       "source_id": 901840003,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2907,7 +2896,7 @@
             "user": 773523953,
             "source_type": "AgentBudgetNotice",
             "source_id": 901840003,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2921,7 +2910,7 @@
       "source_type": "AgentBudgetNotice",
       "source_id": 901840003,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -2930,7 +2919,7 @@
             "user": 712064548,
             "source_type": "AgentBudgetNotice",
             "source_id": 901840003,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -2944,7 +2933,7 @@
       "source_type": "AgentBudgetNotice",
       "source_id": 901840003,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -2956,7 +2945,7 @@
       "source_type": "AgentBudgetNotice",
       "source_id": -1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -2968,7 +2957,7 @@
       "source_type": "ScheduledMessage",
       "source_id": 1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2980,7 +2969,7 @@
       "source_type": "ScheduledMessage",
       "source_id": 1,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -2992,7 +2981,7 @@
       "source_type": "ScheduledMessage",
       "source_id": 1,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -3004,7 +2993,7 @@
       "source_type": "ScheduledMessage",
       "source_id": 1,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -3016,7 +3005,7 @@
       "source_type": "ScheduledMessage",
       "source_id": 1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -3025,7 +3014,7 @@
             "user": 127326141,
             "source_type": "ScheduledMessage",
             "source_id": 1,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -3039,7 +3028,7 @@
       "source_type": "ScheduledMessage",
       "source_id": 1,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -3048,7 +3037,7 @@
             "user": 773523953,
             "source_type": "ScheduledMessage",
             "source_id": 1,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -3062,7 +3051,7 @@
       "source_type": "ScheduledMessage",
       "source_id": 1,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -3071,7 +3060,7 @@
             "user": 712064548,
             "source_type": "ScheduledMessage",
             "source_id": 1,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -3085,7 +3074,7 @@
       "source_type": "ScheduledMessage",
       "source_id": 1,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3097,7 +3086,7 @@
       "source_type": "ScheduledMessage",
       "source_id": -1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3109,7 +3098,7 @@
       "source_type": "Session",
       "source_id": 481019661,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -3121,7 +3110,7 @@
       "source_type": "Session",
       "source_id": 481019661,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -3133,7 +3122,7 @@
       "source_type": "Session",
       "source_id": 481019661,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -3145,7 +3134,7 @@
       "source_type": "Session",
       "source_id": 481019661,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -3157,7 +3146,7 @@
       "source_type": "Session",
       "source_id": 481019661,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -3166,7 +3155,7 @@
             "user": 127326141,
             "source_type": "Session",
             "source_id": 481019661,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -3180,7 +3169,7 @@
       "source_type": "Session",
       "source_id": 481019661,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -3189,7 +3178,7 @@
             "user": 773523953,
             "source_type": "Session",
             "source_id": 481019661,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -3203,7 +3192,7 @@
       "source_type": "Session",
       "source_id": 481019661,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -3212,7 +3201,7 @@
             "user": 712064548,
             "source_type": "Session",
             "source_id": 481019661,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -3226,7 +3215,7 @@
       "source_type": "Session",
       "source_id": 481019661,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3238,7 +3227,7 @@
       "source_type": "Session",
       "source_id": -1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3250,7 +3239,7 @@
       "source_type": "TwoFactorCredential",
       "source_id": 1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -3262,7 +3251,7 @@
       "source_type": "TwoFactorCredential",
       "source_id": 1,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -3274,7 +3263,7 @@
       "source_type": "TwoFactorCredential",
       "source_id": 1,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -3286,7 +3275,7 @@
       "source_type": "TwoFactorCredential",
       "source_id": 1,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -3298,7 +3287,7 @@
       "source_type": "TwoFactorCredential",
       "source_id": 1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -3307,7 +3296,7 @@
             "user": 127326141,
             "source_type": "TwoFactorCredential",
             "source_id": 1,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -3321,7 +3310,7 @@
       "source_type": "TwoFactorCredential",
       "source_id": 1,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -3330,7 +3319,7 @@
             "user": 773523953,
             "source_type": "TwoFactorCredential",
             "source_id": 1,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -3344,7 +3333,7 @@
       "source_type": "TwoFactorCredential",
       "source_id": 1,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -3353,7 +3342,7 @@
             "user": 712064548,
             "source_type": "TwoFactorCredential",
             "source_id": 1,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -3367,7 +3356,7 @@
       "source_type": "TwoFactorCredential",
       "source_id": 1,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3379,7 +3368,7 @@
       "source_type": "TwoFactorCredential",
       "source_id": -1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3391,7 +3380,7 @@
       "source_type": "Room",
       "source_id": 901840001,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -3403,7 +3392,7 @@
       "source_type": "Room",
       "source_id": 901840001,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -3415,7 +3404,7 @@
       "source_type": "Room",
       "source_id": 901840001,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -3427,7 +3416,7 @@
       "source_type": "Room",
       "source_id": 901840001,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": false,
       "expected": {
         "recorded": false,
@@ -3439,7 +3428,7 @@
       "source_type": "Room",
       "source_id": 901840001,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3451,7 +3440,7 @@
       "source_type": "Room",
       "source_id": 901840001,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -3460,7 +3449,7 @@
             "user": 773523953,
             "source_type": "Room",
             "source_id": 901840001,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -3474,7 +3463,7 @@
       "source_type": "Room",
       "source_id": 901840001,
       "recipient": 712064548,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": true,
@@ -3483,7 +3472,7 @@
             "user": 712064548,
             "source_type": "Room",
             "source_id": 901840001,
-            "event": "work_update",
+            "event": "thread_activity",
             "read_at": null,
             "handled_at": null,
             "created_at": 1772467200,
@@ -3497,7 +3486,7 @@
       "source_type": "Room",
       "source_id": 901840001,
       "recipient": 394959859,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3509,7 +3498,7 @@
       "source_type": "Room",
       "source_id": -1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3521,7 +3510,7 @@
       "source_type": "Message",
       "source_id": 901840005,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "sql": [
         "UPDATE users SET status=1 WHERE id=127326141"
@@ -3536,7 +3525,7 @@
       "source_type": "Message",
       "source_id": 901840005,
       "recipient": -1,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3548,7 +3537,7 @@
       "source_type": "SavedItem",
       "source_id": 1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "sql": [
         "UPDATE users SET status=1 WHERE id=127326141"
@@ -3563,7 +3552,7 @@
       "source_type": "SavedItem",
       "source_id": 1,
       "recipient": -1,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3575,7 +3564,7 @@
       "source_type": "Event",
       "source_id": 390339825,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "sql": [
         "UPDATE users SET status=1 WHERE id=127326141"
@@ -3590,7 +3579,7 @@
       "source_type": "Event",
       "source_id": 390339825,
       "recipient": -1,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3602,7 +3591,7 @@
       "source_type": "HuddleGrant",
       "source_id": 901840002,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "sql": [
         "UPDATE users SET status=1 WHERE id=127326141"
@@ -3617,7 +3606,7 @@
       "source_type": "HuddleGrant",
       "source_id": 901840002,
       "recipient": -1,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3629,7 +3618,7 @@
       "source_type": "AgentApproval",
       "source_id": 1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "sql": [
         "UPDATE users SET status=1 WHERE id=127326141"
@@ -3644,7 +3633,7 @@
       "source_type": "AgentApproval",
       "source_id": 1,
       "recipient": -1,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3656,7 +3645,7 @@
       "source_type": "AgentBudgetNotice",
       "source_id": 901840003,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "sql": [
         "UPDATE users SET status=1 WHERE id=127326141"
@@ -3671,7 +3660,7 @@
       "source_type": "AgentBudgetNotice",
       "source_id": 901840003,
       "recipient": -1,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3683,7 +3672,7 @@
       "source_type": "ScheduledMessage",
       "source_id": 1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "sql": [
         "UPDATE users SET status=1 WHERE id=127326141"
@@ -3698,7 +3687,7 @@
       "source_type": "ScheduledMessage",
       "source_id": 1,
       "recipient": -1,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3710,7 +3699,7 @@
       "source_type": "Session",
       "source_id": 481019661,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "sql": [
         "UPDATE users SET status=1 WHERE id=127326141"
@@ -3725,7 +3714,7 @@
       "source_type": "Session",
       "source_id": 481019661,
       "recipient": -1,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3737,7 +3726,7 @@
       "source_type": "TwoFactorCredential",
       "source_id": 1,
       "recipient": 127326141,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "sql": [
         "UPDATE users SET status=1 WHERE id=127326141"
@@ -3752,7 +3741,7 @@
       "source_type": "TwoFactorCredential",
       "source_id": 1,
       "recipient": -1,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,
@@ -3764,7 +3753,7 @@
       "source_type": "Room",
       "source_id": 901840001,
       "recipient": 773523953,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "sql": [
         "UPDATE users SET status=1 WHERE id=773523953"
@@ -3779,7 +3768,7 @@
       "source_type": "Room",
       "source_id": 901840001,
       "recipient": -1,
-      "event": "work_update",
+      "event": "thread_activity",
       "skip": true,
       "expected": {
         "recorded": false,

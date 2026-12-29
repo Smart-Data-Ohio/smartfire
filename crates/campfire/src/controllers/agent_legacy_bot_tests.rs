@@ -31,7 +31,6 @@ async fn fixture(case: &Value) -> super::presenters::test_support::TestApp {
         tx.conn().execute("UPDATE sqlite_sequence SET seq=? WHERE name='messages'",[BASE-1])?;
         let mut starter=Message::create(tx,NewMessage{room_id:ROOM,creator_id:if config["other_creator"]==true || config["agent_sender"]==true {BENDER}else{LEGACY},markdown_source:Some("Starter".into()),client_message_id:Some("legacy-starter".into()),..Default::default()})?;
         assert_eq!(starter.id,BASE);
-        if config["board"]==true {tx.conn().execute("UPDATE rooms SET type='Rooms::Board' WHERE id=?",[ROOM])?;}
         if let Some(id)=config["attachment_old"].as_i64(){starter.replace_attachment(tx,Some(id))?;}
         if config["system"]==true {tx.conn().execute("UPDATE messages SET system_note=1 WHERE id=?",[BASE])?;}
         tx.conn().execute("DELETE FROM agent_events WHERE agent_id=?",[AGENT])?;

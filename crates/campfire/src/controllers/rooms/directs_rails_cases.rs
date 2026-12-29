@@ -1,7 +1,7 @@
 //! Individually executed ports of every directs_controller_test.rb declaration.
 use crate::controllers::presenters::test_support::*;
 use axum::http::StatusCode;
-use campfire_db::{CachedStatements, Room, RoomType};
+use campfire_db::{Room, RoomType};
 const JZ: i64 = 773523953;
 
 async fn setup() -> TestApp {
@@ -21,15 +21,6 @@ pub(super) async fn group(app: &TestApp, ids: &[i64], creator: i64) -> i64 {
 fn root(reply: &Reply) {
     assert_eq!(reply.status, StatusCode::FOUND);
     assert_eq!(reply.location(), Some("http://campfire.test/"));
-}
-pub(super) async fn pending_destroy(app: &TestApp, id: i64) {
-    app.db().read(move|conn| {
-        let room=Room::find(conn,id)?;
-        assert!(room.deleted_at.is_some()); assert!(room.destroy_enqueued_at.is_some());
-        assert!(room.user_ids(conn)?.is_empty());
-        let queued:bool=conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM background_jobs WHERE job_class='Room::DestroyJob' AND arguments LIKE ?)",[format!("%{id}%")],|r|r.get(0))?;
-        assert!(queued,"the deletion must have a durable job"); Ok(())
-    }).await.unwrap();
 }
 #[tokio::test]
 async fn a_non_member_cannot_read_the_group() {

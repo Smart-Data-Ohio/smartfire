@@ -23,7 +23,6 @@ describe("links to classic pages", () => {
     );
     expect(inPlaceTarget(link("/users/me/profile"), origin)).toBe("/app/settings");
     expect(inPlaceTarget(link("/activity"), origin)).toBe("/app/activity");
-    expect(inPlaceTarget(link("/work?state=done"), origin)).toBe("/app/work?state=done");
     expect(inPlaceTarget(link("/rooms/12/events/34/attendance"), origin)).toBe(
       "/app/r/12/events/34/attendance",
     );
@@ -33,10 +32,7 @@ describe("links to classic pages", () => {
     expect(inPlaceTarget(link("/rooms/12/threads/5/messages/34/fizzy_cards/new"), origin)).toBe(
       "/app/r/12/t/5/m/34/fizzy/new",
     );
-    expect(inPlaceTarget(link("/rooms/boards/12/edit"), origin)).toBe("/app/r/12/settings");
-    expect(inPlaceTarget(link("/rooms/boards/12/automations"), origin)).toBe(
-      "/app/r/12/automations",
-    );
+    expect(inPlaceTarget(link("/rooms/closeds/12/edit"), origin)).toBe("/app/r/12/settings");
   });
 
   it("leave everything else to the browser", () => {
@@ -50,7 +46,7 @@ describe("links to classic pages", () => {
   });
 
   it("opens an old `?classic=1` link in place too, as the server no longer keeps anyone on classic", () => {
-    expect(inPlaceTarget(link("/rooms/boards/12/edit?classic=1"), origin)).toBe(
+    expect(inPlaceTarget(link("/rooms/closeds/12/edit?classic=1"), origin)).toBe(
       "/app/r/12/settings",
     );
     expect(inPlaceTarget(link("/users/me/profile?classic=1#fizzy-connection-title"), origin)).toBe(

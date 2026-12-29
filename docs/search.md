@@ -23,7 +23,7 @@ gives up its own width (down to 9rem) before the page title does, so
 room names keep their full width at typical desktop sizes.
 
 The results page (`/searches?q=`) reads top down: a way back to your
-last room, the result count, operator chips, board/work-thread/event
+last room, the result count, operator chips, event
 sections, then the messages. Without a query it shows a short hint and
 your recent searches. Only "Load older results" (a request with a
 `before` cursor) answers as a Turbo Stream; every other request,
@@ -83,10 +83,8 @@ activity in any room cannot change relevance scores or cause pages to
 repeat or skip unchanged matches. The cursor still works after its
 message is deleted. Editing a matching message can change its order.
 
-Boards, work threads (outside boards), and events matching the
-operator-free text render as capped side sections above the messages,
-each scoped to rooms the viewer belongs to and further narrowed by
-`in:`; they show only on the first page.
+On the first page, matching events appear above the messages. Smartfire
+searches events in your rooms and respects the `in:` filter.
 
 ## Message quotes
 

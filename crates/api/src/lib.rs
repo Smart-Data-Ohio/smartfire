@@ -21,8 +21,6 @@ pub mod activity;
 pub mod admin;
 pub mod agents;
 pub mod announcements;
-pub mod board_automations;
-pub mod boards;
 mod bot_avatars;
 pub mod bots;
 mod branding_images;
@@ -64,8 +62,6 @@ pub mod test_hooks;
 pub mod threads;
 pub mod webhooks;
 pub mod welcome;
-pub mod work;
-pub mod work_links;
 
 use std::sync::Arc;
 
@@ -404,46 +400,6 @@ pub fn routes(app: &AppState) -> Router<Kit> {
             get(action(threads::threads)).post(unparsed_action(threads::create)),
         )
         .route(
-            "/api/v1/rooms/{room_id}/board",
-            get(action(boards::index)).patch(unparsed_action(boards::update_policy)),
-        )
-        .route(
-            "/api/v1/rooms/{room_id}/board/tags",
-            get(action(boards::catalog)).post(unparsed_action(boards::create_tag)),
-        )
-        .route(
-            "/api/v1/rooms/{room_id}/board/tags/order",
-            put(unparsed_action(boards::reorder_tags)),
-        )
-        .route(
-            "/api/v1/rooms/{room_id}/board/tags/{id}",
-            patch(unparsed_action(boards::update_tag)).delete(action(boards::destroy_tag)),
-        )
-        .route(
-            "/api/v1/rooms/{room_id}/automations",
-            get(action(board_automations::show)),
-        )
-        .route(
-            "/api/v1/rooms/{room_id}/automations/tag_rules",
-            post(unparsed_action(board_automations::create_tag_rule)),
-        )
-        .route(
-            "/api/v1/rooms/{room_id}/automations/tag_rules/{id}",
-            delete(action(board_automations::destroy_tag_rule)),
-        )
-        .route(
-            "/api/v1/rooms/{room_id}/automations/sla_timers",
-            put(unparsed_action(board_automations::update_sla_timers)),
-        )
-        .route(
-            "/api/v1/rooms/{room_id}/posts/new",
-            get(action(boards::new)),
-        )
-        .route(
-            "/api/v1/rooms/{room_id}/posts",
-            post(unparsed_action(boards::create)),
-        )
-        .route(
             "/api/v1/threads/{thread_id}",
             get(action(threads::thread))
                 .patch(unparsed_action(threads::update))
@@ -468,27 +424,6 @@ pub fn routes(app: &AppState) -> Router<Kit> {
         .route(
             "/api/v1/threads/{thread_id}/read",
             post(action(threads::read)),
-        )
-        .route(
-            "/api/v1/threads/{thread_id}/work",
-            patch(unparsed_action(work::update)),
-        )
-        .route(
-            "/api/v1/threads/{thread_id}/work/handoff",
-            post(unparsed_action(work::handoff)),
-        )
-        .route("/api/v1/work", get(action(work::index)))
-        .route(
-            "/api/v1/threads/{thread_id}/work/links/new",
-            get(action(work_links::new)),
-        )
-        .route(
-            "/api/v1/threads/{thread_id}/work/links",
-            post(unparsed_action(work_links::create)),
-        )
-        .route(
-            "/api/v1/threads/{thread_id}/work/links/{id}",
-            delete(action(work_links::destroy)),
         )
         .route("/api/v1/uploads", post(unparsed_action(composer::upload)))
         .route(

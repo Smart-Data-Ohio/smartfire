@@ -10,7 +10,7 @@ The policy built by `content_security_policy` in
 `crates/app/src/security.rs` is **enforced** (not report-only). Browsers block anything outside it and
 report violations to `/csp_reports`, which logs one line per violation,
 rate-limited, without query strings. The main pages (room, huddle,
-stage, board, search, account settings, profile, event form, and the
+stage, search, account settings, profile, event form, and the
 profile card) are covered by a system test asserting zero violations;
 only the importmap tags carry the session nonce (pages have no other
 inline scripts), and there are no inline event handlers or

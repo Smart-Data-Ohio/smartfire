@@ -324,10 +324,6 @@ async fn message_params(
 async fn create_thread(c: &mut Ctx) -> Result {
     before_actions(c).await?;
     let (_, room) = set_room(c).await?;
-    // Boards use the post endpoint, which accepts work fields and an optional brief.
-    if room.board() {
-        return Err(forbidden(c, "Board rooms take posts, not threads"));
-    }
     let input: api::CreateThread = body(c).await?;
     if let Some(name) = &input.name
         && name.chars().count() > 100
@@ -411,7 +407,7 @@ async fn create_thread(c: &mut Ctx) -> Result {
 
 async fn update_thread(c: &mut Ctx) -> Result {
     before_actions(c).await?;
-    let (thread, room, viewer) = scope(c).await?;
+    let (thread, _, viewer) = scope(c).await?;
     let value: serde_json::Value = body(c).await?;
     if value.get("visibility").is_some() {
         return Err(fail(
@@ -446,17 +442,7 @@ async fn update_thread(c: &mut Ctx) -> Result {
             ),
         ));
     }
-    let (thread_id, board) = (thread.id, room.board());
-    // Boards never auto-archive (`status_in_room`, `stale`), so a duration saved on a post would do nothing.
-    if board && input.auto_archive_after_minutes.is_some() {
-        return Err(fail(
-            c,
-            validation(
-                "autoArchiveAfterMinutes",
-                "can't be set on a board post, which never auto-archives",
-            ),
-        ));
-    }
+    let thread_id = thread.id;
     // An empty body changes nothing, so nothing is published.
     let changes = input.name.is_some()
         || input.auto_archive_after_minutes.is_some()
@@ -473,28 +459,15 @@ async fn update_thread(c: &mut Ctx) -> Result {
             // `channel_threads#update`'s permissions, read in its write.
             let settings = thread.settings_manageable_by(tx.conn(), &actor)?;
             let moderator = thread.manageable_by(tx.conn(), &actor)?;
-            // A board post's name and auto-archive duration are work metadata: its owner may
-            // change them too.
-            let rename = if board {
-                thread.work_manageable_by(tx.conn(), &actor)?
-            } else {
-                settings
-            };
             let allowed = ((input.name.is_none() && input.auto_archive_after_minutes.is_none())
-                || rename)
+                || settings)
                 && match input.status {
                     None => true,
-                    Some(api::ThreadStatus::Closed) => {
-                        if board {
-                            moderator
-                        } else {
-                            settings
-                        }
-                    }
+                    Some(api::ThreadStatus::Closed) => settings,
                     Some(api::ThreadStatus::Locked) => moderator,
                     Some(api::ThreadStatus::Active) if thread.locked_at.is_some() => moderator,
                     Some(api::ThreadStatus::Active)
-                        if thread.status(tx.conn(), tx.now())? == ThreadStatus::Closed =>
+                        if thread.status(tx.now()) == ThreadStatus::Closed =>
                     {
                         thread.membership_for(tx.conn(), actor.id)?.is_some()
                     }
@@ -504,11 +477,10 @@ async fn update_thread(c: &mut Ctx) -> Result {
                 return Err(campfire_db::Error::Other(FORBIDDEN_UPDATE.into()));
             }
             if input.name.is_some() || input.auto_archive_after_minutes.is_some() {
-                thread.update_metadata(
+                thread.update_settings(
                     tx,
                     input.name.as_deref(),
                     input.auto_archive_after_minutes,
-                    None,
                 )?;
             }
             match input.status {
@@ -520,17 +492,17 @@ async fn update_thread(c: &mut Ctx) -> Result {
                 Some(api::ThreadStatus::Active) => thread.reopen(tx)?,
                 None => {}
             }
-            Ok(campfire_db::models::channel_thread::ThreadWorkChange::pending(tx, thread_id))
+            Ok(())
         })
         .await;
-    let model_published = match result {
-        Ok(model_published) => model_published,
+    match result {
+        Ok(()) => {}
         Err(campfire_db::Error::Other(text)) if text == FORBIDDEN_UPDATE => {
             return Err(forbidden(c, FORBIDDEN_UPDATE));
         }
         Err(error) => return Err(db_error(error)),
     };
-    if changes && !model_published {
+    if changes {
         c.app().broadcasts.thread_updated(thread_id);
     }
     let detail = detail(c, viewer, thread_id).await?;
@@ -553,7 +525,7 @@ async fn destroy_thread(c: &mut Ctx) -> Result {
             if !thread.manageable_by(tx.conn(), &viewer)? {
                 return Ok(false);
             }
-            thread.destroy_by(tx, Some(viewer.id))?;
+            thread.destroy(tx)?;
             Ok(true)
         })
         .await

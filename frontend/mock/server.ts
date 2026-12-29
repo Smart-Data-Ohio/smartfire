@@ -111,14 +111,8 @@ import { createWorkspaceLayout, workspaceLayoutOf } from "./s3/workspace-layout.
 import { AGENT_IDS, createAgents, HIDDEN_ROOM, statusControl } from "./s4/agents.ts";
 import { createApprovals } from "./s4/approvals.ts";
 import { createLedger, UNKNOWN_LEDGER_TYPE } from "./s4/ledger.ts";
-import { S4_BOARD, S4_BOARD_POST_IDS, S4_WORK_IDS, seedWork } from "./s4/seed.ts";
-import { WORK_STATUSES } from "./s4/work-model.ts";
-import { createWork } from "./s4/work.ts";
 import { createHuddles } from "./s5/huddles.ts";
 import { createSoundboard } from "./s5/soundboard.ts";
-import { createBoards } from "./s6/boards.ts";
-import { BOARD_POST_IDS, BOARD_ROOM_ID } from "./s6/seed.ts";
-import { createWorkLinks } from "./s6/work-links.ts";
 import { createAnnouncements } from "./s8/announcements.ts";
 import { createChannelWebhooks } from "./s8/channel-webhooks.ts";
 import { createEvents, EVENT_IDS } from "./s8/events.ts";
@@ -182,15 +176,11 @@ export const SEED_IDS = {
     dueReminderDelayMs: DUE_REMINDER_DELAY_MS,
   },
   s4: {
-    work: S4_WORK_IDS,
-    board: S4_BOARD,
-    boardPosts: S4_BOARD_POST_IDS,
     agents: AGENT_IDS,
     hiddenRoom: HIDDEN_ROOM,
     unknownLedgerType: UNKNOWN_LEDGER_TYPE,
   },
   cards: CARD_IDS,
-  boards: { roomId: BOARD_ROOM_ID, posts: BOARD_POST_IDS },
   events: EVENT_IDS,
 } as const;
 
@@ -311,7 +301,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
   const scheduler = options.scheduler ?? realScheduler();
   const simulate = options.simulate ?? false;
 
-  let world: World = seedWork(buildWorld(now(), seed), now());
+  let world: World = buildWorld(now(), seed);
   let random = createRandom(seed * 7919 + 17);
   let csrf = token(random);
   let restarts = 0;
@@ -1418,9 +1408,6 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     admin.uploadedIcons(),
   );
 
-  const work = createWork(ctx, threads);
-  const boards = createBoards(ctx, threads, uploads, work, gifs.attachment);
-
   const composer = createComposer(
     ctx,
     threads,
@@ -1493,8 +1480,6 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     ...fizzy.routes,
     ...uploads.routes,
     ...threads.routes,
-    ...boards.routes,
-    ...createWorkLinks(ctx, threads).routes,
     ...messageActions.routes,
     ...createDrive().routes,
     ...composer.routes,
@@ -1502,7 +1487,6 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     ...createPanes(ctx).routes,
     ...activity.routes,
     ...saved.routes,
-    ...work.routes,
     ...settings.routes,
     ...emailAddresses.routes,
     ...account.routes,
@@ -1906,19 +1890,6 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
         return ok;
       }
 
-      case "work-status": {
-        const status = text("status");
-
-        return {
-          status: 200,
-          json: work.setStatusAs(
-            int("threadId"),
-            WORK_STATUSES.find((candidate) => candidate === status) ?? null,
-            intField(body, "actorId") ?? USER_IDS.maya,
-          ),
-        };
-      }
-
       case "many-rows": {
         const count = int("count");
 
@@ -2012,10 +1983,6 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
         const oauthControl = oauth.control(action, body);
 
         if (oauthControl !== null) return oauthControl;
-
-        const boardControl = boards.control(action, body);
-
-        if (boardControl !== null) return boardControl;
 
         const threadControl = threads.control(action, body);
 
@@ -2163,7 +2130,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       inboxAmbient.stop();
       agents.stop();
       approvals.stop();
-      world = seedWork(buildWorld(now(), seed), now());
+      world = buildWorld(now(), seed);
       agents.seed();
       approvals.seed();
       ledger.seed();

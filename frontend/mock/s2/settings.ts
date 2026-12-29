@@ -127,11 +127,6 @@ const INBOX = [
     label: "GitHub review requests",
     description: "When someone asks you to review a pull request.",
   },
-  {
-    key: "agent_work",
-    label: "Agent work",
-    description: "When an agent finishes or needs you on a task you started.",
-  },
 ];
 
 /** How long each "Clear after" choice lasts (the mock's "today" is eight hours). */
@@ -202,7 +197,7 @@ function initialState(world: World, now: number): State {
         oooNotifyEnabled: true,
         allowedPeople: [],
         keywordAlerts: ["deploy freeze"],
-        inbox: INBOX.map((entry) => ({ ...entry, enabled: entry.key !== "agent_work" })),
+        inbox: INBOX.map((entry) => ({ ...entry, enabled: true })),
         messageSound: true,
         messageSoundUrl: null,
         messageSoundVolume: 100,

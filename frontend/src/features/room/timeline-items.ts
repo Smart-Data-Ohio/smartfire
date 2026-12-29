@@ -92,11 +92,6 @@ interface TimelineInput {
   readonly messages: Readonly<Record<number, MessageDTO>>;
   readonly pending: readonly PendingMessage[];
   readonly now: number;
-  /**
-   * The intro leads whatever the window holds, with an "earlier" row after it while older replies
-   * remain (a board post: its work belongs above the discussion, however long that is).
-   */
-  readonly introFirst?: boolean;
   /** Older replies load on request, from an "earlier" row on top of the window. */
   readonly offerEarlier?: boolean;
   /**
@@ -127,8 +122,7 @@ export function timelineItems({
   messages,
   pending,
   now,
-  introFirst = false,
-  offerEarlier = introFirst,
+  offerEarlier = false,
   revealed = NOTHING_REVEALED,
   focusId = null,
   ignores = emptyIgnores,
@@ -188,7 +182,7 @@ export function timelineItems({
     }
   };
 
-  if (timeline.before === null || introFirst) {
+  if (timeline.before === null) {
     items.push({ kind: "intro", key: "intro" });
   }
 

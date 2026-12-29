@@ -47,11 +47,6 @@
         "must be greater than 0"
       ]
     },
-    "negative_board": {
-      "daily_board_post_cap": [
-        "must be greater than 0"
-      ]
-    },
     "zero_actions": {
       "daily_external_action_cap": [
         "must be greater than 0"

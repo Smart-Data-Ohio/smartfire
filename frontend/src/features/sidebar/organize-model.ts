@@ -39,7 +39,7 @@ export interface LabelledTarget {
 
 /**
  * Who is dropping, and the shared layout under the drop. An administrator's drop on the shared
- * hierarchy (a shared category, Channels, Boards or Voice) moves the room there for everyone;
+ * hierarchy (a shared category, Channels, Voice) moves the room there for everyone;
  * anyone else's drops change only their own organisation.
  */
 export interface DropContext {
@@ -75,7 +75,7 @@ export const FAVORITES_PLACEHOLDER: SidebarSection = {
 /**
  * The sections as a drag of `row` shows them: an empty Favourites to star it in, its shared
  * category even when nothing else of the viewer's is left in it (a favourite was its last room),
- * and its own Boards or Voice when that is empty and would take it, so a room taken out of the
+ * and its own Voice when that is empty and would take it, so a room taken out of the
  * shared layout or starred can always be dropped back.
  */
 export function dragSections(
@@ -133,7 +133,7 @@ function withSharedHome(
 }
 
 /**
- * `sections` with the room's own list (Boards or Voice, hidden while empty) shown empty when a
+ * `sections` with the room's own list (Voice, hidden while empty) shown empty when a
  * drop there would land: unstarring the room, or an administrator's move out of a shared
  * category.
  */
@@ -175,7 +175,7 @@ export function personallyPlaced(row: SidebarRow): boolean {
  * The slot a room dropped on `section` goes to in the viewer's own organisation, or `null` when
  * it can't go there. Personal categories take any conversation. Leaving Favourites or a personal
  * category puts the room back where the shared layout has it (`home`, its shared category for
- * non-direct rooms): a drop there or, without one, on its own list (Channels, Boards, Voice or
+ * non-direct rooms): a drop there or, without one, on its own list (Channels, Voice or
  * Direct messages) does that.
  * `favoriteIndex` is where among the favourites it was dropped.
  */
@@ -200,7 +200,6 @@ export function slotForSection(
         ? { kind: "home" }
         : null;
     case "channels":
-    case "boards":
     case "voice":
     case "direct":
       return ownList ? { kind: "home" } : null;
@@ -210,7 +209,7 @@ export function slotForSection(
 /**
  * The shared group an administrator's drop of `row` on `section` moves it into (`null`: no
  * shared category), or `undefined` when the section isn't part of the shared layout for it. A
- * shared category takes any room but a direct message; Channels, Boards and Voice each take the
+ * shared category takes any room but a direct message; Channels, and Voice each take the
  * rooms that live there.
  */
 export function sharedGroupFor(
@@ -221,7 +220,6 @@ export function sharedGroupFor(
     case "shared":
       return row.room.kind === "direct" ? undefined : (section.sharedCategory?.id ?? undefined);
     case "channels":
-    case "boards":
     case "voice":
       return homeSection(row) === section.kind ? null : undefined;
     default:
@@ -351,7 +349,7 @@ function gaps(
  * Every place a keyboard drag can take `row`, top to bottom: each gap among the favourites, then
  * each section that takes it, with a gap per room in the shared layout's sections for an
  * administrator. Favourites come first even when there are none yet, and the room's shared
- * category and its own Boards or Voice show even when they would otherwise be hidden
+ * category and its own Voice show even when they would otherwise be hidden
  * (`dragSections`).
  */
 export function roomTargets(

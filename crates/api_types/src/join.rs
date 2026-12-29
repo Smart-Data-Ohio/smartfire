@@ -31,7 +31,7 @@ pub struct RoomJoin {
 }
 
 /// `GET /api/v1/rooms/browse?q=&joinable=&limit=&cursor=`: the alive open rooms, the only rooms
-/// anyone may join. Closed, direct, voice, stage, board and deleted rooms never appear, not even
+/// anyone may join. Closed, direct, voice, stage and deleted rooms never appear, not even
 /// by name. `q` matches the name or topic case-insensitively; name matches come first (exact,
 /// then prefix, then anywhere), then topic-only matches, each by latest activity. No `q` lists
 /// every open room by latest activity. `joinable=1` leaves out the rooms the viewer has joined.

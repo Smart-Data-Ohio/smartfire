@@ -49,22 +49,14 @@
         "messages_count": 1,
         "name": "Files thread",
         "parent_message_id": null,
-        "result_markdown": null,
-        "result_updated_at": null,
-        "result_updated_by_id": null,
         "room_id": 918001,
-        "run_url": null,
-        "updated_at": "2026-03-02 16:00:00",
-        "work_owner_id": null,
-        "work_status": null,
-        "work_status_changed_at": null
+        "updated_at": "2026-03-02 16:00:00"
       }
     ],
     "messages": [
       {
         "id": 935962058,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-0",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -89,7 +81,6 @@
       {
         "id": 935962059,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-1",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -114,7 +105,6 @@
       {
         "id": 935962060,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-2",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -139,7 +129,6 @@
       {
         "id": 935962061,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-3",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -164,7 +153,6 @@
       {
         "id": 935962062,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-4",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -189,7 +177,6 @@
       {
         "id": 935962063,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-5",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -214,7 +201,6 @@
       {
         "id": 935962064,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-6",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -239,7 +225,6 @@
       {
         "id": 935962065,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-7",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -264,7 +249,6 @@
       {
         "id": 935962066,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-8",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -289,7 +273,6 @@
       {
         "id": 935962067,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-9",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -314,7 +297,6 @@
       {
         "id": 935962068,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-10",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -339,7 +321,6 @@
       {
         "id": 935962069,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-11",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -364,7 +345,6 @@
       {
         "id": 935962070,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-12",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -389,7 +369,6 @@
       {
         "id": 935962071,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-13",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -414,7 +393,6 @@
       {
         "id": 935962072,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-14",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -439,7 +417,6 @@
       {
         "id": 935962073,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-15",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -464,7 +441,6 @@
       {
         "id": 935962074,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-16",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -489,7 +465,6 @@
       {
         "id": 935962075,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-17",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -514,7 +489,6 @@
       {
         "id": 935962076,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-18",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -539,7 +513,6 @@
       {
         "id": 935962077,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-19",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -564,7 +537,6 @@
       {
         "id": 935962078,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-20",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -589,7 +561,6 @@
       {
         "id": 935962079,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-21",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -614,7 +585,6 @@
       {
         "id": 935962080,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-22",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -639,7 +609,6 @@
       {
         "id": 935962081,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-23",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -664,7 +633,6 @@
       {
         "id": 935962082,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-24",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -689,7 +657,6 @@
       {
         "id": 935962083,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-25",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -714,7 +681,6 @@
       {
         "id": 935962084,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-26",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -739,7 +705,6 @@
       {
         "id": 935962085,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-27",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -764,7 +729,6 @@
       {
         "id": 935962086,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-28",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -789,7 +753,6 @@
       {
         "id": 935962087,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-29",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -814,7 +777,6 @@
       {
         "id": 935962088,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-30",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -839,7 +801,6 @@
       {
         "id": 935962089,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-31",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -864,7 +825,6 @@
       {
         "id": 935962090,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "files-upload-32",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -889,7 +849,6 @@
       {
         "id": 935962091,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "quote-source",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,
@@ -914,7 +873,6 @@
       {
         "id": 935962092,
         "action": 0,
-        "board_post_opener": 0,
         "client_message_id": "quote-target",
         "created_at": "2026-03-02 16:00:00",
         "creator_id": 127326141,

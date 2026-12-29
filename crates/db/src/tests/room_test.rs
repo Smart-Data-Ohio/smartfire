@@ -356,15 +356,14 @@ fn soft_delete(t: &TestDb, room_id: i64) {
     });
 }
 
-/// `Rooms::Voice`, `Rooms::Stage` and `Rooms::Board` read and write their STI class, answer
+/// `Rooms::Voice` and `Rooms::Stage` read and write their STI class, answer
 /// their predicates, default to "mentions", and are listed without the directs.
 #[test]
-fn voice_stage_and_board_rooms() {
+fn voice_and_stage_rooms() {
     let t = TestDb::new();
     for (room_type, class_name) in [
         (RoomType::Voice, "Rooms::Voice"),
         (RoomType::Stage, "Rooms::Stage"),
-        (RoomType::Board, "Rooms::Board"),
     ] {
         let room = t.write(move |tx| {
             Room::create_for(
@@ -386,12 +385,8 @@ fn voice_stage_and_board_rooms() {
         assert_eq!(stored, class_name);
         assert_eq!(RoomType::from_class_name(class_name), Some(room_type));
         assert_eq!(
-            (room.voice(), room.stage(), room.board()),
-            (
-                room_type == RoomType::Voice,
-                room_type == RoomType::Stage,
-                room_type == RoomType::Board
-            )
+            (room.voice(), room.stage()),
+            (room_type == RoomType::Voice, room_type == RoomType::Stage,)
         );
         assert!(!room.open() && !room.closed() && !room.direct());
         assert!(

@@ -98,8 +98,6 @@ fn scope_test(message: bool) {
             "direct_message",
             "reply",
             "approval_decided",
-            "work_assigned",
-            "work_unassigned",
             "github_action_completed",
         ] {
             AgentEvent::create(tx, base(kind))?;

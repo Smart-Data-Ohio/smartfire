@@ -78,11 +78,6 @@ pub mod presenters {
         mod tests;
     }
     #[cfg(test)]
-    pub(crate) mod message_payload {
-        pub(crate) use campfire_runtime::presenters::message_payload::*;
-        mod unicode_tests;
-    }
-    #[cfg(test)]
     pub(crate) mod twitter_cards {
 
         mod tests;
@@ -90,8 +85,6 @@ pub mod presenters {
 }
 #[cfg(test)]
 mod activity_domain_tests;
-#[cfg(test)]
-mod human_work_tests;
 pub mod internal_huddle;
 #[cfg(test)]
 mod internal_huddle_declaration_tests;
@@ -111,7 +104,6 @@ pub mod sudos;
 
 pub mod two_factor;
 pub mod users;
-pub mod work_threads;
 pub mod workspace_icons;
 
 #[cfg(test)]
@@ -225,11 +217,7 @@ fn handler(endpoint: &str) -> Arc<dyn Action> {
         | "accounts/integrations_health#show"
         | "agents/directory#index"
         | "channel_threads#content"
-        | "channel_threads#new"
         | "rooms#show"
-        | "rooms/board_automations#show"
-        | "rooms/boards#edit"
-        | "rooms/boards#new"
         | "rooms/closeds#edit"
         | "rooms/closeds#new"
         | "rooms/directs#edit"
@@ -253,22 +241,20 @@ fn handler(endpoint: &str) -> Arc<dyn Action> {
         | "users/sessions#index"
         | "users/sidebars#show"
         | "users/statuses#edit"
-        | "welcome#show"
-        | "work_threads#new_handoff" => arc(navigation::page),
+        | "welcome#show" => arc(navigation::page),
         "agents/approvals#for_agent" | "agents/events#ledger" => arc(navigation::agent_history),
         "github/pull_request_write_actions#show"
         | "rooms/message_links#show"
         | "rooms/github/pull_request_cards#show"
         | "rooms/fizzy/cards#show" => arc(navigation::record),
-        "rooms/opens#show" | "rooms/closeds#show" | "rooms/directs#show" | "rooms/boards#show"
-        | "rooms/voices#show" | "rooms/stages#show" => arc(navigation::typed_room),
+        "rooms/opens#show" | "rooms/closeds#show" | "rooms/directs#show" | "rooms/voices#show"
+        | "rooms/stages#show" => arc(navigation::typed_room),
         "accounts/audit_logs#show" => arc(accounts::audit_logs::show),
         "rooms/refreshes#show" => arc(navigation::refresh),
         "rooms#index"
         | "rooms/opens#index"
         | "rooms/closeds#index"
         | "rooms/directs#index"
-        | "rooms/boards#index"
         | "rooms/voices#index"
         | "rooms/stages#index" => arc(navigation::room_index),
 
@@ -393,11 +379,6 @@ fn handler(endpoint: &str) -> Arc<dyn Action> {
         "channel_threads#index" => arc(channel_threads::index),
         "channel_threads#show" => arc(channel_threads::show),
 
-        "work_threads#index" => arc(work_threads::index),
-        "threads/work/handoffs#new" => arc(navigation::page),
-
-        "threads/work/links#index" => arc(navigation::page),
-
         "channel_thread_messages#index" => arc(channel_thread_messages::index),
         "channel_thread_messages#show" => arc(channel_thread_messages::show),
 
@@ -413,13 +394,6 @@ fn handler(endpoint: &str) -> Arc<dyn Action> {
         "agents/pins#destroy" => arc(agents::pending::pins_destroy),
         "agents/polls#create" => arc(agents::pending::polls_create),
         "agents/polls#show" => arc(agents::pending::polls_show),
-        "agents/posts#index" => arc(agents::pending::posts_index),
-        "agents/posts#create" => arc(agents::pending::posts_create),
-        "agents/work#index" => arc(agents::pending::work_index),
-        "agents/work#show" => arc(agents::pending::work_show),
-        "agents/work#update" => arc(agents::pending::work_update),
-        "agents/work#result" => arc(agents::pending::work_result),
-        "agents/work#handoff" => arc(agents::pending::work_handoff),
         "agents/fizzy/boards#index" => arc(agents::integrations::fizzy_boards),
         "agents/fizzy/boards#show" => arc(agents::integrations::fizzy_board),
         "agents/fizzy/cards#search" => arc(agents::integrations::fizzy_search),
@@ -457,7 +431,6 @@ fn handler(endpoint: &str) -> Arc<dyn Action> {
 
         // The live router also binds this as an unparsed API webhook (app.rs).
         "google/calendar_notifications#create" => arc(google_calendar::notifications),
-        "rooms/boards/automations#show" => arc(navigation::page),
 
         "embeds/images#show" => arc(embeds::show),
 
@@ -518,7 +491,6 @@ pub fn recognize(method: &Method, path: &str) -> Result<Option<(&'static Route, 
             "rooms/opens#index"
                 | "rooms/closeds#index"
                 | "rooms/directs#index"
-                | "rooms/boards#index"
                 | "rooms/voices#index"
                 | "rooms/stages#index"
         )
@@ -707,10 +679,7 @@ mod tests {
                     .strip_prefix("/rooms/")
                     .map(|kind| kind.split('.').next().unwrap())
                     .filter(|kind| {
-                        matches!(
-                            *kind,
-                            "opens" | "closeds" | "directs" | "boards" | "voices" | "stages"
-                        )
+                        matches!(*kind, "opens" | "closeds" | "directs" | "voices" | "stages")
                     })
             {
                 sample.endpoint = Some(format!("rooms/{kind}#index"));
@@ -814,24 +783,9 @@ mod agent_reactions_tests;
 mod agent_polling_tests;
 
 #[cfg(test)]
-mod agent_next6_named_tests;
-#[cfg(test)]
-mod agent_work_named_tests;
-#[cfg(test)]
-mod agent_work_validation_tests;
-#[cfg(test)]
-mod agent_work_writes_tests;
-
-#[cfg(test)]
-mod agent_pr227_tests;
-#[cfg(test)]
 mod ws12_activity_helper_named_tests;
 #[cfg(test)]
-mod ws12_agent_work_query_tests;
-#[cfg(test)]
 mod ws12_huddle_copy_tests;
-#[cfg(test)]
-mod ws12_unread_broadcast_tests;
 
 #[cfg(test)]
 mod agent_attachments_tests;
@@ -858,13 +812,7 @@ mod agent_array_shape_tests;
 mod agent_budget_notice_tests;
 
 #[cfg(test)]
-mod ws12_private_pr_owner_tests;
-
-#[cfg(test)]
 mod ws12_inbox_remaining_tests;
-
-#[cfg(test)]
-mod ws12_work_remaining_tests;
 
 #[cfg(test)]
 mod oauth_tests;

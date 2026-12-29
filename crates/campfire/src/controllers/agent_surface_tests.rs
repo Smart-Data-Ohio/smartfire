@@ -11,7 +11,7 @@ async fn check(case: &Value) {
     app.db().write(move |tx| {
         tx.conn().execute("DELETE FROM agent_approvals", [])?;
         tx.conn().execute("DELETE FROM sqlite_sequence WHERE name='agent_approvals'", [])?;
-        tx.conn().execute("UPDATE agents SET owner_id=?,daily_external_action_cap=?,daily_message_cap=?,daily_board_post_cap=NULL WHERE id=?",rusqlite::params![if config["ownerless"].as_bool()==Some(true) {None}else{Some(127326141)},config["cap"].as_i64(),config["message_cap"].as_i64(),AGENT])?;
+        tx.conn().execute("UPDATE agents SET owner_id=?,daily_external_action_cap=?,daily_message_cap=? WHERE id=?",rusqlite::params![if config["ownerless"].as_bool()==Some(true) {None}else{Some(127326141)},config["cap"].as_i64(),config["message_cap"].as_i64(),AGENT])?;
         let grants:Vec<_>=if let Some(array)=config["grant"].as_array(){array.iter().filter_map(Value::as_str).collect()}else{config["grant"].as_str().into_iter().collect()};
         for grant in grants {
             tx.conn().execute("INSERT INTO agent_grants(agent_id,capability,granted_by_id,created_at,updated_at) VALUES(?,?,127326141,?,?)",rusqlite::params![AGENT,grant,tx.now(),tx.now()])?;
@@ -24,7 +24,6 @@ async fn check(case: &Value) {
         }
         tx.conn().execute("UPDATE messages SET creator_id=?,streaming=0 WHERE id=935961918",[if config["own_message"].as_bool()==Some(true){394959859}else{127326141}])?;
         tx.conn().execute("DELETE FROM channel_threads WHERE id=900200001",[])?;
-        if config["owned_work"].as_bool()==Some(true) {tx.conn().execute("INSERT INTO channel_threads(id,name,room_id,creator_id,work_owner_id,work_status,last_activity_at,created_at,updated_at) VALUES(900200001,'Owned',486777696,394959859,394959859,'in_progress',?,?,?)",rusqlite::params![tx.now(),tx.now(),tx.now()])?;}
         tx.conn().execute("DELETE FROM fizzy_connected_accounts",[])?;
         tx.conn().execute("DELETE FROM github_connected_accounts",[])?;
         if config["fizzy_account"].as_bool()==Some(true) {tx.conn().execute("INSERT INTO fizzy_connected_accounts(user_id,fizzy_account_id,access_token,created_at,updated_at) VALUES(127326141,'acct',?,?,?)",rusqlite::params![encryption.encrypt("ws11api-obviously-fake-fizzy"),tx.now(),tx.now()])?;}
@@ -141,14 +140,6 @@ async fn agent_surface_conversation_mcp() {
         "mcp_poll_",
     ])
     .await;
-}
-#[tokio::test]
-async fn agent_surface_work_rest() {
-    group(&["posts_", "work_"]).await;
-}
-#[tokio::test]
-async fn agent_surface_work_mcp() {
-    group(&["mcp_posts_", "mcp_work_"]).await;
 }
 
 #[tokio::test]

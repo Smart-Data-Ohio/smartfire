@@ -58,7 +58,7 @@ async fn row_counts(app: &super::presenters::test_support::TestApp) -> Vec<i64> 
         .await
         .unwrap()
 }
-async fn attachment_rollback(bot: bool, queue_failure: bool) {
+async fn attachment_rollback(bot: bool) {
     use super::agent_http_tests::{AGENT, SECRET, setup};
     use super::presenters::test_support::Req;
     use campfire_kit::Method;
@@ -69,8 +69,7 @@ async fn attachment_rollback(bot: bool, queue_failure: bool) {
             use sha2::{Digest, Sha256};
             tx.conn().execute("UPDATE users SET bot_token_digest=? WHERE id=394959859", [format!("{:x}", Sha256::digest("BenderToken1"))])?;
         }
-        if queue_failure { tx.conn().execute_batch("CREATE TRIGGER ws11api_reject_attachment_job BEFORE INSERT ON background_jobs WHEN NEW.job_class='Room::PushMessageJob' BEGIN SELECT RAISE(ABORT,'WS11-api attachment queue unavailable'); END")?; }
-        else { tx.conn().execute("UPDATE rooms SET type='Rooms::Board' WHERE id=486777696", [])?; }
+        tx.conn().execute_batch("CREATE TRIGGER ws11api_reject_attachment_job BEFORE INSERT ON background_jobs WHEN NEW.job_class='Room::PushMessageJob' BEGIN SELECT RAISE(ABORT,'WS11-api attachment queue unavailable'); END")?;
         Ok(())
     }).await.unwrap();
     let before_rows = row_counts(&app).await;
@@ -103,12 +102,7 @@ async fn attachment_rollback(bot: bool, queue_failure: bool) {
         request = request.header("authorization", &["Bearer", SECRET].join(" "));
     }
     let response = app.anonymous().send(request).await;
-    assert_eq!(
-        response.status.as_u16(),
-        if queue_failure { 500 } else { 422 },
-        "{}",
-        response.text()
-    );
+    assert_eq!(response.status.as_u16(), 500, "{}", response.text());
     assert_eq!(
         row_counts(&app).await,
         before_rows,
@@ -122,13 +116,9 @@ async fn attachment_rollback(bot: bool, queue_failure: bool) {
 }
 #[tokio::test]
 async fn agent_attachment_queue_failure_rest() {
-    attachment_rollback(false, true).await;
+    attachment_rollback(false).await;
 }
 #[tokio::test]
 async fn agent_attachment_queue_failure_bot() {
-    attachment_rollback(true, true).await;
-}
-#[tokio::test]
-async fn agent_attachment_board_denial_rest() {
-    attachment_rollback(false, false).await;
+    attachment_rollback(true).await;
 }

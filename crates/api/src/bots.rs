@@ -328,7 +328,6 @@ async fn load_bot(c: &Ctx, bot: &User) -> Result<api::Bot> {
             runtime: agent.runtime,
             description: agent.description,
             daily_message_cap: agent.daily_message_cap,
-            daily_board_post_cap: agent.daily_board_post_cap,
             daily_external_action_cap: agent.daily_external_action_cap,
             usage: form.budget_usage_line.clone(),
             suspended: agent.suspended,
@@ -419,7 +418,6 @@ fn agent_changes(agent: Option<api::UpdateBotAgent>) -> AgentChanges {
         runtime: agent.runtime.map(Some),
         description: agent.description.map(Some),
         daily_message_cap_before_type_cast: cap(agent.daily_message_cap),
-        daily_board_post_cap_before_type_cast: cap(agent.daily_board_post_cap),
         daily_external_action_cap_before_type_cast: cap(agent.daily_external_action_cap),
         ..Default::default()
     }

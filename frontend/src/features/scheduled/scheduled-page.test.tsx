@@ -239,7 +239,6 @@ const secret: Thread = {
   lastActivityAt: "2026-10-12T10:00:00.000Z",
   autoArchiveAfterMinutes: 4320,
   createdAt: "2026-10-12T09:00:00.000Z",
-  work: null,
 };
 
 const reply = {

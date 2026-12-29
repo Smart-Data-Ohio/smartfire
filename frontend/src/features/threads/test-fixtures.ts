@@ -1,3 +1,4 @@
+import type { ThreadDetail } from "../../gen/ThreadDetail.ts";
 /** Message, thread and summary fixtures for the threads and panes tests. */
 import type { MessageDTO, Thread, ThreadMembership } from "../../store/model.ts";
 
@@ -52,7 +53,6 @@ export function threadFixture(id: number, extra: Partial<Thread> = {}): Thread {
     autoArchiveAfterMinutes: 1440,
     visibility: "public",
     createdAt: "2026-10-06T08:00:00.000Z",
-    work: null,
     ...extra,
   };
 }
@@ -67,5 +67,22 @@ export function membershipFixture(
     unreadAt: null,
     joinedAt: "2026-10-06T08:00:00.000Z",
     ...extra,
+  };
+}
+
+export function threadDetailFixture(id: number): ThreadDetail {
+  return {
+    thread: threadFixture(id),
+    membership: null,
+    parentMessage: null,
+    permissions: {
+      canRename: true,
+      canClose: true,
+      canReopen: false,
+      canLock: true,
+      canUnlock: false,
+      canDelete: true,
+    },
+    users: [],
   };
 }

@@ -40,7 +40,6 @@ const KIND_LABELS = {
   direct: "Direct message",
   voice: "Voice room",
   stage: "Stage",
-  board: "Board",
 } as const satisfies Record<RoomKind, string>;
 
 /** A row's inside: the glyph, the label, a muted value (a count, a level) and a chevron. */

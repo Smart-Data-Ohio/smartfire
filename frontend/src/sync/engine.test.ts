@@ -16,6 +16,7 @@ import {
   sidebarRowFixture,
   userFixture,
 } from "../api/testing.ts";
+import { threadDetailFixture } from "../features/threads/test-fixtures.ts";
 import type { ActivityItem } from "../gen/ActivityItem.ts";
 import type { ClientFrame } from "../gen/ClientFrame.ts";
 import type { CreateMessage } from "../gen/CreateMessage.ts";
@@ -32,10 +33,20 @@ import type { Boot } from "../store/model.ts";
 import { roomMuted } from "../store/notification-preferences.ts";
 import { mutations, sidebarRowClock, store } from "../store/store.ts";
 import { MAX_REMOVED_THREADS } from "../store/threads.ts";
-import { BOARD, boardDetail, boardListing, boardThread } from "../test/board-fixtures.ts";
+
+const THREAD_ROOM = 900;
+
+function detailFixture() {
+  const detail = threadDetailFixture(1);
+  detail.thread.roomId = THREAD_ROOM;
+  detail.thread.parentMessageId = null;
+  detail.thread.replyCount = 0;
+
+  return detail;
+}
+
 import { notificationPreferencesFixture } from "../test/notification-fixtures.ts";
 import * as activity from "./activity-actions.ts";
-import * as boardActions from "./board-actions.ts";
 import { listenForChatSounds } from "./chat-sounds.ts";
 import { CURSOR_STORAGE_KEY } from "./cursor.ts";
 import { Engine } from "./engine.ts";
@@ -71,9 +82,8 @@ type Services = Layer.Success<typeof TestLayer>;
 const withSync = <A, E>(body: Effect.Effect<A, E, Services>) =>
   body.pipe(Effect.provide(TestLayer), Effect.provideService(Random.Random, noJitter));
 
-/** Replies in board post 1's thread. */
 const threadReplies = (ids: readonly number[]) =>
-  pageFixture(ids.map((id) => messageFixture(id, BOARD, { threadId: 1 })));
+  pageFixture(ids.map((id) => messageFixture(id, THREAD_ROOM, { threadId: 1 })));
 
 /** Lets forked fibers run and the 16 ms coalescing window close. */
 const settle = TestClock.adjust("20 millis");
@@ -1892,7 +1902,6 @@ const threadDetail = (status: "active" | "closed", canClose: boolean): ThreadDet
     autoArchiveAfterMinutes: 4320,
     visibility: "public",
     createdAt: "2026-10-06T00:00:01.000Z",
-    work: null,
   },
   membership: null,
   parentMessage: null,
@@ -1903,13 +1912,7 @@ const threadDetail = (status: "active" | "closed", canClose: boolean): ThreadDet
     canLock: true,
     canUnlock: false,
     canDelete: true,
-    canConvertWork: false,
-    canManageWork: false,
-    canUpdateWorkStatus: false,
-    canAssignWork: false,
-    canRemoveWork: false,
   },
-  work: null,
   users: [],
 });
 
@@ -2846,7 +2849,7 @@ describe("resync", () => {
         yield* threadActions.open(1);
         expect(store.getState().threads[1]).toBeUndefined();
 
-        yield* api.reply("GET /threads/1", boardDetail());
+        yield* api.reply("GET /threads/1", detailFixture());
         hold = true;
         yield* socket.push({ t: "resync", topics: ["thread:1"], reason: "lagged" });
         yield* settle;
@@ -2855,16 +2858,16 @@ describe("resync", () => {
         mutations.applyEvents(
           Array.from({ length: MAX_REMOVED_THREADS + 1 }, (_, index) => ({
             seq: 100 + index,
-            topic: `room:${BOARD}`,
+            topic: `room:${THREAD_ROOM}`,
             type: "thread.removed" as const,
-            data: { threadId: 20_000 + index, roomId: BOARD },
+            data: { threadId: 20_000 + index, roomId: THREAD_ROOM },
           })),
           0,
         );
         yield* Deferred.succeed(release, undefined);
         yield* settle;
 
-        expect(store.getState().threads[1]?.name).toBe("Post 1");
+        expect(store.getState().threads[1]?.name).toBe("Thread 1");
         expect(store.getState().threadPanes[1]?.status).toBe("ready");
       }),
     ),
@@ -2886,7 +2889,7 @@ describe("resync", () => {
           expect(store.getState().threadPanes[1]?.status).toBe("error");
 
           // The resync gets the header, but the replies still fail.
-          yield* api.reply("GET /threads/1", boardDetail());
+          yield* api.reply("GET /threads/1", detailFixture());
           yield* api.route("GET /threads/1/messages", () =>
             Effect.fail(new ServerError({ status: 500, message: "boom" })),
           );
@@ -2909,7 +2912,7 @@ describe("resync", () => {
         let calls = 0;
 
         yield* serve([]);
-        yield* api.reply("GET /threads/1", boardDetail());
+        yield* api.reply("GET /threads/1", detailFixture());
         yield* api.route("GET /threads/1/messages", () => {
           calls += 1;
 
@@ -2956,7 +2959,7 @@ describe("resync", () => {
         let calls = 0;
 
         yield* serve([]);
-        yield* api.reply("GET /threads/1", boardDetail());
+        yield* api.reply("GET /threads/1", detailFixture());
         yield* api.route("GET /threads/1/messages", () => {
           calls += 1;
 
@@ -3042,7 +3045,7 @@ describe("resync", () => {
         const api = yield* FakeApi;
         const entered = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
-        const fresh = boardDetail();
+        const fresh = detailFixture();
         const stale = { ...fresh, permissions: { ...fresh.permissions, canClose: false } };
         let details = 0;
 
@@ -3099,7 +3102,7 @@ describe("resync", () => {
           return details === 1
             ? Effect.andThen(
                 Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release)),
-                Effect.succeed(boardDetail()),
+                Effect.succeed(detailFixture()),
               )
             : Effect.fail(new ServerError({ status: 503, message: "Try again later" }));
         });
@@ -3138,7 +3141,7 @@ describe("resync", () => {
           details += 1;
 
           return details === 1 || member
-            ? Effect.succeed(boardDetail())
+            ? Effect.succeed(detailFixture())
             : Effect.fail(new NotFound({ message: "Not found" }));
         });
         yield* api.route("GET /threads/1/messages", (request) => {
@@ -3179,7 +3182,7 @@ describe("resync", () => {
         let focused = 0;
 
         yield* serve([]);
-        yield* api.reply("GET /threads/1", boardDetail());
+        yield* api.reply("GET /threads/1", detailFixture());
         yield* api.route("GET /threads/1/messages", (request) => {
           if (request.query?.around !== "7") {
             return Effect.succeed(threadReplies([20, 21]));
@@ -3231,7 +3234,7 @@ describe("resync", () => {
         const api = yield* FakeApi;
 
         yield* serve([]);
-        yield* api.reply("GET /threads/1", boardDetail());
+        yield* api.reply("GET /threads/1", detailFixture());
         yield* api.route("GET /threads/1/messages", (request) =>
           request.query?.around === "7"
             ? Effect.fail(new NotFound({ message: "Not found" }))
@@ -3273,7 +3276,7 @@ describe("resync", () => {
           let focused = 0;
 
           yield* serve([]);
-          yield* api.reply("GET /threads/1", boardDetail());
+          yield* api.reply("GET /threads/1", detailFixture());
           yield* api.route("GET /threads/1/messages", (request) => {
             if (request.query?.around !== "7") {
               return Effect.succeed(threadReplies([20, 21]));
@@ -3319,7 +3322,7 @@ describe("resync", () => {
         let focused = 0;
 
         yield* serve([]);
-        yield* api.reply("GET /threads/1", boardDetail());
+        yield* api.reply("GET /threads/1", detailFixture());
         yield* api.route("GET /threads/1/messages", (request) => {
           if (request.query?.around !== "7") {
             return Effect.succeed(threadReplies([20, 21]));
@@ -6988,118 +6991,6 @@ describe("joining an open room", () => {
 
   it.effect("a newer unavailable room stays when an older join recovery lands after it", () =>
     staleJoinRecovery("unavailable", "preview"),
-  );
-});
-
-describe("boards and open work panes", () => {
-  it.effect(
-    "has an open board's automations refetched when its room resyncs or the server restarts",
-    () =>
-      withSync(
-        Effect.gen(function* () {
-          const api = yield* FakeApi;
-          const socket = yield* MemorySocket;
-          const detail = roomDetailFixture(BOARD);
-          detail.room.kind = "board";
-          yield* api.reply(
-            "GET /sidebar",
-            sidebarFixture([sidebarRowFixture(BOARD, "Roadmap", "board")]),
-          );
-          yield* api.reply(`GET /rooms/${BOARD}`, detail);
-          yield* api.reply(`GET /rooms/${BOARD}/board`, boardListing());
-          yield* session.openRoom(BOARD, null);
-          yield* boardActions.open(BOARD, { status: "all", owner: "anyone", tag: "" });
-          yield* startEngine;
-          yield* welcome(0, true);
-
-          const signal = () => store.getState().boardAutomationsChanged[BOARD] ?? 0;
-          const before = signal();
-
-          // Replay expired: the events it names are gone, a settings change among them.
-          yield* socket.push({ t: "resync", topics: [`room:${BOARD}`], reason: "missed" });
-          yield* settle;
-          expect(signal()).toBe(before + 1);
-
-          // The server restarted and can't resume.
-          yield* socket.drop;
-          yield* TestClock.adjust(250);
-          yield* welcome(1, false, "e2");
-          expect(signal()).toBe(before + 2);
-        }),
-      ),
-  );
-
-  it.effect("resyncs board metadata, access and work without fetching a board timeline", () =>
-    withSync(
-      Effect.gen(function* () {
-        const api = yield* FakeApi;
-        const socket = yield* MemorySocket;
-        const detail = roomDetailFixture(BOARD);
-        detail.room.kind = "board";
-        yield* api.reply(
-          "GET /sidebar",
-          sidebarFixture([sidebarRowFixture(BOARD, "Roadmap", "board")]),
-        );
-        yield* api.reply(`GET /rooms/${BOARD}`, detail);
-        yield* api.reply(`GET /rooms/${BOARD}/board`, boardListing());
-        yield* api.reply("GET /threads/1", boardDetail());
-        yield* api.reply("GET /threads/1/messages", pageFixture([]));
-        yield* session.openRoom(BOARD, null);
-        yield* boardActions.open(BOARD, { status: "all", owner: "anyone", tag: "" });
-        yield* threadActions.open(1);
-        yield* startEngine;
-        yield* welcome(0, true);
-        const beforeRequests = yield* api.requests;
-
-        const detailLoads = beforeRequests.filter(
-          (request) => request.path === "/threads/1",
-        ).length;
-
-        const boardLoads = beforeRequests.filter(
-          (request) => request.path === "/rooms/900/board",
-        ).length;
-
-        const changed = boardDetail(boardThread(1, "done", 7, ["api"], 1));
-
-        if (changed.work !== null) changed.work.resultMarkdown = "Finished";
-        yield* api.reply("GET /threads/1", changed);
-        yield* pushEvents({
-          seq: 1,
-          topic: "room:900",
-          type: "thread.updated",
-          data: changed.thread,
-        });
-        expect(store.getState().threadPanes[1]?.work?.resultMarkdown).toBe("Finished");
-        expect(store.getState().threadPanes[1]?.workFacts?.tags).toEqual(["api"]);
-        const requests = yield* api.requests;
-        expect(requests.filter((request) => request.path === "/threads/1")).toHaveLength(
-          detailLoads + 1,
-        );
-        expect(requests.some((request) => request.path === "/rooms/900/messages")).toBe(false);
-        const roomLoads = requests.filter((request) => request.path === "/rooms/900").length;
-        yield* api.reply(`GET /rooms/${BOARD}`, { ...detail, memberCount: 7 });
-        yield* socket.push({ t: "resync", topics: ["room:900"], reason: "missed" });
-        yield* settle;
-        expect(store.getState().rooms[BOARD]?.detail?.memberCount).toBe(7);
-        expect(
-          (yield* api.requests).filter((request) => request.path === "/rooms/900"),
-        ).toHaveLength(roomLoads + 1);
-        expect(
-          (yield* api.requests).filter((request) => request.path === "/rooms/900/board"),
-        ).toHaveLength(boardLoads + 1);
-        expect(
-          (yield* api.requests).some((request) => request.path === "/rooms/900/messages"),
-        ).toBe(false);
-        yield* api.route(`GET /rooms/${BOARD}`, () =>
-          Effect.fail(new NotFound({ message: "gone" })),
-        );
-        yield* socket.push({ t: "resync", topics: ["room:900"], reason: "missed" });
-        yield* settle;
-        expect(store.getState().rooms[BOARD]?.detail).toBeNull();
-        expect(store.getState().sidebar.rows[BOARD]).toBeUndefined();
-        expect(store.getState().boards[BOARD]?.status).toBe("error");
-      }),
-    ),
   );
 });
 

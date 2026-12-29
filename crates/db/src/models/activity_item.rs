@@ -74,14 +74,11 @@ impl crate::events::Broadcast for ActivityItemRecorded {
 }
 
 /// `ActivityItem::EVENT_TYPES`
-pub const EVENT_TYPES: [&str; 20] = [
+pub const EVENT_TYPES: [&str; 17] = [
     "mention",
     "reply",
     "thread_activity",
     "keyword_alert",
-    "work_update",
-    "work_assignment",
-    "work_sla",
     "huddle_started",
     "huddle_missed",
     "event_invitation",
@@ -283,13 +280,11 @@ impl ActivityItem {
             if User::find_by_id(tx.conn(), user_id)?.is_none() {
                 errors.add("user", "must exist");
             }
-            // The eleven inbox source writers have known model tables. Arbitrary polymorphic
+            // The nine inbox source writers have known model tables. Arbitrary polymorphic
             // source construction belongs to the still-pending generic recorder port (WS12).
             let table = match source_type {
                 "Message" => Some("messages"),
                 "SavedItem" => Some("saved_items"),
-                "WorkThreadEvent" => Some("work_thread_events"),
-                "BoardSlaNudge" => Some("board_sla_nudges"),
                 "HuddleGrant" => Some("huddle_grants"),
                 "Event" => Some("events"),
                 "AgentApproval" => Some("agent_approvals"),
@@ -450,18 +445,6 @@ impl ActivityItem {
                 [source_id],
                 |row| row.get::<_, i64>(0),
             )?,
-            "WorkThreadEvent" => crate::sql::query_one(
-                tx.conn(),
-                "SELECT t.room_id FROM work_thread_events e JOIN channel_threads t ON t.id=e.channel_thread_id WHERE e.id=?",
-                [source_id],
-                |row| row.get::<_, i64>(0),
-            )?,
-            "BoardSlaNudge" => crate::sql::query_one(
-                tx.conn(),
-                "SELECT room_id FROM board_sla_nudges WHERE id=?",
-                [source_id],
-                |row| row.get::<_, i64>(0),
-            )?,
             _ => None,
         };
         let removed = Self::delete_for_source(tx, source_type, source_id)?;
@@ -489,7 +472,7 @@ impl ActivityItem {
     }
 
     /// Tells the owners' other tabs that their items sourced in room `room_id` (on its messages
-    /// and their saved items, work events, SLA nudges, huddle grants and events) are about to
+    /// and their saved items, huddle grants and events) are about to
     /// leave their reach: `user_id`'s on leaving it, everyone's when it's deleted. The rows stay,
     /// as in Rails (`ActivityItem.accessible_to` hides them, and shows them again if access
     /// returns). Call it before the memberships go.
@@ -503,8 +486,6 @@ impl ActivityItem {
             "SELECT ai.id, ai.user_id FROM activity_items ai WHERE (?2 IS NULL OR ai.user_id = ?2) AND ( \
              (ai.source_type = 'Message' AND ai.source_id IN (SELECT id FROM messages WHERE room_id = ?1)) \
              OR (ai.source_type = 'SavedItem' AND ai.source_id IN (SELECT s.id FROM saved_items s JOIN messages m ON m.id = s.message_id WHERE m.room_id = ?1)) \
-             OR (ai.source_type = 'WorkThreadEvent' AND ai.source_id IN (SELECT e.id FROM work_thread_events e JOIN channel_threads t ON t.id = e.channel_thread_id WHERE t.room_id = ?1)) \
-             OR (ai.source_type = 'BoardSlaNudge' AND ai.source_id IN (SELECT id FROM board_sla_nudges WHERE room_id = ?1)) \
              OR (ai.source_type = 'HuddleGrant' AND ai.source_id IN (SELECT id FROM huddle_grants WHERE room_id = ?1)) \
              OR (ai.source_type = 'Event' AND ai.source_id IN (SELECT id FROM events WHERE room_id = ?1)))",
             params![room_id, user_id],

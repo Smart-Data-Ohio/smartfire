@@ -193,7 +193,6 @@ function ShareTile({
   readonly participant: CallParticipant;
   readonly expanded: boolean;
   readonly stream: boolean;
-  /** Whether the room's chat shows beside theater mode; `null` offers no toggle (a board). */
   readonly chat?: boolean | null;
 }) {
   const screenId = participant.screenId;
@@ -304,7 +303,6 @@ export function CallView({ roomId }: { readonly roomId: number }) {
   // Read reactively (not through the controller), so the compiled memo sees the stream change.
   const streamingHere = useCall((state) => state.streaming?.roomId === roomId);
   const presenter = useStore((state) => state.stages[roomId]?.live?.identity ?? null);
-  const conversation = useStore((state) => state.rooms[roomId]?.detail?.room.kind !== "board");
   const chatOpen = useTheaterChatOpen();
   const chatBeside = useTheaterChat(roomId);
 
@@ -357,7 +355,7 @@ export function CallView({ roomId }: { readonly roomId: number }) {
           participant={expanded}
           expanded
           stream={expanded.screenId === streamVideoId}
-          chat={conversation ? chatOpen : null}
+          chat={chatOpen}
         />
       )}
       <div className="call-grid" data-count={Math.min(participants.length + shares.length, 9)}>

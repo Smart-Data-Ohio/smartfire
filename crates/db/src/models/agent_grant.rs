@@ -31,14 +31,14 @@ pub struct GrantChanges {
     pub granted_by_id: Option<i64>,
     pub revoked_at: Option<Option<Timestamp>>,
 }
-/// Grant-row compatibility under the personal-agent policy. SQL expressions are supplied
-/// by code, never requests; workspace grants retain their existing interpretation.
+/// Only supported capabilities can be active, even on grants recorded by older versions.
 pub fn compatible_sql(grant: &str) -> String {
+    let supported = super::agent_access::capabilities_sql();
     let capabilities = super::agent_access::PERSONAL_CAPABILITIES
         .map(|capability| format!("'{capability}'"))
         .join(",");
     format!(
-        "NOT EXISTS (SELECT 1 FROM agents grant_agent WHERE grant_agent.id={grant}.agent_id AND grant_agent.kind='personal') OR ({grant}.capability IN ({capabilities}) AND EXISTS (SELECT 1 FROM rooms grant_room WHERE grant_room.id={grant}.room_id AND grant_room.type!='Rooms::Direct'))"
+        "{grant}.capability IN ({supported}) AND (NOT EXISTS (SELECT 1 FROM agents grant_agent WHERE grant_agent.id={grant}.agent_id AND grant_agent.kind='personal') OR ({grant}.capability IN ({capabilities}) AND EXISTS (SELECT 1 FROM rooms grant_room WHERE grant_room.id={grant}.room_id AND grant_room.type!='Rooms::Direct')))"
     )
 }
 

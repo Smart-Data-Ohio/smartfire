@@ -7,7 +7,6 @@ import {
   ROOM_IDS,
   SHOTS,
   shot,
-  simulateKeyboard,
   syncWelcomed,
   type Theme,
   test,
@@ -306,59 +305,4 @@ test.describe("phone", () => {
 
 test.describe("on a touch phone", () => {
   test.use(PHONE_TOUCH);
-
-  test("the work facts fold to one line, and give way to the replies while typing", async ({
-    page,
-  }) => {
-    await open(page, `r/${GENERAL}/t/${THREAD_IDS.generalActive}`);
-
-    const work = pane(page).getByRole("region", { name: "Work" });
-
-    await expect(work.getByRole("button", { name: /^Status: / })).toBeVisible();
-
-    // One line: the status, the owner and the details toggle share a row.
-    const middle = async (name: string | RegExp) => {
-      const box = await work.getByRole("button", { name }).boundingBox();
-
-      return (box?.y ?? 0) + (box?.height ?? 0) / 2;
-    };
-
-    const status = await middle(/^Status: /);
-    const toggle = await middle("Result, steps and history");
-
-    expect(Math.abs(status - toggle), "the toggle beside the status").toBeLessThan(4);
-
-    const section = await work.boundingBox();
-
-    expect(section?.height ?? 999, "one line").toBeLessThanOrEqual(52);
-
-    const keyboard = 320;
-    const visible = PHONE_TOUCH.viewport.height - keyboard;
-
-    await pane(page).getByRole("textbox", { name: "Reply…" }).click();
-    await simulateKeyboard(page, keyboard);
-    await expect(work).toBeHidden();
-
-    const log = await pane(page).getByRole("log", { name: "Replies" }).boundingBox();
-
-    expect(log?.height ?? 0, "the replies keep half the visible screen").toBeGreaterThanOrEqual(
-      visible * 0.5,
-    );
-  });
-
-  test("editing the work result keeps the editor in view while typing", async ({ page }) => {
-    await open(page, `r/${GENERAL}/t/${THREAD_IDS.generalActive}`);
-
-    const work = pane(page).getByRole("region", { name: "Work" });
-
-    await work.getByRole("button", { name: "Result, steps and history" }).click();
-    await work.getByRole("button", { name: /^(Add|Edit) result$/ }).click();
-
-    const editor = work.getByRole("textbox", { name: "Result" });
-
-    await editor.click();
-    await simulateKeyboard(page, 320);
-    await expect(editor).toBeVisible();
-    await expect(editor).toBeFocused();
-  });
 });

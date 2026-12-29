@@ -4,4 +4,4 @@
  * The agent fields of [`UpdateBot`], as typed: a budget is the text of its input (blank is
  * unlimited), so a bad one is refused with the classic message. `null` leaves a field as it is.
  */
-export type UpdateBotAgent = { provider: string | null, runtime: string | null, description: string | null, dailyMessageCap: string | null, dailyBoardPostCap: string | null, dailyExternalActionCap: string | null, };
+export type UpdateBotAgent = { provider: string | null, runtime: string | null, description: string | null, dailyMessageCap: string | null, dailyExternalActionCap: string | null, };

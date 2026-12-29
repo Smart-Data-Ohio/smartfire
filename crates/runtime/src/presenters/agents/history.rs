@@ -221,15 +221,6 @@ fn present_event(
             .filter(|v| !v.is_null())
             .map(ruby_text)
     };
-    let handoff = if event.event_type == "work_handed_off" {
-        event
-            .metadata
-            .get("handoff")
-            .filter(|v| v.is_object())
-            .map(|v| v.get("summary").map(ruby_text).unwrap_or_default())
-    } else {
-        None
-    };
     Ok(LedgerEvent {
         id,
         event_type: event.event_type.clone(),
@@ -253,7 +244,6 @@ fn present_event(
         external_action: metadata_text("action"),
         external_status: metadata_text("status"),
         external_message: present(metadata_text("message")),
-        handoff_summary: handoff,
         content,
     })
 }

@@ -175,7 +175,7 @@ interface SearchResultsProps {
 
 /**
  * The results under the search field: skeletons while the first page loads, then the sections
- * (board posts, work threads, events), people and channels that match, and the messages grouped
+ * (events), people and channels that match, and the messages grouped
  * by conversation, with older pages loading as you scroll. Empty and error states say what to
  * try next.
  */

@@ -3,7 +3,7 @@ use ts_rs::TS;
 
 use crate::{Timestamp, User};
 
-/// A conversation: channel, direct message, voice or stage room, or board.
+/// A conversation: channel, direct message, voice or stage room.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -36,7 +36,6 @@ pub enum RoomKind {
     Direct,
     Voice,
     Stage,
-    Board,
 }
 
 /// One person's place in a room: their notification level, read position and sidebar placement.

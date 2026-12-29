@@ -43,7 +43,6 @@ fn ws11_grant_case_all_documented_capabilities_valid() {
             "read_messages",
             "post_messages",
             "react",
-            "manage_threads",
             "external_action",
             "fizzy",
         ] {
@@ -73,7 +72,6 @@ fn ws11_grant_case_enforced_vocabulary_matches_rails() {
             "read_messages",
             "post_messages",
             "react",
-            "manage_threads",
             "external_action",
             "fizzy",
             "dm_anyone"

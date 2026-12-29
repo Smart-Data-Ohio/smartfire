@@ -20,15 +20,11 @@ import type { AgentApproval } from "../gen/AgentApproval.ts";
 import type { AnnouncementFollows } from "../gen/AnnouncementFollows.ts";
 import type { ApprovalDecision } from "../gen/ApprovalDecision.ts";
 import type { AttendanceResponse } from "../gen/AttendanceResponse.ts";
-import type { BoardAutomations } from "../gen/BoardAutomations.ts";
-import type { BoardPostForm } from "../gen/BoardPostForm.ts";
-import type { BoardTagCatalog } from "../gen/BoardTagCatalog.ts";
 import type { CancelEvent } from "../gen/CancelEvent.ts";
 import type { ChannelDirectory } from "../gen/ChannelDirectory.ts";
 import type { ChannelWebhook } from "../gen/ChannelWebhook.ts";
 import type { ChannelWebhookCredential } from "../gen/ChannelWebhookCredential.ts";
 import type { ChannelWebhookList } from "../gen/ChannelWebhookList.ts";
-import type { CreateBoardTagRule } from "../gen/CreateBoardTagRule.ts";
 import type { CreateChannelWebhook } from "../gen/CreateChannelWebhook.ts";
 import type { CreatedFizzyCard } from "../gen/CreatedFizzyCard.ts";
 import type { CreateEvent } from "../gen/CreateEvent.ts";
@@ -37,8 +33,6 @@ import type { CreatePoll } from "../gen/CreatePoll.ts";
 import type { CreateRoom } from "../gen/CreateRoom.ts";
 import type { CreateScheduledMessage } from "../gen/CreateScheduledMessage.ts";
 import type { CreateUpload } from "../gen/CreateUpload.ts";
-import type { CreateWorkHandoff } from "../gen/CreateWorkHandoff.ts";
-import type { CreateWorkLink } from "../gen/CreateWorkLink.ts";
 import type { DirectUpload } from "../gen/DirectUpload.ts";
 import type { DriveFileList } from "../gen/DriveFileList.ts";
 import type { DriveRecipientList } from "../gen/DriveRecipientList.ts";
@@ -70,7 +64,6 @@ import type { RoomKind } from "../gen/RoomKind.ts";
 import type { RoomLeft } from "../gen/RoomLeft.ts";
 import type { RoomMutation } from "../gen/RoomMutation.ts";
 import type { RoomRemoved } from "../gen/RoomRemoved.ts";
-import type { SaveBoardTag } from "../gen/SaveBoardTag.ts";
 import type { SavedFilter } from "../gen/SavedFilter.ts";
 import type { SavedItem } from "../gen/SavedItem.ts";
 import type { SavedStatus } from "../gen/SavedStatus.ts";
@@ -78,27 +71,19 @@ import type { ScheduledMessage } from "../gen/ScheduledMessage.ts";
 import type { SubscribeGithubRepository } from "../gen/SubscribeGithubRepository.ts";
 import type { SudoSubmission } from "../gen/SudoSubmission.ts";
 import type { ThreadAccessMembers } from "../gen/ThreadAccessMembers.ts";
-import type { ThreadDetail } from "../gen/ThreadDetail.ts";
 import type { ThreadFilter } from "../gen/ThreadFilter.ts";
 import type { ThreadInvolvement } from "../gen/ThreadInvolvement.ts";
 import type { ThreadVisibility } from "../gen/ThreadVisibility.ts";
-import type { UpdateBoardSlaTimers } from "../gen/UpdateBoardSlaTimers.ts";
-import type { UpdateBoardTagPolicy } from "../gen/UpdateBoardTagPolicy.ts";
 import type { UpdateChannelWebhook } from "../gen/UpdateChannelWebhook.ts";
 import type { UpdateEvent } from "../gen/UpdateEvent.ts";
 import type { UpdateGithubSubscription } from "../gen/UpdateGithubSubscription.ts";
 import type { UpdateRoom } from "../gen/UpdateRoom.ts";
 import type { UpdateScheduledMessage } from "../gen/UpdateScheduledMessage.ts";
 import type { UpdateThread } from "../gen/UpdateThread.ts";
-import type { UpdateWork } from "../gen/UpdateWork.ts";
-import type { WorkFilter } from "../gen/WorkFilter.ts";
-import type { WorkLinkForm } from "../gen/WorkLinkForm.ts";
 import type { WorkspaceCategory } from "../gen/WorkspaceCategory.ts";
 import type { WorkspaceWelcome } from "../gen/WorkspaceWelcome.ts";
-import type { WorkStatus } from "../gen/WorkStatus.ts";
 import type { ActivityAction } from "../store/activity.ts";
 import type { ApprovalFilter } from "../store/approvals.ts";
-import type { BoardQuery } from "../store/boards.ts";
 import type { LedgerFilter } from "../store/ledger.ts";
 import type { RoomSlot } from "../store/organize.ts";
 import type { ScheduledListKey } from "../store/scheduled.ts";
@@ -107,7 +92,6 @@ import * as activityActions from "./activity-actions.ts";
 import * as agentActions from "./agent-actions.ts";
 import * as announcementActions from "./announcement-actions.ts";
 import * as approvalActions from "./approval-actions.ts";
-import * as boardActions from "./board-actions.ts";
 import * as cardActions from "./card-actions.ts";
 import { listenForChatSounds, playChatSound } from "./chat-sounds.ts";
 import { Engine } from "./engine.ts";
@@ -136,7 +120,6 @@ import { SyncSocket } from "./socket.ts";
 import * as threadActions from "./thread-actions.ts";
 import { prefetchMemberships } from "./thread-prefetch.ts";
 import { Typing } from "./typing.ts";
-import * as workActions from "./work-actions.ts";
 import * as workspaceLayoutActions from "./workspace-layout-actions.ts";
 
 export type {
@@ -153,8 +136,6 @@ export { afterConfirming, spaReturnPath } from "./reauthentication.ts";
 export type { ChannelFilter, EventPrefill, EventSection, GithubCardScope };
 
 export { withMoreEvents } from "./event-actions.ts";
-
-export { withMoreLinkEvents } from "./work-actions.ts";
 
 const API_BASE = "/api/v1";
 
@@ -281,8 +262,6 @@ const threads = {
   },
   /** The room a thread lives in (a bare thread link's resolver). */
   locate: (threadId: number): Promise<number> => runAction(threadActions.locate(threadId)),
-  /** The thread's detail, for a resolver that needs its work and permissions. */
-  read: (threadId: number): Promise<ThreadDetail> => runAction(threadActions.read(threadId)),
   loadOlder: (threadId: number): Promise<void> => runAction(threadActions.loadOlder(threadId)),
   loadNewer: (threadId: number): Promise<void> => runAction(threadActions.loadNewer(threadId)),
   create: (
@@ -303,7 +282,6 @@ const threads = {
   ): Promise<number> => runAction(threadActions.create(roomId, parentMessageId, markdown, options)),
   update: (threadId: number, body: UpdateThread): Promise<void> =>
     runAction(threadActions.update(threadId, body)),
-  /** Deletes the thread (a moderator's; a board post's "Delete post"). */
   remove: (threadId: number): Promise<void> => runAction(threadActions.remove(threadId)),
   follow: (threadId: number, involvement: ThreadInvolvement | null): Promise<void> =>
     runAction(threadActions.follow(threadId, involvement)),
@@ -426,47 +404,6 @@ const ledger = {
 export function isScheduledDropped(error: Error): boolean {
   return error instanceof ActionError && error.tag === "ScheduledDropped";
 }
-
-/**
- * Whether a work URL from the server (a link, the run) is safe in an `href`: `https://` or
- * site-relative. The decoder drops the rest already; components check again.
- */
-export { isSafeWorkHref } from "../lib/work-href.ts";
-
-/** Work tracking (S4). Loads and refreshes never reject; writes reject on failure. */
-const work = {
-  update: (threadId: number, body: UpdateWork): Promise<void> =>
-    runAction(boardActions.update(threadId, body)),
-  handoff: (threadId: number, body: CreateWorkHandoff): Promise<void> =>
-    runAction(boardActions.handoff(threadId, body)),
-  /** The events a post can link to: the pages that hold the first `rows`, and one at least. */
-  linkForm: (threadId: number, rows: number): Promise<WorkLinkForm> =>
-    runAction(workActions.linkForm(threadId, rows)),
-  moreLinkEvents: (threadId: number, before: string): Promise<WorkLinkForm> =>
-    runAction(workActions.moreLinkEvents(threadId, before)),
-  addLink: (threadId: number, input: CreateWorkLink): Promise<ThreadDetail> =>
-    runAction(workActions.addLink(threadId, input)),
-  removeLink: (threadId: number, linkId: number): Promise<ThreadDetail> =>
-    runAction(workActions.removeLink(threadId, linkId)),
-  /** Loads (or reloads) a filter of the work list. */
-  loadList: (filter: WorkFilter): Promise<void> => runAction(workActions.loadList(filter)),
-  /** Loads the next page of a filter of the work list. */
-  loadMore: (filter: WorkFilter): Promise<void> => runAction(workActions.loadMore(filter)),
-  /** Refetches a thread's detail after live work facts moved past the pane's. */
-  refresh: (threadId: number): Promise<void> => runAction(workActions.refresh(threadId)),
-  /** Moves, starts (on an untracked thread) or stops (`null`) tracking; optimistic. */
-  setStatus: (threadId: number, status: WorkStatus | null): Promise<ThreadDetail> =>
-    runAction(workActions.setStatus(threadId, status)),
-  /** Assigns (or, with `null`, unassigns) the owner; optimistic. */
-  assign: (threadId: number, ownerId: number | null): Promise<ThreadDetail> =>
-    runAction(workActions.assign(threadId, ownerId)),
-  /** Records the result, or clears it (`null`). */
-  saveResult: (threadId: number, markdown: string | null): Promise<ThreadDetail> =>
-    runAction(workActions.saveResult(threadId, markdown)),
-  /** Hands the work to an agent from `handoffReceivers`. */
-  handOff: (threadId: number, body: CreateWorkHandoff): Promise<ThreadDetail> =>
-    runAction(workActions.handOff(threadId, body)),
-};
 
 /**
  * Global search (S3). Loads land in the search store (errors too) and never reject; writes to
@@ -820,34 +757,6 @@ export function onWelcomeStale(listener: () => void): () => void {
 export const actions = {
   chatSounds: { listen: listenForChatSounds, play: playChatSound },
   messageChimes: { follow: followMessageChimes, view: holdChimeView },
-  boards: {
-    automations: (roomId: number): Promise<BoardAutomations> =>
-      runAction(boardActions.automations(roomId)),
-    addTagRule: (roomId: number, input: CreateBoardTagRule): Promise<BoardAutomations> =>
-      runAction(boardActions.addTagRule(roomId, input)),
-    removeTagRule: (roomId: number, ruleId: number): Promise<BoardAutomations> =>
-      runAction(boardActions.removeTagRule(roomId, ruleId)),
-    saveSlaTimers: (roomId: number, input: UpdateBoardSlaTimers): Promise<BoardAutomations> =>
-      runAction(boardActions.saveSlaTimers(roomId, input)),
-    open: (roomId: number, query: BoardQuery): Promise<void> =>
-      runAction(boardActions.open(roomId, query)),
-    loadMore: (roomId: number): Promise<void> => runAction(boardActions.loadMore(roomId)),
-    postForm: (roomId: number): Promise<BoardPostForm> => runAction(boardActions.postForm(roomId)),
-    tagCatalog: (roomId: number): Promise<BoardTagCatalog> =>
-      runAction(boardActions.tagCatalog(roomId)),
-    createTag: (roomId: number, input: SaveBoardTag): Promise<BoardTagCatalog> =>
-      runAction(boardActions.createTag(roomId, input)),
-    updateTag: (roomId: number, tagId: number, input: SaveBoardTag): Promise<BoardTagCatalog> =>
-      runAction(boardActions.updateTag(roomId, tagId, input)),
-    deleteTag: (roomId: number, tagId: number): Promise<BoardTagCatalog> =>
-      runAction(boardActions.deleteTag(roomId, tagId)),
-    reorderTags: (roomId: number, tagIds: readonly number[]): Promise<BoardTagCatalog> =>
-      runAction(boardActions.reorderTags(roomId, tagIds)),
-    updateTagPolicy: (roomId: number, input: UpdateBoardTagPolicy): Promise<BoardTagCatalog> =>
-      runAction(boardActions.updateTagPolicy(roomId, input)),
-    createPost: (roomId: number, input: boardActions.BoardPostInput): Promise<ThreadDetail> =>
-      runAction(boardActions.createPost(roomId, input)),
-  },
   messages,
   drive: {
     preparePicker: async () => prepareGooglePicker(await runAction(drivePickerConfig())),
@@ -865,7 +774,6 @@ export const actions = {
   activity,
   saved,
   scheduled,
-  work,
   agents,
   approvals,
   ledger,
@@ -1032,5 +940,3 @@ export const actions = {
     };
   },
 };
-
-export type { BoardPostInput } from "./board-actions.ts";

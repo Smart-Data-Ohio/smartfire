@@ -1,5 +1,5 @@
 //! `MessagePayloadHelper`: request-specific JSON, never a shared fragment-cache value.
-use campfire_db::channel_thread::{ThreadVisibility, WorkReadFacts, WorkReadPermissions};
+use campfire_db::channel_thread::ThreadVisibility;
 use campfire_db::{ChannelThread, Message, MessagePin, SavedItem, Timestamp, User};
 use campfire_presentation::helpers::{AvatarIcon, IconSource};
 use campfire_presentation::messages::support::json_time;
@@ -339,77 +339,18 @@ fn user_with_icon(
         "avatar_url": format!("{base}{}", avatar_path(p.secrets, user)), "icon_name": icon, "icon_avatar_url": icon_url})
 }
 
-pub fn work_user(p: &Presenter<'_>, user: &User, base: &str, facts: &WorkReadFacts) -> Value {
-    let icon_url = user.icon_name.as_deref().and_then(|name| {
-        let icon = campfire_presentation::messages::reactions::static_icon(name);
-        match icon {
-            Some(icon @ AvatarIcon::Image { brand: true, .. }) => image_icon_url(icon),
-            _ if facts.custom_icon(name) => Some(format!("/icons/{name}")),
-            Some(AvatarIcon::Image { url, .. }) => Some(url),
-            _ => None,
-        }
-    });
-    user_with_icon(p, user, base, user.icon_name.as_deref(), icon_url)
-}
-
-struct ThreadPayloadFacts<'a> {
-    room: &'a campfire_db::Room,
-    member: Option<&'a campfire_db::ThreadMembership>,
-    creator: Value,
-    owner: Option<Value>,
-    owner_active: bool,
-    permissions: WorkReadPermissions,
-    message_count: i64,
-    member_count: i64,
-    now: Timestamp,
-}
-
-fn owner_user(mut value: Value, owner: &User) -> Value {
-    value["active"] = owner.is_active().into();
-    value["human"] = (!owner.is_bot()).into();
-    value["agent"] = owner.is_bot().into();
-    value
-}
-
-/// The thread and work indexes' JSON uses one association snapshot for the entire page. The serializer
-/// below is shared with ordinary thread reads so their response shapes stay identical.
 pub fn thread_rows(
     p: &Presenter<'_>,
     threads: &[ChannelThread],
     viewer: &User,
     base: &str,
 ) -> Result<Vec<Value>> {
-    let facts = ChannelThread::work_read_facts(p.conn, threads, viewer)?;
+    let p = p.preload_threads(threads, viewer.id)?;
     threads
         .iter()
-        .map(|thread| {
-            let creator = facts.user(thread.creator_id)?;
-            let owner = thread
-                .work_owner_id
-                .map(|id| -> Result<Value> {
-                    let owner = facts.user(id)?;
-                    Ok(owner_user(work_user(p, owner, base, &facts), owner))
-                })
-                .transpose()?;
-            Ok(thread_with_facts(
-                thread,
-                base,
-                ThreadPayloadFacts {
-                    room: facts.room(thread)?,
-                    member: facts.membership(thread),
-                    creator: work_user(p, creator, base, &facts),
-                    owner,
-                    owner_active: facts.owner_active(thread),
-                    permissions: facts.permissions(thread)?,
-                    message_count: facts.message_count(thread),
-                    member_count: facts.member_count(thread),
-                    now: Timestamp::from_jiff(p.now),
-                },
-            ))
-        })
+        .map(|t| thread(&p, t, viewer, base))
         .collect()
 }
-
 pub fn thread(
     p: &Presenter<'_>,
     thread: &ChannelThread,
@@ -424,37 +365,6 @@ pub fn thread(
     let room = payload_room(p, thread.room_id)?;
     let settings = thread.settings_manageable_in_room(&room, viewer);
     let lifecycle = thread.manageable_in_room(&room, viewer);
-    let viewer_member = match facts {
-        Some(d) => d.room_members.contains(&(room.id, viewer.id)),
-        None => {
-            campfire_db::Membership::find_by_room_and_user(p.conn, room.id, viewer.id)?.is_some()
-        }
-    };
-    let work_assignment = thread.work_assignment_manageable_in_room(&room, viewer, viewer_member);
-    let work_manageable = thread.work_manageable_in_room(&room, viewer, viewer_member);
-    let owner = thread.work_owner_id.map(|id| p.user(id)).transpose()?;
-    let owner_active = match &owner {
-        Some(owner) if owner.is_active() => {
-            let member = match facts {
-                Some(d) => d.room_members.contains(&(room.id, owner.id)),
-                None => campfire_db::Membership::find_by_room_and_user(p.conn, room.id, owner.id)?
-                    .is_some(),
-            };
-            member
-                && if owner.is_bot() {
-                    match facts {
-                        Some(d) => d.posting.contains(&(owner.id, room.id)),
-                        None => agent_may_post(p, owner.id, &room)?,
-                    }
-                } else {
-                    true
-                }
-        }
-        _ => false,
-    };
-    let owner = owner
-        .map(|owner| user(p, &owner, base).map(|value| owner_user(value, &owner)))
-        .transpose()?;
     let member_count = match facts {
         Some(data) => data.member_counts.get(&thread.id).copied().unwrap_or(0),
         None => p.conn.query_row(
@@ -467,177 +377,22 @@ pub fn thread(
         Some(data) => data.message_counts.get(&thread.id).copied().unwrap_or(0),
         None => thread.message_count(p.conn)?,
     };
-    Ok(thread_with_facts(
-        thread,
-        base,
-        ThreadPayloadFacts {
-            room: &room,
-            member: member.as_ref(),
-            creator: user(p, &p.user(thread.creator_id)?, base)?,
-            owner,
-            owner_active,
-            permissions: WorkReadPermissions {
-                settings,
-                lifecycle,
-                assignment: work_assignment,
-                manageable: work_manageable,
-            },
-            message_count,
-            member_count,
-            now: Timestamp::from_jiff(p.now),
-        },
-    ))
-}
-
-fn thread_with_facts(thread: &ChannelThread, base: &str, facts: ThreadPayloadFacts<'_>) -> Value {
-    let ThreadPayloadFacts {
-        room,
-        member,
-        creator,
-        owner,
-        owner_active,
-        permissions,
-        message_count,
-        member_count,
-        now,
-    } = facts;
-    let WorkReadPermissions {
-        settings,
-        lifecycle,
-        assignment: work_assignment,
-        manageable: work_manageable,
-    } = permissions;
-    json!({
-        "id": thread.id, "name": thread.name, "status": thread.status_in_room(room, now).name(),
-        "room_id": thread.room_id, "parent_message_id": thread.parent_message_id,
-        "last_activity_at": json_time(thread.last_activity_at.jiff()),
-        "closed_at": thread.closed_at.map(|time| json_time(time.jiff())), "locked_at": thread.locked_at.map(|time| json_time(time.jiff())),
-        "auto_archive_after_minutes": thread.auto_archive_after_minutes, "work": thread.work(), "work_status": thread.work_status,
-        "work_owner_id": thread.work_owner_id, "work_owner": owner, "work_owner_active": owner_active,
-        "work_history": Value::Null, "work_owner_options": Value::Null,
-        "joined": member.is_some(), "unread": member.as_ref().map(|member| member.unread()),
-        "involvement": member.as_ref().map(|member| member.involvement.name()),
-        "message_count": message_count, "member_count": member_count,
-        "creator": creator, "url": format!("{base}/rooms/{}/threads/{}", thread.room_id, thread.id),
-        "permalink_url": format!("{base}/rooms/{}?thread={}", thread.room_id, thread.id),
-        "permissions": {"can_rename": settings, "can_close": settings, "can_reopen": if thread.locked_at.is_some() {lifecycle} else {member.is_some()},
-            "can_lock": lifecycle, "can_unlock": lifecycle, "can_delete": lifecycle, "can_convert_work": !thread.work() && work_assignment,
-            "can_manage_work": thread.work() && work_manageable, "can_update_work_status": thread.work() && work_manageable,
-            "can_assign_work": thread.work() && work_assignment, "can_remove_work": thread.work() && work_assignment && !room.board()}
-    })
-}
-
-/// ChannelThreadsController#show asks for these two additional read-only facts. Keep the
-/// ordinary thread/message payload entry points unchanged for the other feature workers.
-pub fn thread_details(
-    p: &Presenter<'_>,
-    record: &ChannelThread,
-    viewer: &User,
-    base: &str,
-) -> Result<Value> {
-    let mut value = thread(p, record, viewer, base)?;
-    let room = record.room(p.conn)?;
-    let (humans, agents) = ChannelThread::work_owner_candidates_for(p.conn, room.id)?;
-    let candidate_ids = humans
-        .iter()
-        .chain(&agents)
-        .map(|user| user.id)
-        .collect::<Vec<_>>();
-    let icons = p
-        .conn
-        .prepare("SELECT id,icon_name FROM users WHERE id IN (SELECT value FROM json_each(?))")?
-        .query_map([serde_json::json!(candidate_ids).to_string()], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
-        })?
-        .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
-    let profiles = campfire_db::Agent::for_users(
-        p.conn,
-        &agents.iter().map(|user| user.id).collect::<Vec<_>>(),
-    )?
-    .into_iter()
-    .map(|agent| (agent.user_id, agent))
-    .collect::<std::collections::HashMap<_, _>>();
-    let choices = humans
-        .into_iter()
-        .chain(agents)
-        .map(|owner| -> Result<Value> {
-            let icon = icons.get(&owner.id).and_then(|name| name.as_deref());
-            let icon_url = icon
-                .and_then(|name| p.resolve_avatar_icon(name))
-                .and_then(image_icon_url);
-            let mut entry = user_with_icon(p, &owner, base, icon, icon_url);
-            entry["active"] = true.into();
-            entry["human"] = (!owner.is_bot()).into();
-            entry["agent"] = owner.is_bot().into();
-            if owner.is_bot() {
-                let agent = profiles
-                    .get(&owner.id)
-                    .ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
-                entry["provider"] = json!(&agent.provider);
-                entry["description"] = json!(&agent.description);
-                entry
-                    .as_object_mut()
-                    .expect("user payload")
-                    .retain(|_, value| !value.is_null());
-            }
-            Ok(entry)
-        })
-        .collect::<Result<Vec<Value>>>()?;
-    value["work_owner_options"] = choices.into();
-    let mut query = p.conn.prepare("SELECT id, event_type, created_at, actor_id, from_status, to_status, from_owner_id, from_owner_name, to_owner_id, to_owner_name, metadata FROM work_thread_events WHERE channel_thread_id = ? ORDER BY created_at DESC, id DESC")?;
-    let events = query
-        .query_map([record.id], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Timestamp>(2)?,
-                row.get::<_, Option<i64>>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, Option<i64>>(6)?,
-                row.get::<_, Option<String>>(7)?,
-                row.get::<_, Option<i64>>(8)?,
-                row.get::<_, Option<String>>(9)?,
-                row.get::<_, Option<String>>(10)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let history = events.into_iter().map(|(id, kind, time, actor, before, after, from_id, from_name, to_id, to_name, metadata)| {
-        let mut event = json!({"id": id, "event_type": kind, "created_at": json_time(time.jiff()),
-            "actor": actor.map(|id| p.user(id).and_then(|user_record| user(p, &user_record, base))).transpose()?,
-            "before": {"status": before, "owner": owner_state(from_id, from_name)},
-            "after": {"status": after, "owner": owner_state(to_id, to_name)}});
-        event.as_object_mut().expect("event payload").retain(|_, value| !value.is_null());
-        if let Some(note) = metadata.as_deref().and_then(|text| serde_json::from_str::<Value>(text).ok())
-            .and_then(|value| value["note"].as_str().filter(|note| !note.trim().is_empty()).map(str::to_string)) {
-            event["note"] = note.into();
-        }
-        Ok(event)
-    }).collect::<Result<Vec<Value>>>()?;
-    value["work_history"] = history.into();
-    Ok(value)
-}
-
-pub fn owner_state(id: Option<i64>, name: Option<String>) -> Value {
-    if id.is_none() && name.as_deref().is_none_or(str::is_empty) {
-        return Value::Null;
-    }
-    let mut owner = json!({"id": id, "name": name});
-    owner
-        .as_object_mut()
-        .expect("owner state")
-        .retain(|_, value| !value.is_null());
-    owner
-}
-
-fn agent_may_post(p: &Presenter<'_>, user: i64, room: &campfire_db::Room) -> Result<bool> {
-    if room.deleted_at.is_some() {
-        return Ok(false);
-    }
-    let Some(agent) = campfire_db::Agent::for_user(p.conn, user)? else {
-        return Ok(false);
-    };
-    Ok(agent.active(p.conn)? && agent.can(p.conn, "post_messages", Some(room.id))?)
+    let creator = user(p, &p.user(thread.creator_id)?, base)?;
+    let now = Timestamp::from_jiff(p.now);
+    Ok(json!({
+            "id": thread.id, "name": thread.name, "status": thread.status(now).name(),
+            "room_id": thread.room_id, "parent_message_id": thread.parent_message_id,
+            "last_activity_at": json_time(thread.last_activity_at.jiff()),
+            "closed_at": thread.closed_at.map(|time| json_time(time.jiff())), "locked_at": thread.locked_at.map(|time| json_time(time.jiff())),
+    "auto_archive_after_minutes":thread.auto_archive_after_minutes,
+            "joined": member.is_some(), "unread": member.as_ref().map(|member| member.unread()),
+            "involvement": member.as_ref().map(|member| member.involvement.name()),
+            "message_count": message_count, "member_count": member_count,
+            "creator": creator, "url": format!("{base}/rooms/{}/threads/{}", thread.room_id, thread.id),
+            "permalink_url": format!("{base}/rooms/{}?thread={}", thread.room_id, thread.id),
+            "permissions": {"can_rename": settings, "can_close": settings, "can_reopen": if thread.locked_at.is_some() {lifecycle} else {member.is_some()},
+    "can_lock":lifecycle,"can_unlock":lifecycle,"can_delete":lifecycle}
+    }))
 }
 
 pub fn renderable_embeds(p: &Presenter<'_>, message: &Message) -> Result<bool> {

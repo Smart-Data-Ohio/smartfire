@@ -110,7 +110,6 @@ describe("reconcileMessage", () => {
     const step = (id: number, updated: number, status: AgentStep["status"]): AgentStep => ({
       id,
       messageId: held.id,
-      threadId: null,
       name: `Step ${id}`,
       status,
       inputSummary: null,

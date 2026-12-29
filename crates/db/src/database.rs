@@ -499,13 +499,6 @@ impl<'c> Tx<'c> {
         }
     }
 
-    pub(crate) fn has_settled_broadcast<B: crate::Broadcast>(&self, broadcast: &B) -> bool {
-        let event = Event::broadcast(broadcast);
-        self.after_commit.iter().any(|pending| {
-            matches!(pending, AfterCommit::SettledBroadcast(existing) if existing == &event)
-        }) || self.settled_broadcasts.borrow().contains(&event)
-    }
-
     fn collect_settled_broadcast(&self, event: Event) {
         let mut broadcasts = self.settled_broadcasts.borrow_mut();
         if !broadcasts.contains(&event) {
@@ -566,10 +559,6 @@ impl<'c> Tx<'c> {
         } else {
             self.after_commit(hook);
         }
-    }
-
-    pub(crate) fn has_commit_record(&self, key: &'static str, id: i64) -> bool {
-        self.after_commit.iter().any(|pending| matches!(pending, AfterCommit::RecordHook {key: previous, id: previous_id, ..} if *previous == key && *previous_id == id))
     }
 
     /// Queues database work to run after commit, in its own implicit transaction.
@@ -1616,6 +1605,18 @@ impl Drop for Checkout<'_> {
 mod tests {
     use super::*;
 
+    #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+    struct TestChange {
+        thread_id: i64,
+    }
+    impl crate::Broadcast for TestChange {
+        const KIND: &'static str = "test.change";
+    }
+    impl TestChange {
+        fn emit(tx: &mut Tx<'_>, thread_id: i64) {
+            tx.broadcast_after_commit_settled_once(&Self { thread_id });
+        }
+    }
     #[derive(Default)]
     struct SettledSnapshotSink {
         events: Mutex<Vec<(Event, Option<i64>)>>,
@@ -1632,19 +1633,17 @@ mod tests {
                 "broadcasts observe committed state"
             );
             let value = match &event {
-                Event::Broadcast(request) => request
-                    .decode::<crate::models::channel_thread::ThreadWorkChange>()
-                    .map(|change| {
-                        let change = change.unwrap();
-                        after
-                            .conn()
-                            .query_row(
-                                "SELECT value FROM state WHERE id=?",
-                                [change.thread_id],
-                                |r| r.get::<_, i64>(0),
-                            )
-                            .unwrap()
-                    }),
+                Event::Broadcast(request) => request.decode::<TestChange>().map(|change| {
+                    let change = change.unwrap();
+                    after
+                        .conn()
+                        .query_row(
+                            "SELECT value FROM state WHERE id=?",
+                            [change.thread_id],
+                            |r| r.get::<_, i64>(0),
+                        )
+                        .unwrap()
+                }),
                 _ => None,
             };
             self.events.lock().unwrap().push((event, value));
@@ -1653,8 +1652,6 @@ mod tests {
 
     #[test]
     fn settled_broadcasts_coalesce_nested_commits_after_all_hooks() {
-        use crate::models::channel_thread::ThreadWorkChange;
-
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE state(id INTEGER PRIMARY KEY,value INTEGER); INSERT INTO state VALUES(1,0),(2,0)").unwrap();
         let sink = Arc::new(SettledSnapshotSink::default());
@@ -1665,24 +1662,24 @@ mod tests {
         run_write(&conn, &env, |tx| {
             tx.conn()
                 .execute("UPDATE state SET value=1 WHERE id=1", [])?;
-            ThreadWorkChange::emit(tx, 1);
+            TestChange::emit(tx, 1);
             tx.emit_after_commit(Event::PurgeBlob { blob_id: 11 });
             tx.after_commit_record_latest("tag_assignment", 1, |after| {
                 after.write_after_commit(|tx| {
                     tx.conn().execute("UPDATE state SET value=2", [])?;
-                    ThreadWorkChange::emit(tx, 1);
-                    ThreadWorkChange::emit(tx, 2);
-                    ThreadWorkChange::emit(tx, 2);
+                    TestChange::emit(tx, 1);
+                    TestChange::emit(tx, 2);
+                    TestChange::emit(tx, 2);
                     tx.emit_after_commit(Event::PurgeBlob { blob_id: 12 });
                     tx.after_commit(|after| {
                         after.write_after_commit(|tx| {
                             tx.conn()
                                 .execute("UPDATE state SET value=3 WHERE id=1", [])?;
-                            ThreadWorkChange::emit(tx, 1);
+                            TestChange::emit(tx, 1);
                             Ok(())
                         })?;
                         // Opted-in broadcasts emitted directly after commit share the scope.
-                        ThreadWorkChange::emit(after, 2);
+                        TestChange::emit(after, 2);
                         Ok(())
                     });
                     Ok(())
@@ -1698,22 +1695,14 @@ mod tests {
                 (Event::PurgeBlob { blob_id: 11 }, None),
                 (Event::PurgeBlob { blob_id: 12 }, None),
                 (Event::PurgeBlob { blob_id: 13 }, None),
-                (
-                    Event::broadcast(&ThreadWorkChange { thread_id: 1 }),
-                    Some(3)
-                ),
-                (
-                    Event::broadcast(&ThreadWorkChange { thread_id: 2 }),
-                    Some(2)
-                ),
+                (Event::broadcast(&TestChange { thread_id: 1 }), Some(3)),
+                (Event::broadcast(&TestChange { thread_id: 2 }), Some(2)),
             ]
         );
     }
 
     #[test]
     fn settled_broadcasts_follow_savepoint_and_transaction_rollbacks() {
-        use crate::models::channel_thread::ThreadWorkChange;
-
         let conn = Connection::open_in_memory().unwrap();
         let sink = crate::events::RecordingSink::new();
         let env = Env {
@@ -1721,15 +1710,15 @@ mod tests {
             ..Env::default()
         };
         run_write(&conn, &env, |tx| {
-            ThreadWorkChange::emit(tx, 1);
+            TestChange::emit(tx, 1);
             let rolled_back = tx.savepoint(|tx| -> Result<()> {
-                ThreadWorkChange::emit(tx, 2);
+                TestChange::emit(tx, 2);
                 Err(Error::Other("savepoint rollback".into()))
             });
             assert!(rolled_back.is_err());
             tx.after_commit(|after| {
                 let rolled_back = after.write_after_commit(|tx| -> Result<()> {
-                    ThreadWorkChange::emit(tx, 3);
+                    TestChange::emit(tx, 3);
                     Err(Error::Other("nested transaction rollback".into()))
                 });
                 assert!(rolled_back.is_err());
@@ -1740,10 +1729,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             sink.take(),
-            [Event::broadcast(&ThreadWorkChange { thread_id: 1 })]
+            [Event::broadcast(&TestChange { thread_id: 1 })]
         );
         let rolled_back = run_write(&conn, &env, |tx| -> Result<()> {
-            ThreadWorkChange::emit(tx, 4);
+            TestChange::emit(tx, 4);
             Err(Error::Other("outer transaction rollback".into()))
         });
         assert!(rolled_back.is_err());
@@ -1752,8 +1741,6 @@ mod tests {
 
     #[test]
     fn settled_broadcasts_survive_later_callback_errors() {
-        use crate::models::channel_thread::ThreadWorkChange;
-
         let conn = Connection::open_in_memory().unwrap();
         let sink = crate::events::RecordingSink::new();
         let env = Env {
@@ -1761,11 +1748,11 @@ mod tests {
             ..Env::default()
         };
         let result = run_write(&conn, &env, |tx| {
-            ThreadWorkChange::emit(tx, 1);
+            TestChange::emit(tx, 1);
             tx.after_commit(|after| {
                 let result = after.write_after_commit(|tx| {
-                    ThreadWorkChange::emit(tx, 1);
-                    ThreadWorkChange::emit(tx, 2);
+                    TestChange::emit(tx, 1);
+                    TestChange::emit(tx, 2);
                     tx.after_commit(|_| Err(Error::Other("nested callback failure".into())));
                     Ok(())
                 });
@@ -1778,16 +1765,14 @@ mod tests {
         assert_eq!(
             sink.events(),
             [
-                Event::broadcast(&ThreadWorkChange { thread_id: 1 }),
-                Event::broadcast(&ThreadWorkChange { thread_id: 2 }),
+                Event::broadcast(&TestChange { thread_id: 1 }),
+                Event::broadcast(&TestChange { thread_id: 2 }),
             ]
         );
     }
 
     #[test]
     fn settled_broadcasts_survive_panicking_followup_and_writer_recovers() {
-        use crate::models::channel_thread::ThreadWorkChange;
-
         let dir = tempfile::tempdir().unwrap();
         let sink = Arc::new(SettledSnapshotSink::default());
         let db = Database::open(
@@ -1807,19 +1792,19 @@ mod tests {
         let result = db.write_blocking(|tx| {
             tx.conn()
                 .execute("UPDATE state SET value=1 WHERE id=1", [])?;
-            ThreadWorkChange::emit(tx, 1);
+            TestChange::emit(tx, 1);
             tx.after_commit(|after| {
                 after.write_after_commit(|tx| {
                     tx.conn()
                         .execute("UPDATE state SET value=2 WHERE id=2", [])?;
-                    ThreadWorkChange::emit(tx, 2);
+                    TestChange::emit(tx, 2);
                     tx.after_commit(|after| {
                         after.write_after_commit(|tx| -> Result<()> {
                             tx.conn()
                                 .execute("UPDATE state SET value=3 WHERE id=1", [])?;
                             tx.conn()
                                 .execute("UPDATE state SET value=3 WHERE id=3", [])?;
-                            ThreadWorkChange::emit(tx, 3);
+                            TestChange::emit(tx, 3);
                             panic!("injected follow-up transaction panic");
                         })
                     });
@@ -1832,14 +1817,8 @@ mod tests {
         assert_eq!(
             *sink.events.lock().unwrap(),
             [
-                (
-                    Event::broadcast(&ThreadWorkChange { thread_id: 1 }),
-                    Some(1)
-                ),
-                (
-                    Event::broadcast(&ThreadWorkChange { thread_id: 2 }),
-                    Some(2)
-                ),
+                (Event::broadcast(&TestChange { thread_id: 1 }), Some(1)),
+                (Event::broadcast(&TestChange { thread_id: 2 }), Some(2)),
             ]
         );
         assert_eq!(
@@ -1856,23 +1835,18 @@ mod tests {
         db.write_blocking(|tx| {
             tx.conn()
                 .execute("UPDATE state SET value=4 WHERE id=3", [])?;
-            ThreadWorkChange::emit(tx, 3);
+            TestChange::emit(tx, 3);
             Ok(())
         })
         .unwrap();
         assert_eq!(
             sink.events.lock().unwrap().last(),
-            Some(&(
-                Event::broadcast(&ThreadWorkChange { thread_id: 3 }),
-                Some(4)
-            ))
+            Some(&(Event::broadcast(&TestChange { thread_id: 3 }), Some(4)))
         );
     }
 
     #[test]
     fn settled_broadcast_flush_preserves_callback_panic_when_sink_panics() {
-        use crate::models::channel_thread::ThreadWorkChange;
-
         struct PanickingSink {
             emitted: std::sync::atomic::AtomicBool,
         }
@@ -1893,7 +1867,7 @@ mod tests {
         };
         let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             run_write(&conn, &env, |tx| {
-                ThreadWorkChange::emit(tx, 1);
+                TestChange::emit(tx, 1);
                 tx.after_commit(|_| panic!("injected callback panic"));
                 Ok(())
             })

@@ -152,29 +152,11 @@ async fn ws11_live_repository_adapter_matches_rails_allow_denial_disconnect_and_
                 access
             } else {
                 app.agent_repositories
-                    .resolve_threads(&app.db, agent, vec![thread, thread])
+                    .resolve_messages(&app.db, agent, vec![thread, thread])
                     .await
                     .unwrap()
             };
             decisions.push(access.contains(&(DAVID, "mixed".into(), "repo".into())));
-            let accessible = app
-                .db
-                .read(move |c| {
-                    Ok(campfire_db::models::agent_payloads::work_payload(
-                        c,
-                        &campfire_db::ChannelThread::find(c, thread)?,
-                        Some(DAVID),
-                        &access,
-                    )?["links"]
-                        .clone())
-                })
-                .await
-                .unwrap();
-            assert_eq!(
-                accessible,
-                oracle()["cases"][status.to_string()]["links"],
-                "Rails private/unknown redaction and public details"
-            );
         }
         let reason = app
             .db
@@ -194,11 +176,7 @@ async fn ws11_live_repository_adapter_matches_rails_allow_denial_disconnect_and_
             .collect::<Vec<_>>();
         assert_eq!(
             json!({"decisions":decisions,"paths":paths,"disconnected_reason":reason}),
-            {
-                let mut expected = oracle()["cases"][status.to_string()].clone();
-                expected.as_object_mut().unwrap().remove("links");
-                expected
-            }
+            oracle()["cases"][status.to_string()]
         );
         assert_eq!(
             app.db

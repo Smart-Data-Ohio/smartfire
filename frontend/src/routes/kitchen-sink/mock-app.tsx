@@ -67,9 +67,6 @@ function Rail() {
       <RailItem label="Activity" unread>
         <Icon name="bell" size={20} />
       </RailItem>
-      <RailItem label="Boards">
-        <Icon name="boards" size={20} />
-      </RailItem>
       <span className="mock-rail-divider" aria-hidden="true" />
       <RailItem label="Smart Data Labs" unread count={5}>
         <span className="mock-workspace-tile">SD</span>

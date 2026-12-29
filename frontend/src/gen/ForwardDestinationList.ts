@@ -3,7 +3,7 @@ import type { ForwardDestination } from "./ForwardDestination";
 
 /**
  * `GET /api/v1/forward_destinations`: where the viewer may forward to
- * (`message_forwards#destinations`): their rooms except boards, sorted by name, each with its
+ * (`message_forwards#destinations`): their rooms, sorted by name, each with its
  * most recently active threads (up to 50; fewer for someone in more than 40 rooms). Locked
  * threads are left out.
  *

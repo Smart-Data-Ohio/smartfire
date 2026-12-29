@@ -1,8 +1,6 @@
 /**
  * Global search (S3): `GET /search` over the seeded messages with the server's operator parser
  * (`SearchQuery::parse`), the sections above the hits, and the viewer's recent searches. The
- * board posts come from the live world; the non-board work statuses and event search fixtures
- * remain local to this module.
  */
 import type { ConversationName } from "../../src/gen/ConversationName.ts";
 import type { MessageDTO } from "../../src/gen/MessageDTO.ts";
@@ -14,7 +12,6 @@ import type { SearchOperator } from "../../src/gen/SearchOperator.ts";
 import type { SearchResults } from "../../src/gen/SearchResults.ts";
 import type { SearchSection } from "../../src/gen/SearchSection.ts";
 import type { SearchSectionRow } from "../../src/gen/SearchSectionRow.ts";
-import type { WorkStatus } from "../../src/gen/WorkStatus.ts";
 import { noContent, ok, validation } from "../http.ts";
 import { type Json, stringField } from "../json.ts";
 import { mentionsUser } from "../markdown.ts";
@@ -22,7 +19,6 @@ import { VIEWER_TIME_ZONE } from "../s2/composer.ts";
 import { type Route, route, type S2Context } from "../s2/context.ts";
 import { canAccessThread, visibleMessage } from "../s2/model.ts";
 import { filesOf } from "../s2/posting.ts";
-import { THREAD_IDS } from "../s2/seed.ts";
 import { zonedTime } from "../s2/when.ts";
 import { ROOM_IDS, type RoomRecord, timestamp, VIEWER_ID, type World } from "../seed.ts";
 import { messageText } from "./model.ts";
@@ -38,25 +34,11 @@ const SECTION_LIMIT = 10;
 
 /** The search-only seeds, for tests and screenshots. */
 export const SEARCH_SEED = {
-  /** The real seeded board, also listed in the sidebar. */
-  boardRoomId: 900,
-  boardRoomName: "Roadmap",
-  /** Who belongs to the board: its posts are found only for them. */
-  boardMemberIds: [VIEWER_ID, 2, 4, 6, 9],
-  /** Board posts on it (thread ids, clear of the world's). */
-  boardPostIds: { onboardingChecklist: 9001, launchWeek: 9002, pricingPage: 9003 },
   /** Events in seeded rooms. */
   eventIds: { onboardingReview: 9101, launchDryRun: 9102, launchParty: 9103 },
   /** The viewer's recent searches when the world is built, most recent first. */
   recents: ["launch checklist", "from:@maya has:file", "in:#engineering rate limiter"],
 } as const;
-
-/** Work statuses on the seeded (non-board) threads. */
-const WORK_STATUSES: ReadonlyMap<number, WorkStatus> = new Map([
-  [THREAD_IDS.generalActive, "in_progress"],
-  [THREAD_IDS.design, "planned"],
-  [THREAD_IDS.generalClosed, "done"],
-]);
 
 interface EventSeed {
   readonly id: number;
@@ -528,7 +510,6 @@ export function createSearch(ctx: S2Context): Search {
       return [];
 
     const { builtAt } = stateOf();
-    const world = ctx.world();
     const inRooms = parsed.filters.inRooms;
 
     const inRoom = (name: string | null, kind: RoomKind = "open") =>
@@ -539,57 +520,6 @@ export function createSearch(ctx: S2Context): Search {
       tokens.every((token) => fields.some((text) => containsFolded(text, token)));
 
     const rooms = new Map(searchedRooms().map((record) => [record.room.id, record]));
-
-    const onBoard =
-      world.rooms.get(SEARCH_SEED.boardRoomId)?.memberIds.includes(VIEWER_ID) ?? false;
-
-    const boardPosts: SearchSectionRow[] =
-      onBoard && inRoom(SEARCH_SEED.boardRoomName, "board")
-        ? [...world.threads.values()]
-            .filter((post) => post.roomId === SEARCH_SEED.boardRoomId)
-            .flatMap((post) =>
-              named(post.name)
-                ? [
-                    {
-                      id: post.id,
-                      roomId: SEARCH_SEED.boardRoomId,
-                      roomKind: "board",
-                      title: post.name,
-                      time: post.lastActivityAt,
-                      workStatus: post.work?.status ?? null,
-                      cancelled: false,
-                    },
-                  ]
-                : [],
-            )
-        : [];
-
-    const workThreads: SearchSectionRow[] = [...world.threads.values()].flatMap((thread) => {
-      const record = rooms.get(thread.roomId);
-      const workStatus = WORK_STATUSES.get(thread.id) ?? null;
-
-      if (
-        record === undefined ||
-        !canAccessThread(world, thread) ||
-        workStatus === null ||
-        record.room.kind === "board"
-      )
-        return [];
-
-      if (!inRoom(record.room.name, record.room.kind) || !named(thread.name)) return [];
-
-      return [
-        {
-          id: thread.id,
-          roomId: thread.roomId,
-          roomKind: record.room.kind,
-          title: thread.name,
-          time: thread.lastActivityAt,
-          workStatus,
-          cancelled: false,
-        },
-      ];
-    });
 
     const events: SearchSectionRow[] = EVENTS.flatMap((event) => {
       const record = rooms.get(event.roomId);
@@ -605,7 +535,6 @@ export function createSearch(ctx: S2Context): Search {
           roomKind: record.room.kind,
           title: event.title,
           time: timestamp(builtAt + event.hoursFromNow * 3_600_000),
-          workStatus: null,
           cancelled: event.cancelled,
         },
       ];
@@ -616,11 +545,7 @@ export function createSearch(ctx: S2Context): Search {
         .sort((a, b) => (a.time === b.time ? b.id - a.id : a.time < b.time ? 1 : -1))
         .slice(0, SECTION_LIMIT);
 
-    const sections: SearchSection[] = [
-      { kind: "board_posts", rows: sorted(boardPosts) },
-      { kind: "work_threads", rows: sorted(workThreads) },
-      { kind: "events", rows: sorted(events) },
-    ];
+    const sections: SearchSection[] = [{ kind: "events", rows: sorted(events) }];
 
     const channelIds = parsed.chips
       .filter((chip) => chip.operator === "in_id")
@@ -650,18 +575,13 @@ export function createSearch(ctx: S2Context): Search {
       if (names.has(key)) return;
 
       const record = world.rooms.get(roomId);
-      const board = roomId === SEARCH_SEED.boardRoomId;
-      const roomKind: RoomKind = board ? "board" : (record?.room.kind ?? "open");
+      const roomKind: RoomKind = record?.room.kind ?? "open";
 
       names.set(key, {
         roomId,
         threadId,
         roomKind,
-        roomName: board
-          ? SEARCH_SEED.boardRoomName
-          : record === undefined
-            ? "Unknown room"
-            : ctx.displayName(record),
+        roomName: record === undefined ? "Unknown room" : ctx.displayName(record),
         roomIconName: record?.room.iconName ?? null,
         threadName: threadId === null ? null : (world.threads.get(threadId)?.name ?? null),
       });

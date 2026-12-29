@@ -73,7 +73,7 @@ impl CalendarEvent {
             ),
             EventSection::Cancelled => ("cancelled_at IS NOT NULL".into(), false),
         };
-        page(conn, room_id, now, &predicate, ascending, cursor, None)
+        page(conn, room_id, now, &predicate, ascending, cursor)
     }
 
     pub fn totals_for_room(conn: &Connection, room_id: i64, now: Timestamp) -> Result<EventTotals> {
@@ -107,28 +107,6 @@ impl CalendarEvent {
         .into_iter()
         .collect())
     }
-
-    /// Upcoming events of the room that the thread doesn't link to yet, soonest first.
-    pub fn work_link_candidates(
-        conn: &Connection,
-        room_id: i64,
-        thread_id: i64,
-        now: Timestamp,
-        cursor: Option<EventCursor>,
-    ) -> Result<EventPage> {
-        let predicate = format!(
-            "{UPCOMING} AND id NOT IN (SELECT event_id FROM work_thread_links WHERE channel_thread_id=?5 AND event_id IS NOT NULL)"
-        );
-        page(
-            conn,
-            room_id,
-            now,
-            &predicate,
-            true,
-            cursor,
-            Some(thread_id),
-        )
-    }
 }
 
 fn page(
@@ -138,7 +116,6 @@ fn page(
     predicate: &str,
     ascending: bool,
     cursor: Option<EventCursor>,
-    thread_id: Option<i64>,
 ) -> Result<EventPage> {
     let (order, past) = if ascending {
         ("ASC", ">")
@@ -154,9 +131,9 @@ fn page(
     Ok(EventPage::new(query_all(
         conn,
         &format!(
-            "SELECT {LISTED_COLUMNS} FROM events WHERE room_id=?1 AND starts_at{past}=?3 AND (starts_at{past}?3 OR id{past}?4) AND {predicate} ORDER BY starts_at {order},id {order} LIMIT ?6"
+            "SELECT {LISTED_COLUMNS} FROM events WHERE room_id=?1 AND starts_at{past}=?3 AND (starts_at{past}?3 OR id{past}?4) AND {predicate} ORDER BY starts_at {order},id {order} LIMIT ?5"
         ),
-        params![room_id, now, at, id, thread_id, EVENTS_PER_PAGE + 1],
+        params![room_id, now, at, id, EVENTS_PER_PAGE + 1],
         CalendarEvent::from_row,
     )?))
 }

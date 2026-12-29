@@ -1165,214 +1165,6 @@
       }
     },
     {
-      "name": "posts_not_board",
-      "method": "get",
-      "path": "/rooms/486777696/agents/posts",
-      "body": null,
-      "setup": {},
-      "status": 422,
-      "response": {
-        "error": "Room is not a board"
-      },
-      "response_body": "{\"error\":\"Room is not a board\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "posts_grant",
-      "method": "get",
-      "path": "/rooms/486777696/agents/posts",
-      "body": null,
-      "setup": {
-        "grant": "post_messages"
-      },
-      "status": 403,
-      "response": {
-        "error": "Forbidden: agent lacks read_messages capability"
-      },
-      "response_body": "{\"error\":\"Forbidden: agent lacks read_messages capability\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "posts_create_grant",
-      "method": "post",
-      "path": "/rooms/486777696/agents/posts",
-      "body": "{\"title\":\"Hi\"}",
-      "setup": {},
-      "status": 403,
-      "response": {
-        "error": "Forbidden: agent lacks manage_threads capability"
-      },
-      "response_body": "{\"error\":\"Forbidden: agent lacks manage_threads capability\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "posts_create_not_board",
-      "method": "post",
-      "path": "/rooms/486777696/agents/posts",
-      "body": "{\"title\":\"Hi\"}",
-      "setup": {
-        "grant": [
-          "post_messages",
-          "manage_threads"
-        ]
-      },
-      "status": 422,
-      "response": {
-        "error": "Room is not a board"
-      },
-      "response_body": "{\"error\":\"Room is not a board\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "work_missing",
-      "method": "get",
-      "path": "/agents/work/0",
-      "body": null,
-      "setup": {},
-      "status": 404,
-      "response": null,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "application/json",
-        "Cache-Control": "no-store",
-        "Pragma": "no-cache",
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "work_update_missing",
-      "method": "patch",
-      "path": "/agents/work/0",
-      "body": "{}",
-      "setup": {},
-      "status": 404,
-      "response": null,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "application/json",
-        "Cache-Control": "no-store",
-        "Pragma": "no-cache",
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "work_result_missing",
-      "method": "put",
-      "path": "/agents/work/0/result",
-      "body": "{}",
-      "setup": {},
-      "status": 404,
-      "response": null,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "application/json",
-        "Cache-Control": "no-store",
-        "Pragma": "no-cache",
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "work_handoff_missing",
-      "method": "post",
-      "path": "/agents/work/0/handoff",
-      "body": "{}",
-      "setup": {},
-      "status": 404,
-      "response": null,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "application/json",
-        "Cache-Control": "no-store",
-        "Pragma": "no-cache",
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "work_manage_grant",
-      "method": "patch",
-      "path": "/agents/work/900200001",
-      "body": "{}",
-      "setup": {
-        "owned_work": true,
-        "grant": "read_messages"
-      },
-      "status": 403,
-      "response": {
-        "error": "Forbidden: agent lacks manage_threads capability"
-      },
-      "response_body": "{\"error\":\"Forbidden: agent lacks manage_threads capability\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Pragma": "no-cache",
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "work_result_required",
-      "method": "put",
-      "path": "/agents/work/900200001/result",
-      "body": "{}",
-      "setup": {
-        "owned_work": true,
-        "grant": [
-          "read_messages",
-          "manage_threads"
-        ]
-      },
-      "status": 422,
-      "response": {
-        "error": "Markdown can't be blank"
-      },
-      "response_body": "{\"error\":\"Markdown can't be blank\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Pragma": "no-cache",
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
       "name": "mcp_context_required",
       "method": "post",
       "path": "/agents/mcp",
@@ -2102,216 +1894,6 @@
         }
       },
       "response_body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Message not found\"}],\"structuredContent\":{\"error\":\"Message not found\",\"status\":\"not_found\"},\"isError\":true}}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Pragma": "no-cache",
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "mcp_posts_not_board",
-      "method": "post",
-      "path": "/agents/mcp",
-      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"list_board_posts\",\"arguments\":{\"room_id\":486777696}}}",
-      "setup": {},
-      "status": 200,
-      "response": {
-        "jsonrpc": "2.0",
-        "id": 7,
-        "result": {
-          "content": [
-            {
-              "type": "text",
-              "text": "Room is not a board"
-            }
-          ],
-          "structuredContent": {
-            "error": "Room is not a board",
-            "status": "unprocessable_entity"
-          },
-          "isError": true
-        }
-      },
-      "response_body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Room is not a board\"}],\"structuredContent\":{\"error\":\"Room is not a board\",\"status\":\"unprocessable_entity\"},\"isError\":true}}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Pragma": "no-cache",
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "mcp_posts_manage_grant",
-      "method": "post",
-      "path": "/agents/mcp",
-      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"create_board_post\",\"arguments\":{\"room_id\":486777696}}}",
-      "setup": {},
-      "status": 200,
-      "response": {
-        "jsonrpc": "2.0",
-        "id": 7,
-        "result": {
-          "content": [
-            {
-              "type": "text",
-              "text": "Forbidden: agent lacks manage_threads capability"
-            }
-          ],
-          "structuredContent": {
-            "error": "Forbidden: agent lacks manage_threads capability",
-            "status": "forbidden"
-          },
-          "isError": true
-        }
-      },
-      "response_body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Forbidden: agent lacks manage_threads capability\"}],\"structuredContent\":{\"error\":\"Forbidden: agent lacks manage_threads capability\",\"status\":\"forbidden\"},\"isError\":true}}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Pragma": "no-cache",
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "mcp_work_post_missing",
-      "method": "post",
-      "path": "/agents/mcp",
-      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"update_board_post\",\"arguments\":{\"post_id\":0}}}",
-      "setup": {},
-      "status": 200,
-      "response": {
-        "jsonrpc": "2.0",
-        "id": 7,
-        "result": {
-          "content": [
-            {
-              "type": "text",
-              "text": "Work not found"
-            }
-          ],
-          "structuredContent": {
-            "error": "Work not found",
-            "status": "not_found"
-          },
-          "isError": true
-        }
-      },
-      "response_body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Work not found\"}],\"structuredContent\":{\"error\":\"Work not found\",\"status\":\"not_found\"},\"isError\":true}}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Pragma": "no-cache",
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "mcp_work_missing",
-      "method": "post",
-      "path": "/agents/mcp",
-      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"update_work\",\"arguments\":{\"work_id\":0}}}",
-      "setup": {},
-      "status": 200,
-      "response": {
-        "jsonrpc": "2.0",
-        "id": 7,
-        "result": {
-          "content": [
-            {
-              "type": "text",
-              "text": "Work not found"
-            }
-          ],
-          "structuredContent": {
-            "error": "Work not found",
-            "status": "not_found"
-          },
-          "isError": true
-        }
-      },
-      "response_body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Work not found\"}],\"structuredContent\":{\"error\":\"Work not found\",\"status\":\"not_found\"},\"isError\":true}}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Pragma": "no-cache",
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "mcp_work_result_required",
-      "method": "post",
-      "path": "/agents/mcp",
-      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"set_result\",\"arguments\":{\"post_id\":900200001}}}",
-      "setup": {
-        "owned_work": true,
-        "grant": [
-          "read_messages",
-          "manage_threads"
-        ]
-      },
-      "status": 200,
-      "response": {
-        "jsonrpc": "2.0",
-        "id": 7,
-        "result": {
-          "content": [
-            {
-              "type": "text",
-              "text": "Markdown can't be blank"
-            }
-          ],
-          "structuredContent": {
-            "error": "Markdown can't be blank",
-            "status": "unprocessable_entity"
-          },
-          "isError": true
-        }
-      },
-      "response_body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Markdown can't be blank\"}],\"structuredContent\":{\"error\":\"Markdown can't be blank\",\"status\":\"unprocessable_entity\"},\"isError\":true}}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Pragma": "no-cache",
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "mcp_work_handoff_missing",
-      "method": "post",
-      "path": "/agents/mcp",
-      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"handoff_work\",\"arguments\":{\"work_id\":0,\"receiver_agent_id\":1,\"summary\":\"handoff\"}}}",
-      "setup": {},
-      "status": 200,
-      "response": {
-        "jsonrpc": "2.0",
-        "id": 7,
-        "result": {
-          "content": [
-            {
-              "type": "text",
-              "text": "Work not found"
-            }
-          ],
-          "structuredContent": {
-            "error": "Work not found",
-            "status": "not_found"
-          },
-          "isError": true
-        }
-      },
-      "response_body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Work not found\"}],\"structuredContent\":{\"error\":\"Work not found\",\"status\":\"not_found\"},\"isError\":true}}",
       "response_headers": {
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-store",
@@ -5037,303 +4619,6 @@
       }
     },
     {
-      "name": "matrix_rest_invalid_22",
-      "method": "get",
-      "path": "/rooms/486777696/agents/posts",
-      "body": null,
-      "setup": {
-        "invalid_token": true
-      },
-      "status": 401,
-      "response": null,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "text/html",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_session_22",
-      "method": "get",
-      "path": "/rooms/486777696/agents/posts",
-      "body": null,
-      "setup": {
-        "human_session": true
-      },
-      "status": 403,
-      "response": {
-        "error": "Forbidden: Bearer agent token required"
-      },
-      "response_body": "{\"error\":\"Forbidden: Bearer agent token required\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_invalid_23",
-      "method": "post",
-      "path": "/rooms/486777696/agents/posts",
-      "body": "{}",
-      "setup": {
-        "invalid_token": true
-      },
-      "status": 401,
-      "response": null,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "text/html",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_session_23",
-      "method": "post",
-      "path": "/rooms/486777696/agents/posts",
-      "body": "{}",
-      "setup": {
-        "human_session": true
-      },
-      "status": 403,
-      "response": {
-        "error": "Forbidden: Bearer agent token required"
-      },
-      "response_body": "{\"error\":\"Forbidden: Bearer agent token required\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_invalid_24",
-      "method": "get",
-      "path": "/agents/work",
-      "body": null,
-      "setup": {
-        "invalid_token": true
-      },
-      "status": 401,
-      "response": null,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "text/html",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_session_24",
-      "method": "get",
-      "path": "/agents/work",
-      "body": null,
-      "setup": {
-        "human_session": true
-      },
-      "status": 403,
-      "response": {
-        "error": "Forbidden: Bearer agent token required"
-      },
-      "response_body": "{\"error\":\"Forbidden: Bearer agent token required\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_invalid_25",
-      "method": "get",
-      "path": "/agents/work/0",
-      "body": null,
-      "setup": {
-        "invalid_token": true
-      },
-      "status": 401,
-      "response": null,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "text/html",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_session_25",
-      "method": "get",
-      "path": "/agents/work/0",
-      "body": null,
-      "setup": {
-        "human_session": true
-      },
-      "status": 403,
-      "response": {
-        "error": "Forbidden: Bearer agent token required"
-      },
-      "response_body": "{\"error\":\"Forbidden: Bearer agent token required\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_invalid_26",
-      "method": "patch",
-      "path": "/agents/work/0",
-      "body": "{}",
-      "setup": {
-        "invalid_token": true
-      },
-      "status": 401,
-      "response": null,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "text/html",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_session_26",
-      "method": "patch",
-      "path": "/agents/work/0",
-      "body": "{}",
-      "setup": {
-        "human_session": true
-      },
-      "status": 422,
-      "response": {
-        "status": 422,
-        "error": "Unprocessable Content"
-      },
-      "response_body": "{\"status\":422,\"error\":\"Unprocessable Content\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=UTF-8",
-        "Cache-Control": null,
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_invalid_27",
-      "method": "put",
-      "path": "/agents/work/0/result",
-      "body": "{}",
-      "setup": {
-        "invalid_token": true
-      },
-      "status": 401,
-      "response": null,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "text/html",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_session_27",
-      "method": "put",
-      "path": "/agents/work/0/result",
-      "body": "{}",
-      "setup": {
-        "human_session": true
-      },
-      "status": 422,
-      "response": {
-        "status": 422,
-        "error": "Unprocessable Content"
-      },
-      "response_body": "{\"status\":422,\"error\":\"Unprocessable Content\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=UTF-8",
-        "Cache-Control": null,
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_invalid_28",
-      "method": "post",
-      "path": "/agents/work/0/handoff",
-      "body": "{}",
-      "setup": {
-        "invalid_token": true
-      },
-      "status": 401,
-      "response": null,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "text/html",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_session_28",
-      "method": "post",
-      "path": "/agents/work/0/handoff",
-      "body": "{}",
-      "setup": {
-        "human_session": true
-      },
-      "status": 422,
-      "response": {
-        "status": 422,
-        "error": "Unprocessable Content"
-      },
-      "response_body": "{\"status\":422,\"error\":\"Unprocessable Content\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=UTF-8",
-        "Cache-Control": null,
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
       "name": "matrix_rest_invalid_29",
       "method": "get",
       "path": "/agents/fizzy/boards",
@@ -5597,7 +4882,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -5625,7 +4909,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -5653,7 +4936,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -5681,7 +4963,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -5709,7 +4990,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -5736,7 +5016,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ],
         "repeat": 120
@@ -5764,7 +5043,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ],
         "repeat": 60
@@ -5793,7 +5071,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -5821,7 +5098,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -5849,7 +5125,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -5877,7 +5152,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -5905,7 +5179,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -5933,7 +5206,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -5961,7 +5233,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -5989,7 +5260,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -6017,7 +5287,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -6045,63 +5314,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
-          "external_action"
-        ]
-      },
-      "status": 429,
-      "response": {
-        "error": "rate_limited"
-      },
-      "response_body": "{\"error\":\"rate_limited\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": "60",
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_rate_17",
-      "method": "post",
-      "path": "/rooms/486777696/agents/posts",
-      "body": "{}",
-      "setup": {
-        "repeat": 30,
-        "grant": [
-          "read_messages",
-          "post_messages",
-          "manage_threads",
-          "external_action"
-        ]
-      },
-      "status": 429,
-      "response": {
-        "error": "rate_limited"
-      },
-      "response_body": "{\"error\":\"rate_limited\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": "60",
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "matrix_rest_rate_18",
-      "method": "post",
-      "path": "/agents/work/0/handoff",
-      "body": "{}",
-      "setup": {
-        "repeat": 60,
-        "grant": [
-          "read_messages",
-          "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -6129,7 +5341,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -6157,7 +5368,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -6185,7 +5395,6 @@
         "grant": [
           "read_messages",
           "post_messages",
-          "manage_threads",
           "external_action"
         ]
       },
@@ -6282,42 +5491,6 @@
       "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"ack_events\",\"arguments\":{}}}",
       "setup": {
         "repeat": 120
-      },
-      "status": 200,
-      "response": {
-        "jsonrpc": "2.0",
-        "id": 7,
-        "result": {
-          "content": [
-            {
-              "type": "text",
-              "text": "rate_limited: retry after 60 seconds"
-            }
-          ],
-          "structuredContent": {
-            "error": "rate_limited",
-            "retry_after": 60
-          },
-          "isError": true
-        }
-      },
-      "response_body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"rate_limited: retry after 60 seconds\"}],\"structuredContent\":{\"error\":\"rate_limited\",\"retry_after\":60},\"isError\":true}}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Pragma": "no-cache",
-        "Retry-After": "60",
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "mcp_matrix_rate_create_board_post",
-      "method": "post",
-      "path": "/agents/mcp",
-      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"create_board_post\",\"arguments\":{}}}",
-      "setup": {
-        "repeat": 30
       },
       "status": 200,
       "response": {
@@ -7004,42 +6177,6 @@
       "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"get_poll\",\"arguments\":{}}}",
       "setup": {
         "repeat": 120
-      },
-      "status": 200,
-      "response": {
-        "jsonrpc": "2.0",
-        "id": 7,
-        "result": {
-          "content": [
-            {
-              "type": "text",
-              "text": "rate_limited: retry after 60 seconds"
-            }
-          ],
-          "structuredContent": {
-            "error": "rate_limited",
-            "retry_after": 60
-          },
-          "isError": true
-        }
-      },
-      "response_body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"rate_limited: retry after 60 seconds\"}],\"structuredContent\":{\"error\":\"rate_limited\",\"retry_after\":60},\"isError\":true}}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Pragma": "no-cache",
-        "Retry-After": "60",
-        "Location": null,
-        "X-Smartfire-Next-Since": null
-      }
-    },
-    {
-      "name": "mcp_matrix_rate_handoff_work",
-      "method": "post",
-      "path": "/agents/mcp",
-      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"handoff_work\",\"arguments\":{}}}",
-      "setup": {
-        "repeat": 60
       },
       "status": 200,
       "response": {

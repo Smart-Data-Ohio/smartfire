@@ -636,7 +636,6 @@ function entry(id: number): AgentLedgerEvent {
     webhookAttempts: 1,
     webhookLastError: null,
     external: null,
-    handoffSummary: null,
     content: "Hello",
   };
 }

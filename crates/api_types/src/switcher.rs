@@ -47,7 +47,6 @@ pub enum SwitcherRoomKind {
     Group,
     Voice,
     Stage,
-    Board,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

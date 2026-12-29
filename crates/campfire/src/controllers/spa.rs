@@ -67,9 +67,6 @@ mod api_s2_tests;
 #[path = "spa_api_threads_tests.rs"]
 mod api_threads_tests;
 #[cfg(test)]
-#[path = "spa_api_work_tests.rs"]
-mod api_work_tests;
-#[cfg(test)]
 #[path = "spa_message_notified_tests.rs"]
 mod message_notified_tests;
 #[cfg(test)]
@@ -78,15 +75,6 @@ mod private_media_tests;
 #[cfg(test)]
 #[path = "spa_settings_tests.rs"]
 mod settings_tests;
-#[cfg(test)]
-#[path = "spa_api_board_automations_tests.rs"]
-mod spa_api_board_automations_tests;
-#[cfg(test)]
-#[path = "spa_api_board_tests.rs"]
-mod spa_api_board_tests;
-#[cfg(test)]
-#[path = "spa_api_work_links_tests.rs"]
-mod spa_api_work_links_tests;
 #[cfg(test)]
 #[path = "spa_unrenderable_message_tests.rs"]
 mod unrenderable_message_tests;

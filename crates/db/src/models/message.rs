@@ -10,9 +10,7 @@ use rusqlite::{Connection, Row, params};
 use crate::database::Tx;
 use crate::error::{Errors, OptionalExt, Result};
 use crate::events::Event;
-use crate::models::{
-    Attachment, Blob, Boost, ChannelThread, RichTextRecord, Room, RoomType, Sound, User,
-};
+use crate::models::{Attachment, Blob, Boost, ChannelThread, RichTextRecord, Room, Sound, User};
 use crate::rich_text::{RichText, mention_token_names};
 use crate::sql::{self, CachedStatements, field, placeholders, query_all, query_one};
 use crate::time::Timestamp;
@@ -63,7 +61,6 @@ pub struct Message {
     pub stream_broadcast_at: Option<Timestamp>,
     pub markdown_source: Option<String>,
     pub action: bool,
-    pub board_post_opener: bool,
     pub edited_at: Option<Timestamp>,
     pub embeds_suppressed: bool,
     pub reply_to_message_id: Option<i64>,
@@ -110,7 +107,6 @@ pub struct NewMessage {
     pub markdown_source: Option<String>,
     /// A `/me` action.
     pub action: bool,
-    pub board_post_opener: bool,
     pub embeds_suppressed: bool,
     pub reply_to_message_id: Option<i64>,
     /// Whether the replied-to author is notified; the column defaults to true.
@@ -230,7 +226,6 @@ impl Message {
             stream_broadcast_at: field(row, "stream_broadcast_at")?,
             markdown_source: field(row, "markdown_source")?,
             action: field(row, "action")?,
-            board_post_opener: field(row, "board_post_opener")?,
             edited_at: field(row, "edited_at")?,
             embeds_suppressed: field(row, "embeds_suppressed")?,
             reply_to_message_id: field(row, "reply_to_message_id")?,
@@ -561,17 +556,7 @@ impl Message {
     /// (WS11), activity items (WS12), and the Slack importer's `importing` flag (WS16).
     /// App-owned reference domains register in Env; their failures roll back this write.
     pub fn create(tx: &mut Tx<'_>, attributes: NewMessage) -> Result<Self> {
-        Self::create_with_options(tx, attributes, None, false, false)
-    }
-
-    /// Board creation records its assignment before invoking the real WS11 opener fanout.
-    /// Both remain in the source transaction so every delivery job commits atomically.
-    pub(crate) fn create_with_agent_delivery(
-        tx: &mut Tx<'_>,
-        attributes: NewMessage,
-        defer_agent_delivery: bool,
-    ) -> Result<Self> {
-        Self::create_with_options(tx, attributes, None, defer_agent_delivery, false)
+        Self::create_with_options(tx, attributes, None, false)
     }
 
     /// Slack's `importing: true` plus `ActiveRecord::Base.no_touching`: keep validation,
@@ -582,7 +567,7 @@ impl Message {
         created_at: Timestamp,
         edited_at: Option<Timestamp>,
     ) -> Result<Self> {
-        Self::create_with_options(tx, attributes, Some((created_at, edited_at)), false, false)
+        Self::create_with_options(tx, attributes, Some((created_at, edited_at)), false)
     }
 
     /// A quiet root note with already-loaded Rails belongs_to associations. Only their
@@ -603,7 +588,6 @@ impl Message {
                 ..Default::default()
             },
             None,
-            false,
             true,
         )
     }
@@ -612,7 +596,6 @@ impl Message {
         tx: &mut Tx<'_>,
         mut attributes: NewMessage,
         imported_time: Option<(Timestamp, Option<Timestamp>)>,
-        defer_agent_delivery: bool,
         loaded_associations: bool,
     ) -> Result<Self> {
         let importing = imported_time.is_some();
@@ -663,11 +646,10 @@ impl Message {
         // `before_save :touch_streaming_activity, if: :streaming?`
         let streaming_updated_at = attributes.streaming.then_some(now);
         let id: i64 = tx.conn().query_row_cached(
-            r#"INSERT INTO "messages" ("group_mentions_enabled", "action", "board_post_opener", "client_message_id", "created_at", "creator_id", "embeds_suppressed", "forward_note", "forwarded_at", "forwarded_from_message_id", "forwarded_markdown", "markdown_source", "reply_notify_author", "reply_to_message_id", "room_id", "streaming", "streaming_updated_at", "system_note", "thread_id", "updated_at", "sticker_id", "sticker_name") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING "id""#,
+            r#"INSERT INTO "messages" ("group_mentions_enabled", "action", "client_message_id", "created_at", "creator_id", "embeds_suppressed", "forward_note", "forwarded_at", "forwarded_from_message_id", "forwarded_markdown", "markdown_source", "reply_notify_author", "reply_to_message_id", "room_id", "streaming", "streaming_updated_at", "system_note", "thread_id", "updated_at", "sticker_id", "sticker_name") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING "id""#,
             params![
                 groups_enabled,
                 attributes.action,
-                attributes.board_post_opener,
                 client_message_id,
                 imported_time.map_or(now, |(created, _)| created),
                 attributes.creator_id,
@@ -801,9 +783,7 @@ impl Message {
             ChannelThread::close_stale_in(tx, Some(message.room_id))?;
         }
         if !importing {
-            if !defer_agent_delivery {
-                crate::models::agent_delivery::enqueue_for_message(tx, &message)?;
-            }
+            crate::models::agent_delivery::enqueue_for_message(tx, &message)?;
             // Read the final counter after commit. Rails sends unread, push, then indicator.
             tx.after_commit(move |tx| {
                 ChannelThread::broadcast_thread_indicators(tx, &indicator_threads)
@@ -1080,19 +1060,6 @@ impl Message {
                 "must be present for a forwarded message",
             ),
             _ => {}
-        }
-        // `no_root_messages_in_boards`: quiet system notes (the stale-work digest) may sit at a
-        // board's root; chat may not.
-        if attributes.thread_id.is_none() && !attributes.system_note {
-            let room_type = query_one(
-                conn,
-                r#"SELECT "rooms"."type" FROM "rooms" WHERE "rooms"."id" = ?"#,
-                [attributes.room_id],
-                |r| r.get::<_, RoomType>(0),
-            )?;
-            if room_type == Some(RoomType::Board) {
-                errors.add("thread", "must be present in a board");
-            }
         }
         // `validates :forward_note, length: { maximum: SOURCE_LIMIT }`
         if let Some(note) = &attributes.forward_note
@@ -1401,7 +1368,6 @@ impl Message {
             streaming: self.streaming,
             markdown_source: markdown_source.clone(),
             action: self.action,
-            board_post_opener: self.board_post_opener,
             embeds_suppressed,
             reply_to_message_id,
             reply_notify_author: Some(reply_notify_author),
@@ -1674,7 +1640,7 @@ impl Message {
 
     /// `destroy`: `capture_quote_referencing_ids` and `preserve_reply_tombstones` (both
     /// prepended), then the dependents in declaration order: its attachment (blob purged later),
-    /// boosts, poll, pins, saved items, board stale digests (nullified), activity items, the
+    /// boosts, poll, pins, saved items, activity items, the
     /// reference rows of every kind, Drive attachments, agent steps and the body; then the
     /// message, and the room is touched. Its replies, forwards and thread lose their link through
     /// the foreign keys (`ON DELETE SET NULL`), as `dependent: :nullify` would. A thread reply
@@ -1739,10 +1705,6 @@ impl Message {
         crate::models::Poll::destroy_for_message(tx, self.id)?;
         crate::models::MessagePin::destroy_for_message(tx, self)?;
         crate::models::SavedItem::destroy_for_message(tx, self.id, importing)?;
-        tx.conn().execute_cached(
-            r#"UPDATE "board_stale_digests" SET "message_id" = NULL WHERE "board_stale_digests"."message_id" = ?"#,
-            [self.id],
-        )?;
         // A Slack import's undo broadcasts nothing, so tells no other tab either.
         if importing {
             crate::ActivityItem::delete_for_source(tx, "Message", self.id)?;

@@ -15,7 +15,6 @@ mod date_tests;
 #[cfg(test)]
 mod exceptional_input_tests;
 #[cfg(test)]
-#[cfg(test)]
 mod extreme_range_tests;
 #[cfg(test)]
 mod final_state_sibling_tests;
@@ -51,7 +50,3 @@ mod slash_named_tests;
 mod slash_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-#[cfg(test)]
-#[cfg(test)]
-mod ws12_consumer_tests;

@@ -95,11 +95,6 @@ export interface Huddles {
   control(action: string, input: HuddleControlInput): MockResponse | null;
 }
 
-/** Whether a room kind holds calls (boards don't). */
-function callable(record: RoomRecord): boolean {
-  return record.room.kind !== "board";
-}
-
 const byName = (names: ReadonlyMap<number, string>) => (a: number, b: number) => {
   const [left, right] = [(names.get(a) ?? "").toLowerCase(), (names.get(b) ?? "").toLowerCase()];
 
@@ -173,8 +168,6 @@ export function createHuddles(
 
   const callRoom = (roomId: number): RoomRecord => {
     const record = ctx.roomOr404(roomId);
-
-    if (!callable(record)) throw notFound("Room not found");
 
     return record;
   };

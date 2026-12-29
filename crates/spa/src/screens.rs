@@ -80,20 +80,6 @@ pub const SCREENS: &[Screen] = &[
         "/app/r/:room_id/t/:thread_id",
         true,
     ),
-    // S6: boards share the room and thread pages above; their new-post and automation pages are
-    // distinct.
-    screen(
-        "channel_threads#new",
-        "/rooms/:room_id/threads/new",
-        "/app/r/:room_id/posts/new",
-        true,
-    ),
-    screen(
-        "rooms/boards/automations#show",
-        "/rooms/boards/:board_id/automations",
-        "/app/r/:board_id/automations",
-        true,
-    ),
     // S8: message aliases share the permalink; the room's permalink above maps back first.
     screen(
         "messages#show",
@@ -172,12 +158,6 @@ pub const SCREENS: &[Screen] = &[
         "/app/rooms/new/stage",
         true,
     ),
-    screen(
-        "rooms/boards#new",
-        "/rooms/boards/new",
-        "/app/rooms/new/board",
-        true,
-    ),
     // A direct message's New message picker (the "+" by Direct messages).
     screen(
         "rooms/directs#new",
@@ -220,13 +200,7 @@ pub const SCREENS: &[Screen] = &[
         "/app/r/:id/settings",
         true,
     ),
-    screen(
-        "rooms/boards#edit",
-        "/rooms/boards/:id/edit",
-        "/app/r/:id/settings",
-        true,
-    ),
-    // `/rooms/:id/settings` is not a row here. Open, closed, voice, stage and board settings are
+    // `/rooms/:id/settings` is not a row here. Open, closed, voice and stage settings are
     // this screen; a direct message's settings URL opens the conversation. The controller
     // resolves the type. The rooms#show row above stays the classic fallback for
     // `/app/r/:id/settings`.
@@ -298,23 +272,6 @@ pub const SCREENS: &[Screen] = &[
         true,
     ),
     screen("searches#index", "/searches", "/app/search", true),
-    screen("work_threads#index", "/work", "/app/work", true),
-    // S6: the handoff page names only the thread; the SPA resolves its room, then opens the
-    // dialog over the room's thread pane (`/app/r/:room_id/t/:thread_id/handoff`).
-    screen(
-        "threads/work/handoffs#new",
-        "/threads/:thread_id/work/handoff/new",
-        "/app/t/:thread_id/handoff",
-        true,
-    ),
-    // S6: the links page names only the thread; the SPA resolves its room, then opens the
-    // form over the room's thread pane (`/app/r/:room_id/t/:thread_id/links`).
-    screen(
-        "threads/work/links#index",
-        "/threads/:thread_id/work/links",
-        "/app/t/:thread_id/links",
-        true,
-    ),
     // S7: the signed-in person's own settings (`/users/me/...`).
     screen(
         "users/profiles#show",

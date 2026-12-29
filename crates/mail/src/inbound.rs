@@ -356,7 +356,7 @@ fn already_routed(conn: &Connection, id: i64) -> campfire_db::Result<bool> {
     Ok(matches!(status, 2 | 4))
 }
 fn find_room(conn: &Connection, token: &str) -> campfire_db::Result<Option<Room>> {
-    let id = conn.query_row("SELECT id FROM rooms WHERE inbound_email_token = ? AND deleted_at IS NULL AND type NOT IN ('Rooms::Direct', 'Rooms::Board') LIMIT 1", [token], |r| r.get::<_, i64>(0)).optional()?;
+    let id = conn.query_row("SELECT id FROM rooms WHERE inbound_email_token = ? AND deleted_at IS NULL AND type != 'Rooms::Direct' LIMIT 1", [token], |r| r.get::<_, i64>(0)).optional()?;
     id.map(|id| Room::find(conn, id)).transpose()
 }
 /// The first live room among the recipients, or how mail for none of them ends.

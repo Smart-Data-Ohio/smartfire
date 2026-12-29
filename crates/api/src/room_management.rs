@@ -10,7 +10,7 @@ use campfire_db::{
 use campfire_kit::{Ctx, Error, Param, Result, StatusCode};
 use campfire_presentation::helpers::IconSource;
 use campfire_rooms::controllers::rooms::{
-    self, boards, call_channels, closeds, directs, opens, operations,
+    self, call_channels, closeds, directs, opens, operations,
 };
 use campfire_runtime::concerns::require_current_user;
 use campfire_runtime::context::db_error;
@@ -37,7 +37,6 @@ fn room_type(kind: api::RoomKind) -> RoomType {
         api::RoomKind::Direct => RoomType::Direct,
         api::RoomKind::Voice => RoomType::Voice,
         api::RoomKind::Stage => RoomType::Stage,
-        api::RoomKind::Board => RoomType::Board,
     }
 }
 
@@ -48,7 +47,6 @@ fn query_kind(c: &mut Ctx) -> Result<api::RoomKind> {
         Some("direct") => Ok(api::RoomKind::Direct),
         Some("voice") => Ok(api::RoomKind::Voice),
         Some("stage") => Ok(api::RoomKind::Stage),
-        Some("board") => Ok(api::RoomKind::Board),
         _ => Err(fail(c, validation("type", "must be a supported room type"))),
     }
 }
@@ -87,7 +85,6 @@ async fn form(c: &Ctx, kind: api::RoomKind, room: Option<Room>) -> Result<api::R
                     api::RoomKind::Direct,
                     api::RoomKind::Voice,
                     api::RoomKind::Stage,
-                    api::RoomKind::Board,
                 ]
             } else {
                 vec![api::RoomKind::Direct]
@@ -183,7 +180,6 @@ async fn form(c: &Ctx, kind: api::RoomKind, room: Option<Room>) -> Result<api::R
                     let name = match kind {
                         api::RoomKind::Voice => "New voice channel",
                         api::RoomKind::Stage => "New stage channel",
-                        api::RoomKind::Board => "New board",
                         api::RoomKind::Direct => "",
                         _ => "New room",
                     };
@@ -319,18 +315,6 @@ fn create_fields(input: api::CreateRoom) -> CreateFields {
             user_ids,
             add_everyone: None,
         },
-        api::CreateRoom::Board {
-            name,
-            icon_name,
-            user_ids,
-            ..
-        } => CreateFields {
-            kind: api::RoomKind::Board,
-            name,
-            icon: icon_name,
-            user_ids,
-            add_everyone: None,
-        },
     }
 }
 
@@ -341,7 +325,6 @@ fn room_kind_name(kind: api::RoomKind) -> &'static str {
         api::RoomKind::Direct => "direct",
         api::RoomKind::Voice => "voice",
         api::RoomKind::Stage => "stage",
-        api::RoomKind::Board => "board",
     }
 }
 
@@ -532,22 +515,6 @@ fn update_fields(input: api::UpdateRoom) -> UpdateFields {
             voice_bitrate,
             voice_user_limit,
         ),
-        api::UpdateRoom::Board {
-            name,
-            icon_name,
-            user_ids,
-            topic,
-            voice_bitrate,
-            voice_user_limit,
-        } => (
-            api::RoomKind::Board,
-            name,
-            icon_name,
-            user_ids,
-            topic,
-            voice_bitrate,
-            voice_user_limit,
-        ),
     }
 }
 
@@ -652,7 +619,7 @@ async fn create_room(c: &mut Ctx) -> Result {
     if key.is_empty() {
         return Err(fail(c, validation("clientRoomId", "can't be blank")));
     }
-    if key.chars().count() > crate::boards::CLIENT_POST_ID_LIMIT {
+    if key.chars().count() > 255 {
         return Err(fail(
             c,
             validation("clientRoomId", "is too long (maximum is 255 characters)"),
@@ -812,7 +779,6 @@ async fn update_room(c: &mut Ctx) -> Result {
         }
     } else {
         let type_update = match kind {
-            api::RoomKind::Board => operations::RoomTypeUpdate::Keep,
             api::RoomKind::Open => operations::RoomTypeUpdate::SetOpenKeepMembers,
             api::RoomKind::Closed if ids.is_none() => operations::RoomTypeUpdate::KeepClosed,
             _ => operations::RoomTypeUpdate::Set(target),
@@ -845,7 +811,6 @@ pub(crate) async fn broadcast(c: &Ctx, room: &Room, update: bool) -> Result<()> 
     match room.room_type {
         RoomType::Open => opens::broadcast(c, room, update).await,
         RoomType::Closed => closeds::broadcast(c, room, update).await,
-        RoomType::Board => boards::broadcast(c, room, update).await,
         RoomType::Voice | RoomType::Stage => call_channels::broadcast(c, room, update).await,
         RoomType::Direct => unreachable!("direct management uses its existing API"),
     }

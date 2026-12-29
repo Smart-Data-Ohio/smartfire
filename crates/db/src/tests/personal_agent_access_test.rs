@@ -99,7 +99,7 @@ fn personal_agent_no_legacy_and_live_owner_room_ceiling() {
             "read_messages",
             Some(id("watercooler"))
         )?);
-        for cap in ["read_messages", "post_messages", "react", "manage_threads"] {
+        for cap in ["read_messages", "post_messages", "react"] {
             grant(tx, cap, Some(id("watercooler")))?;
             assert!(access::capability_for_agent(
                 tx.conn(),
@@ -112,7 +112,7 @@ fn personal_agent_no_legacy_and_live_owner_room_ceiling() {
             "DELETE FROM memberships WHERE room_id=? AND user_id=?",
             params![id("watercooler"), id("david")],
         )?;
-        for cap in ["read_messages", "post_messages", "react", "manage_threads"] {
+        for cap in ["read_messages", "post_messages", "react"] {
             assert!(!access::capability_for_agent(
                 tx.conn(),
                 id("bender_agent"),
@@ -379,9 +379,8 @@ fn personal_agent_batch_matches_single_for_live_owner_grants_and_rooms() {
                     );
                 }
                 assert!(!batch[&(id("bender_agent"), None)]);
-                let anywhere = status == 0
-                    && (["read_messages", "post_messages", "react"].contains(&cap)
-                        || (cap == "manage_threads" && member && !revoked));
+                let anywhere =
+                    status == 0 && ["read_messages", "post_messages", "react"].contains(&cap);
                 assert_eq!(
                     access::has_capability_anywhere(tx.conn(), id("bender_agent"), cap)?,
                     anywhere

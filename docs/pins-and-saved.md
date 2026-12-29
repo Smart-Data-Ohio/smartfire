@@ -37,7 +37,7 @@ Agents with `post_messages` pin through the agent API; see
 ## Saved items
 
 "Save for later" in the message menu saves any message you can see.
-The Saved view (sidebar, under Work threads) lists your saved messages
+The Saved view in the sidebar lists your saved messages
 following the activity inbox layout, with All / In progress / Done
 filters. Each item links back to its message and can be marked done
 (or reopened) or removed. Saving is idempotent: saving again updates

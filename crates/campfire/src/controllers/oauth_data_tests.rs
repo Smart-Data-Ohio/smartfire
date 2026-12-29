@@ -82,7 +82,6 @@ async fn oauth_data_mcp_accepts_access_and_rest_search_and_sync_refuse_it() {
     for path in [
         "/agents/events",
         "/agents/events/stream",
-        "/agents/work",
         "/api/v1/search?q=test",
     ] {
         let response = request(&app, ACCESS, Method::GET, path).await;

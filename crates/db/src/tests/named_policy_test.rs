@@ -139,10 +139,6 @@ named_policy!(
     "a missing recipient pushes nothing"
 );
 named_policy!(
-    ws17_named_policy_a_muted_board_post_stays_silent_for_members_outside_the_thread,
-    "a muted board post stays silent for members outside the thread"
-);
-named_policy!(
     ws17_named_policy_a_muted_room_keyword_match_records_without_pushing,
     "a muted room keyword match records without pushing"
 );

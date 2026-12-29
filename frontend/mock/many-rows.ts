@@ -1,7 +1,6 @@
 import type { S2Context } from "./s2/context.ts";
 import { iso, type ThreadRecord } from "./s2/model.ts";
-import { emptyWork } from "./s4/work-model.ts";
-import { timestamp, VIEWER_ID } from "./seed.ts";
+import { VIEWER_ID } from "./seed.ts";
 
 /** The first id the control gives; the seeds' are all lower. */
 export const MANY_ROWS_FROM = 500_000;
@@ -38,18 +37,8 @@ export function addManyRows(
       messages: [],
       memberIds: new Set([VIEWER_ID]),
       viewerMembership: { threadId: id, involvement: "everything", unreadAt: null, joinedAt: at },
-      work: { ...emptyWork(at), status: "planned" },
     };
 
     ctx.world().threads.set(id, thread);
-    ctx.world().workLinkEvents.set(id, {
-      id,
-      roomId,
-      title: `Numbered event ${index + 1}`,
-      startsAt: timestamp(ctx.now() + (index + 1) * 60 * MINUTE),
-      endsAt: null,
-      timeZone: "UTC",
-      cancelled: false,
-    });
   }
 }

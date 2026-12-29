@@ -7,12 +7,15 @@
 import { Effect } from "effect";
 import * as api from "../api/thread-endpoints.ts";
 import type { ThreadList } from "../gen/ThreadList.ts";
-import { installMemberships, type MembershipRead } from "../store/membership-changes.ts";
+import {
+  captureThreadRead,
+  installMemberships,
+  type MembershipRead,
+} from "../store/membership-changes.ts";
 import { mergeUserList } from "../store/ordering.ts";
 import type { State } from "../store/state.ts";
 import { store } from "../store/store.ts";
 import { uncertainSince } from "../store/threads.ts";
-import { captureWorkRead } from "../store/work.ts";
 
 /**
  * Adds what the store doesn't know yet: thread records it lacks (a held record may be newer) and
@@ -69,7 +72,7 @@ export const prefetchMemberships = Effect.fn("threads.prefetchMemberships")(func
 
     do {
       const asked = store.getState();
-      const read = captureWorkRead(asked);
+      const read = captureThreadRead(asked);
       const list: ThreadList = yield* api.threads(roomId, "active", before);
 
       store.setState(

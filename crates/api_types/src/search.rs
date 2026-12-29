@@ -6,7 +6,7 @@
 //! searches of `Search` (`crates/db/src/models/search.rs`, from `app/models/search.rb`). See
 //! also `docs/search.md`.
 //!
-//! Search covers messages and, on the first page, matching board posts, work threads and events.
+//! Search covers messages and, on the first page, matching events.
 //! Messages default to newest first; oldest and per-message relevance ordering are also available.
 //! There are no people, room or file results on the server:
 //! - **people and rooms** come from the quick switcher's [`crate::Switcher`], matched on the
@@ -172,15 +172,10 @@ pub struct SearchSection {
     pub rows: Vec<SearchSectionRow>,
 }
 
-/// The classic `board-posts`, `work-threads` and `events` sections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum SearchSectionKind {
-    /// Threads in boards, by last activity.
-    BoardPosts,
-    /// Threads outside boards that have a work status, by last activity.
-    WorkThreads,
     /// Calendar events, newest start first.
     Events,
 }
@@ -198,22 +193,8 @@ pub struct SearchSectionRow {
     pub title: String,
     /// The thread's `lastActivityAt`, or the event's `startsAt`.
     pub time: Timestamp,
-    /// Work threads (and board posts that have one): `channel_threads.work_status`. `null`
-    /// otherwise.
-    pub work_status: Option<WorkStatus>,
     /// Events only: it was cancelled.
     pub cancelled: bool,
-}
-
-/// A work thread's status (`channel_threads.work_status`, `ChannelThread::WORK_STATUSES`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum WorkStatus {
-    Planned,
-    InProgress,
-    Blocked,
-    Done,
 }
 
 /// `GET /api/v1/search/recents`: the viewer's recent searches, most recent first, at most 10

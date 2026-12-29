@@ -198,7 +198,7 @@ pub fn build_batched_with_users(
         Value::Null
     };
     let messages = values.collect::<Vec<_>>();
-    let thread=thread.as_ref().map(|t|Ok::<_,crate::Error>(json!({"id":t.id,"name":t.name,"status":t.status_in_room(&room,now).name(),"room_id":t.room_id,"parent_message_id":t.parent_message_id}))).transpose()?;
+    let thread=thread.as_ref().map(|t|Ok::<_,crate::Error>(json!({"id":t.id,"name":t.name,"status":t.status(now).name(),"room_id":t.room_id,"parent_message_id":t.parent_message_id}))).transpose()?;
     Ok(ServiceResult::ok(
         json!({"message":trigger,"thread":thread,"root_message":root,"messages":messages,"authors":authors,"room":{"id":room.id,"name":room.name,"purpose":null}}),
         200,

@@ -1758,9 +1758,10 @@ JOB_QUEUE_TABLE="background_jobs"
 #   other      anything else, including output this function doesn't recognise.
 verifier_outcome() {
   local output="$1" status="$2"
-  if [ "$status" -eq 0 ] && grep -qx 'ADDITIVE: 0 tables, 0 columns' "$output"; then
+  if [ "$status" -eq 0 ] && ! grep -q ': retired' "$output" && grep -qx 'ADDITIVE: 0 tables, 0 columns' "$output"; then
     printf exact
   elif [ "$status" -eq 1 ] \
+       && ! grep -q ': retired' "$output" \
        && grep -qx 'before: integrity MATCH' "$output" \
        && grep -qx 'after: integrity MATCH' "$output" \
        && grep -qx "${JOB_QUEUE_TABLE}: preexisting row data changed MISMATCH" "$output" \

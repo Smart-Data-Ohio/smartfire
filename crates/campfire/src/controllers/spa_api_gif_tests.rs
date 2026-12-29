@@ -657,52 +657,38 @@ async fn gif_failed_search_is_not_cached_and_bad_inputs_never_reach_klipy() {
 }
 
 #[tokio::test]
-async fn gif_only_thread_and_board_openers_store_attachments_and_replay_without_downloads() {
+async fn gif_only_thread_openers_store_attachments_and_replay_without_downloads() {
     let (app, server) = klipy_app().await;
     server.replace_routes(vec![
         json_route("api.klipy.com", &format!("/api/v1/{KEY}/gifs/items?slugs=hello-hi-662&customer_id={}&content_filter=high&rating=pg", customer(&app)), 200, list_body()),
         Route::new("GET", "static.klipy.com", "/ii/x/sm.webp", 200).header("Content-Type", "image/webp").body(WEBP_BYTES.to_vec()),
     ]);
     let mut b = app.sign_in(DAVID).await;
-    for (path, mut body) in [
-        (
-            "/api/v1/rooms/654632876/threads",
-            json!({"parentMessageId":935962057}),
-        ),
-        (
-            "/api/v1/rooms/699448332/posts",
-            json!({"name":"GIF brief","status":"planned","tags":[]}),
-        ),
-    ] {
-        body["message"] =
-            json!({"clientMessageId":path,"markdownSource":"","gifSlug":"hello-hi-662"});
-        let request = || {
-            Req::new(Method::POST, path)
-                .header("accept", "application/json")
-                .header("content-type", "application/json")
-                .body(body.to_string())
-        };
-        let reply = b.write(request()).await;
-        assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
-        let thread_id = if path.ends_with("/threads") {
-            parse::<api::ThreadCreated>(&reply).detail.thread.id
-        } else {
-            parse::<api::ThreadDetail>(&reply).thread.id
-        };
-        let page: api::MessagePage =
-            parse(&get(&mut b, &format!("/api/v1/threads/{thread_id}/messages")).await);
-        let file = page.messages[0]
-            .attachments
-            .as_ref()
-            .unwrap()
-            .first()
-            .unwrap();
-        assert_eq!(file.byte_size, WEBP_BYTES.len() as i64);
-        let calls = server.received().len();
-        let replay = b.write(request()).await;
-        assert_eq!(replay.status, StatusCode::OK, "{}", replay.text());
-        assert_eq!(server.received().len(), calls);
-    }
+    let path = "/api/v1/rooms/654632876/threads";
+    let mut body = json!({"parentMessageId":935962057});
+    body["message"] = json!({"clientMessageId":path,"markdownSource":"","gifSlug":"hello-hi-662"});
+    let request = || {
+        Req::new(Method::POST, path)
+            .header("accept", "application/json")
+            .header("content-type", "application/json")
+            .body(body.to_string())
+    };
+    let reply = b.write(request()).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+    let thread_id = parse::<api::ThreadCreated>(&reply).detail.thread.id;
+    let page: api::MessagePage =
+        parse(&get(&mut b, &format!("/api/v1/threads/{thread_id}/messages")).await);
+    let file = page.messages[0]
+        .attachments
+        .as_ref()
+        .unwrap()
+        .first()
+        .unwrap();
+    assert_eq!(file.byte_size, WEBP_BYTES.len() as i64);
+    let calls = server.received().len();
+    let replay = b.write(request()).await;
+    assert_eq!(replay.status, StatusCode::OK, "{}", replay.text());
+    assert_eq!(server.received().len(), calls);
 }
 
 fn send_routes(app: &TestApp, content_type: &str, bytes: Vec<u8>) -> Vec<Route> {
@@ -762,7 +748,7 @@ async fn blob_count(app: &TestApp) -> i64 {
 }
 
 #[tokio::test]
-async fn gifs_rejected_board_and_locked_thread_requests_do_not_download_or_insert_blobs() {
+async fn gifs_locked_thread_requests_do_not_download_or_insert_blobs() {
     let (app, server) = klipy_app().await;
     let mut b = app.sign_in(DAVID).await;
     let created = post_json(&mut b, "/api/v1/rooms/654632876/threads", &json!({"parentMessageId":935962057,"message":{"clientMessageId":"lock-gif-target","markdownSource":"Start"}})).await;
@@ -786,20 +772,6 @@ async fn gifs_rejected_board_and_locked_thread_requests_do_not_download_or_inser
     )
     .await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN, "{}", reply.text());
-    for (name, drive) in [("", vec![]), ("Valid", vec!["bad/file"])] {
-        let body = json!({"name":name,"status":"planned","tags":[],"message":{"clientMessageId":format!("board-{name}"),"markdownSource":"Text","gifSlug":"hello-hi-662","driveFileIds":drive}});
-        let reply = post_json(&mut b, "/api/v1/rooms/699448332/posts", &body).await;
-        assert_eq!(
-            reply.status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "{}",
-            reply.text()
-        );
-        if name.is_empty() {
-            let error: Value = parse(&reply);
-            assert_eq!(error["error"]["fields"]["name"], json!(["can't be blank"]));
-        }
-    }
     assert!(server.received().is_empty());
     assert_eq!(blob_count(&app).await, before);
 }
@@ -850,25 +822,6 @@ async fn gif_validation_actual_size_and_file_format_before_blob_insertion() {
         assert_eq!(blob_count(&app).await, before);
         assert_eq!(storage_files(&app), files_before);
     }
-}
-
-#[tokio::test]
-async fn gifs_model_validation_rolls_back_imported_blobs() {
-    let (app, server) = klipy_app().await;
-    server.replace_routes(send_routes(&app, "image/webp", WEBP_BYTES.to_vec()));
-    let mut b = app.sign_in(DAVID).await;
-    let before = blob_count(&app).await;
-    let files_before = storage_files(&app);
-    let reply = post_json(&mut b, "/api/v1/rooms/699448332/posts", &json!({"name":"Invalid owner","status":"planned","ownerId":-1,"tags":[],"message":{"clientMessageId":"bad-owner-gif","markdownSource":"Text","gifSlug":"hello-hi-662"}})).await;
-    assert_eq!(
-        reply.status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "{}",
-        reply.text()
-    );
-    assert_eq!(server.received().len(), 2);
-    assert_eq!(blob_count(&app).await, before);
-    assert_eq!(storage_files(&app), files_before);
 }
 
 #[tokio::test]
@@ -948,11 +901,6 @@ async fn assert_gif_access_rechecked(path_kind: &str) {
                 654632876,
                 "/api/v1/rooms/654632876/threads".into(),
                 json!({"parentMessageId":935962057,"message":gif}),
-            ),
-            "board" => (
-                699448332,
-                "/api/v1/rooms/699448332/posts".into(),
-                json!({"name":"Revoked GIF","status":"planned","tags":[],"message":gif}),
             ),
             _ => unreachable!(),
         };
@@ -1050,11 +998,6 @@ async fn gifs_recheck_reply_access_after_download() {
 #[tokio::test]
 async fn gifs_recheck_thread_opener_access_after_download() {
     assert_gif_access_rechecked("thread").await;
-}
-
-#[tokio::test]
-async fn gifs_recheck_board_brief_access_after_download() {
-    assert_gif_access_rechecked("board").await;
 }
 
 #[tokio::test]

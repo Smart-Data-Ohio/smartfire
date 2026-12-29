@@ -8,7 +8,7 @@ import { errorOf, expectStatus, get, harness, send } from "../s2/testing.ts";
 import { SEED_IDS } from "../server.ts";
 import { GITHUB_BOT_ID } from "./room-integrations.ts";
 
-const { rooms, boards } = SEED_IDS;
+const { rooms } = SEED_IDS;
 
 const LAUNCH_ADDRESS = "room-a1b2c3d4e5f67890a1b2c3d4e5f67890@mail.campfire.test";
 
@@ -95,9 +95,6 @@ describe("room integration mock", () => {
     expect(
       (await send(server, "GET", `/api/v1/rooms/${rooms.dmMaya}/github_subscriptions`)).status,
     ).toBe(404);
-    expect(
-      (await send(server, "GET", `/api/v1/rooms/${boards.roomId}/github_subscriptions`)).status,
-    ).toBe(200);
 
     await send(server, "POST", "/__mock/viewer-role", { role: "member" });
     const refused = await send(server, "GET", path);
@@ -106,7 +103,7 @@ describe("room integration mock", () => {
     expect(errorOf(refused.json).message).toBe("Not allowed");
   });
 
-  it("shows the seeded address, rotates it, and hides inbound email on boards and directs", async () => {
+  it("shows the seeded address, rotates it, and hides inbound email on directs", async () => {
     const { server } = harness();
     const path = `/api/v1/rooms/${rooms.launchPlanning}/inbound_email`;
     const before = await get<InboundEmail>(server, path);
@@ -128,9 +125,6 @@ describe("room integration mock", () => {
     expect(lounge).toEqual({ enabled: true, address: null });
 
     expect((await send(server, "GET", `/api/v1/rooms/${rooms.dmMaya}/inbound_email`)).status).toBe(
-      404,
-    );
-    expect((await send(server, "GET", `/api/v1/rooms/${boards.roomId}/inbound_email`)).status).toBe(
       404,
     );
 

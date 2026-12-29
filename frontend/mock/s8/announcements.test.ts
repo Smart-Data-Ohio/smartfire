@@ -5,7 +5,7 @@ import type { Room } from "../../src/gen/Room.ts";
 import { collect, errorOf, expectStatus, get, harness, messageBody, send } from "../s2/testing.ts";
 import { SEED_IDS } from "../server.ts";
 
-const { rooms, boards } = SEED_IDS;
+const { rooms } = SEED_IDS;
 
 const follows = (roomId: number) => `/api/v1/rooms/${roomId}/announcement_follows`;
 
@@ -135,12 +135,6 @@ describe("announcement mock", () => {
     });
 
     expect(errorOf(cycle.json).message).toBe("Target room would create an announcement cycle");
-
-    const board = await send(server, "POST", follows(rooms.announcements), {
-      targetRoomId: boards.roomId,
-    });
-
-    expect(board.status).toBe(422);
 
     const direct = await send(server, "PUT", `/api/v1/rooms/${rooms.dmMaya}/announcement`, {
       announcement: true,

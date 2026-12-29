@@ -80,10 +80,7 @@ describe("activityTarget", () => {
     });
   });
 
-  it("opens work events in their thread and huddles in their room", () => {
-    expect(
-      activityTarget(item({ sourceType: "work_thread_event", threadId: 5, messageId: null })),
-    ).toEqual({ kind: "thread", roomId: 12, threadId: 5, messageId: null });
+  it("opens huddles in their room", () => {
     expect(activityTarget(item({ sourceType: "huddle_grant", messageId: null }))).toEqual({
       kind: "room",
       roomId: 12,

@@ -1,5 +1,5 @@
 //! The room controllers of the Campfire server: `RoomsController` and its subclasses (opens,
-//! closeds, directs, members, boards, events, calls, huddles and the rest), plus the sidebar's
+//! closeds, directs, members, events, calls, huddles and the rest), plus the sidebar's
 //! `RoomCategoriesController`. The crates above route to them (plans/crate-split-plan.md).
 //! Modules keep their paths from the campfire crate, so `controllers::rooms` lives at
 //! `campfire_rooms::controllers::rooms`.

@@ -3,13 +3,23 @@ import { Deferred, Effect, Fiber, Layer } from "effect";
 import { NotFound } from "../api/errors.ts";
 import type { Json } from "../api/json.ts";
 import { FakeApi, pageFixture } from "../api/testing.ts";
+import { threadDetailFixture } from "../features/threads/test-fixtures.ts";
 import type { ThreadDetail } from "../gen/ThreadDetail.ts";
 import type { ThreadList } from "../gen/ThreadList.ts";
-import { boardPostIds } from "../store/boards.ts";
 import { mutations, store } from "../store/store.ts";
 import { MAX_REMOVED_THREADS, THREAD_DELETED } from "../store/threads.ts";
-import { BOARD, boardDetail, boardListing, boardThread } from "../test/board-fixtures.ts";
-import * as boards from "./board-actions.ts";
+
+const THREAD_ROOM = 900;
+
+function detailFixture() {
+  const detail = threadDetailFixture(1);
+  detail.thread.roomId = THREAD_ROOM;
+  detail.thread.parentMessageId = null;
+  detail.thread.replyCount = 0;
+
+  return detail;
+}
+
 import { SyncLink } from "./link.ts";
 import { MAX_SETTLE_ATTEMPTS, UNAVAILABLE } from "./settle.ts";
 import * as threads from "./thread-actions.ts";
@@ -36,9 +46,9 @@ function remove(
 
       return {
         seq,
-        topic: `room:${BOARD}`,
+        topic: `room:${THREAD_ROOM}`,
         type: "thread.removed" as const,
-        data: { threadId, roomId: BOARD },
+        data: { threadId, roomId: THREAD_ROOM },
       };
     }),
     0,
@@ -46,7 +56,7 @@ function remove(
 }
 
 const listing = (): ThreadList => ({
-  threads: [{ thread: boardThread(1), membership: null }],
+  threads: [{ thread: detailFixture().thread, membership: null }],
   users: [],
   nextCursor: null,
 });
@@ -83,17 +93,17 @@ describe("replies that can't tell whether a thread was removed", () => {
     Effect.gen(function* () {
       const fake = yield* FakeApi;
       yield* fake.reply("GET /threads/1/messages", pageFixture([]));
-      const detail = yield* slowFirst<ThreadDetail>("GET /threads/1", () => boardDetail());
+      const detail = yield* slowFirst<ThreadDetail>("GET /threads/1", () => detailFixture());
 
       const load = yield* Effect.forkChild(threads.reload(1));
 
       yield* Deferred.await(detail.entered);
       remove();
-      yield* Deferred.succeed(detail.first, boardDetail());
+      yield* Deferred.succeed(detail.first, detailFixture());
       yield* Fiber.join(load);
 
       expect(store.getState().threadPanes[1]?.status).toBe("ready");
-      expect(store.getState().threads[1]?.name).toBe("Post 1");
+      expect(store.getState().threads[1]?.name).toBe("Thread 1");
       expect(detail.calls()).toBe(2);
     }).pipe(Effect.provide(apiLayer)),
   );
@@ -108,7 +118,7 @@ describe("replies that can't tell whether a thread was removed", () => {
       yield* fake.route("GET /threads/1", () => {
         details += 1;
 
-        return Effect.succeed(boardDetail());
+        return Effect.succeed(detailFixture());
       });
       yield* fake.route("GET /threads/1/messages", () =>
         Effect.andThen(
@@ -131,7 +141,7 @@ describe("replies that can't tell whether a thread was removed", () => {
       yield* Fiber.join(load);
 
       expect(store.getState().threadPanes[1]?.status).toBe("ready");
-      expect(store.getState().threads[1]?.name).toBe("Post 1");
+      expect(store.getState().threads[1]?.name).toBe("Thread 1");
       expect(details).toBe(1);
     }).pipe(Effect.provide(apiLayer)),
   );
@@ -159,7 +169,7 @@ describe("replies that can't tell whether a thread was removed", () => {
       remove([1]);
       remove(Array.from({ length: MAX_REMOVED_THREADS }, (_, index) => 30_000 + seq + index));
       expect(store.getState().removedThreads[1]).toBeUndefined();
-      yield* Deferred.succeed(first, boardDetail());
+      yield* Deferred.succeed(first, detailFixture());
       yield* Fiber.join(load);
 
       expect(details).toBe(2);
@@ -170,7 +180,7 @@ describe("replies that can't tell whether a thread was removed", () => {
       });
 
       // Access is back: Try again loads it.
-      yield* fake.reply("GET /threads/1", boardDetail());
+      yield* fake.reply("GET /threads/1", detailFixture());
       yield* threads.reload(1);
       expect(store.getState().threadPanes[1]?.status).toBe("ready");
     }).pipe(Effect.provide(apiLayer)),
@@ -201,7 +211,7 @@ describe("replies that can't tell whether a thread was removed", () => {
 
       yield* Deferred.await(entered);
       remove();
-      yield* Deferred.succeed(first, boardDetail());
+      yield* Deferred.succeed(first, detailFixture());
       yield* Deferred.await(askedAgain);
       remove([1]);
       yield* Deferred.succeed(again, undefined);
@@ -237,7 +247,7 @@ describe("replies that can't tell whether a thread was removed", () => {
 
       yield* Deferred.await(entered);
       remove();
-      yield* Deferred.succeed(first, boardDetail());
+      yield* Deferred.succeed(first, detailFixture());
 
       // Asking again has answered 404; the replies are still out.
       while (details < 2) {
@@ -257,16 +267,16 @@ describe("replies that can't tell whether a thread was removed", () => {
 
   it.effect("still lists a thread after 501 unrelated removals while the listing was out", () =>
     Effect.gen(function* () {
-      const list = yield* slowFirst<ThreadList>(`GET /rooms/${BOARD}/threads`, listing);
+      const list = yield* slowFirst<ThreadList>(`GET /rooms/${THREAD_ROOM}/threads`, listing);
 
-      const load = yield* Effect.forkChild(threads.list(BOARD, "all"));
+      const load = yield* Effect.forkChild(threads.list(THREAD_ROOM, "all"));
 
       yield* Deferred.await(list.entered);
       remove();
       yield* Deferred.succeed(list.first, listing());
       yield* Fiber.join(load);
 
-      expect(store.getState().roomThreads[BOARD]).toEqual({
+      expect(store.getState().roomThreads[THREAD_ROOM]).toEqual({
         filter: "all",
         ids: [1],
         status: "ready",
@@ -278,50 +288,17 @@ describe("replies that can't tell whether a thread was removed", () => {
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 
-  it.effect("still adds a new post to the board after 501 unrelated removals during its POST", () =>
-    Effect.gen(function* () {
-      const fake = yield* FakeApi;
-      yield* fake.reply(`GET /rooms/${BOARD}/board`, boardListing([]));
-      yield* fake.reply("GET /threads/1", boardDetail());
-      yield* boards.open(BOARD, { status: "all", owner: "anyone", tag: "" });
-
-      const post = yield* slowFirst<ThreadDetail>(`POST /rooms/${BOARD}/posts`, () =>
-        boardDetail(),
-      );
-
-      const create = yield* Effect.forkChild(
-        boards.createPost(BOARD, {
-          name: "New",
-          status: "planned",
-          ownerId: null,
-          tags: [],
-          brief: "",
-          clientId: "0192a3b4-0000-7000-8000-00000000c2af",
-        }),
-      );
-
-      yield* Deferred.await(post.entered);
-      remove();
-      yield* Deferred.succeed(post.first, boardDetail());
-      yield* Fiber.join(create);
-
-      expect(boardPostIds(store.getState(), BOARD)).toEqual([1]);
-      // The POST isn't repeated: the post is asked for by id.
-      expect(post.calls()).toBe(1);
-    }).pipe(Effect.provide(FakeApi.layerClient)),
-  );
-
   it.effect("doesn't ask again for a thread whose removal is remembered", () =>
     Effect.gen(function* () {
       const fake = yield* FakeApi;
       yield* fake.reply("GET /threads/1/messages", pageFixture([]));
-      const detail = yield* slowFirst<ThreadDetail>("GET /threads/1", () => boardDetail());
+      const detail = yield* slowFirst<ThreadDetail>("GET /threads/1", () => detailFixture());
 
       const load = yield* Effect.forkChild(threads.reload(1));
 
       yield* Deferred.await(detail.entered);
       remove([1]);
-      yield* Deferred.succeed(detail.first, boardDetail());
+      yield* Deferred.succeed(detail.first, detailFixture());
       yield* Fiber.join(load);
 
       expect(store.getState().threads[1]).toBeUndefined();
@@ -337,7 +314,7 @@ describe("replies that can't tell whether a thread was removed", () => {
 
       const detail = yield* slowFirst<ThreadDetail>(
         "GET /threads/1",
-        () => boardDetail(),
+        () => detailFixture(),
         (call) => {
           if (call > 1) remove();
         },
@@ -347,7 +324,7 @@ describe("replies that can't tell whether a thread was removed", () => {
 
       yield* Deferred.await(detail.entered);
       remove();
-      yield* Deferred.succeed(detail.first, boardDetail());
+      yield* Deferred.succeed(detail.first, detailFixture());
       yield* Fiber.join(load);
 
       expect(detail.calls()).toBe(MAX_SETTLE_ATTEMPTS);
@@ -361,11 +338,15 @@ describe("replies that can't tell whether a thread was removed", () => {
 
   it.effect("gives up on the listing, as failed, when removals outrun every attempt", () =>
     Effect.gen(function* () {
-      const list = yield* slowFirst<ThreadList>(`GET /rooms/${BOARD}/threads`, listing, (call) => {
-        if (call > 1) remove();
-      });
+      const list = yield* slowFirst<ThreadList>(
+        `GET /rooms/${THREAD_ROOM}/threads`,
+        listing,
+        (call) => {
+          if (call > 1) remove();
+        },
+      );
 
-      const load = yield* Effect.forkChild(threads.list(BOARD, "all"));
+      const load = yield* Effect.forkChild(threads.list(THREAD_ROOM, "all"));
 
       yield* Deferred.await(list.entered);
       remove();
@@ -373,7 +354,7 @@ describe("replies that can't tell whether a thread was removed", () => {
       yield* Fiber.join(load);
 
       expect(list.calls()).toBe(MAX_SETTLE_ATTEMPTS);
-      expect(store.getState().roomThreads[BOARD]?.status).toBe("error");
+      expect(store.getState().roomThreads[THREAD_ROOM]?.status).toBe("error");
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 });

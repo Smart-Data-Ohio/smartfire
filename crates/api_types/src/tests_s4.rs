@@ -76,8 +76,7 @@ fn directory_row_wire() -> serde_json::Value {
 pub(crate) fn step() -> AgentStep {
     AgentStep {
         id: 11,
-        message_id: Some(9001),
-        thread_id: None,
+        message_id: 9001,
         name: "Search the docs".into(),
         status: AgentStepStatus::Done,
         input_summary: Some("rate limits".into()),
@@ -93,7 +92,6 @@ pub(crate) fn step_wire() -> serde_json::Value {
     json!({
         "id": 11,
         "messageId": 9001,
-        "threadId": null,
         "name": "Search the docs",
         "status": "done",
         "inputSummary": "rate limits",
@@ -181,7 +179,6 @@ fn agent_enums_are_lowercase() {
         (AgentCapability::ReadMessages, "read_messages"),
         (AgentCapability::PostMessages, "post_messages"),
         (AgentCapability::React, "react"),
-        (AgentCapability::ManageThreads, "manage_threads"),
         (AgentCapability::ExternalAction, "external_action"),
         (AgentCapability::Fizzy, "fizzy"),
         (AgentCapability::DmAnyone, "dm_anyone"),
@@ -267,18 +264,11 @@ fn directory_and_profile_round_trip() {
                 posted: 9,
                 suppressed: 0,
             },
-            budget_usage: vec![
-                AgentBudgetUsage {
-                    cap: AgentBudgetCap::Messages,
-                    used: 9,
-                    limit: Some(200),
-                },
-                AgentBudgetUsage {
-                    cap: AgentBudgetCap::BoardPosts,
-                    used: 0,
-                    limit: None,
-                },
-            ],
+            budget_usage: vec![AgentBudgetUsage {
+                cap: AgentBudgetCap::Messages,
+                used: 9,
+                limit: Some(200),
+            }],
         }),
         users: vec![],
     };
@@ -302,7 +292,6 @@ fn directory_and_profile_round_trip() {
                 "activitySummary": {"delivered": 4, "acknowledged": 3, "posted": 9, "suppressed": 0},
                 "budgetUsage": [
                     {"cap": "messages", "used": 9, "limit": 200},
-                    {"cap": "board_posts", "used": 0, "limit": null},
                 ],
             },
             "users": [],
@@ -392,7 +381,7 @@ fn s4_sync_events_round_trip() {
             "room:12",
             SyncPayload::AgentSteps(AgentStepsChanged {
                 room_id: 12,
-                message_id: Some(9001),
+                message_id: 9001,
                 thread_id: None,
                 steps: vec![step()],
             }),
@@ -402,11 +391,11 @@ fn s4_sync_events_round_trip() {
             "thread:88",
             SyncPayload::AgentSteps(AgentStepsChanged {
                 room_id: 12,
-                message_id: None,
+                message_id: 9001,
                 thread_id: Some(88),
                 steps: vec![],
             }),
-            json!({"type": "agent.steps", "data": {"roomId": 12, "messageId": null, "threadId": 88, "steps": []}}),
+            json!({"type": "agent.steps", "data": {"roomId": 12, "messageId": 9001, "threadId": 88, "steps": []}}),
         ),
         (
             "user",

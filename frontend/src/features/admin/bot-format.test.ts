@@ -19,7 +19,6 @@ const bender: Bot = {
     runtime: null,
     description: null,
     dailyMessageCap: 50,
-    dailyBoardPostCap: null,
     dailyExternalActionCap: 5,
     usage: "0/50 messages",
     suspended: false,
@@ -37,7 +36,6 @@ describe("the bot form", () => {
 
     expect(form.iconName).toBe("");
     expect(form.dailyMessageCap).toBe("50");
-    expect(form.dailyBoardPostCap).toBe("");
   });
 
   it("posts every field as typed, as the classic form does", () => {
@@ -45,7 +43,6 @@ describe("the bot form", () => {
 
     expect(change.webhookUrl).toBe("https://example.com/bender");
     expect(change.agent?.dailyMessageCap).toBe("lots");
-    expect(change.agent?.dailyBoardPostCap).toBe("");
   });
 
   it("leaves the webhook URL to administrators and the agent to bots that have one", () => {

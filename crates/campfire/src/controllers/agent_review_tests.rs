@@ -25,7 +25,7 @@ fn tool(name: &str, arguments: Value) -> Value {
 pub(super) async fn readers() -> TestApp {
     let app = setup().await.without_job_runner().await;
     app.db().write(|tx| {
-        tx.conn().execute("INSERT INTO channel_threads(id,name,room_id,creator_id,work_owner_id,work_status,last_activity_at,created_at,updated_at,messages_count) VALUES(?,'Query probe',?,?,?,'in_progress',?,?,?,50)",rusqlite::params![THREAD,ROOM,DAVID,BOT,tx.now(),tx.now(),tx.now()])?;
+        tx.conn().execute("INSERT INTO channel_threads(id,name,room_id,creator_id,last_activity_at,created_at,updated_at,messages_count) VALUES(?,'Query probe',?,?, ?,?,?,50)",rusqlite::params![THREAD,ROOM,DAVID,tx.now(),tx.now(),tx.now()])?;
         for n in 0..50_i64 {
             for (id, thread) in [(1996001000+n,None),(1996002000+n,Some(THREAD))] {
                 tx.conn().execute("INSERT INTO messages(id,room_id,creator_id,thread_id,client_message_id,markdown_source,created_at,updated_at) VALUES(?,?,?,?,?,'Query probe',?,?)",rusqlite::params![id,ROOM,DAVID,thread,format!("pr192-read-{id}"),tx.now(),tx.now()])?;
@@ -133,83 +133,6 @@ async fn pr192_context_thread_query_count_is_flat() {
     history_queries(true, true).await;
 }
 
-async fn work_queries(board: bool) {
-    let app = readers().await;
-    app.db()
-        .write(move |tx| {
-            tx.conn()
-                .execute("UPDATE agents SET owner_id=NULL WHERE id=?", [AGENT])?;
-            tx.conn().execute(
-                "UPDATE channel_threads SET work_owner_id=NULL WHERE work_owner_id=?",
-                [BOT],
-            )?;
-            if board {
-                tx.conn()
-                    .execute("UPDATE rooms SET type='Rooms::Board' WHERE id=?", [ROOM])?;
-            }
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let mut counts = Vec::new();
-    for (start, end) in [(0, 5), (5, 50)] {
-        app.db().write(move |tx| {
-            for n in start..end {
-                let id=1996003000+n;
-                tx.conn().execute("INSERT INTO channel_threads(id,name,room_id,creator_id,work_owner_id,work_status,last_activity_at,created_at,updated_at) VALUES(?,'Work query probe',?,?,?,'in_progress',?,?,?)",rusqlite::params![id,ROOM,DAVID,BOT,tx.now(),tx.now(),tx.now()])?;
-                tx.conn().execute("INSERT INTO thread_tags(channel_thread_id,name,created_at,updated_at) VALUES(?,'probe',?,?)",rusqlite::params![id,tx.now(),tx.now()])?;
-            }
-            Ok(())
-        }).await.unwrap();
-        let path = if board {
-            format!("/rooms/{ROOM}/agents/posts?owner=agents&tag=probe")
-        } else {
-            "/agents/work".into()
-        };
-        let name = if board {
-            "list_board_posts"
-        } else {
-            "list_work"
-        };
-        let args = if board {
-            json!({"room_id":ROOM,"owner":"agents","tag":"probe"})
-        } else {
-            json!({})
-        };
-        let rest = measure(
-            &app,
-            if board { "board_rest" } else { "work_rest" },
-            end as usize,
-            Method::GET,
-            &path,
-            None,
-        )
-        .await;
-        let mcp = measure(
-            &app,
-            if board { "board_mcp" } else { "work_mcp" },
-            end as usize,
-            Method::POST,
-            "/agents/mcp",
-            Some(tool(name, args)),
-        )
-        .await;
-        counts.push((rest, mcp));
-    }
-    assert_eq!(
-        counts[0], counts[1],
-        "REST and MCP reader SELECTs must stay flat from 5 to 50 rows: {counts:?}"
-    );
-}
-#[tokio::test]
-async fn pr192_owned_work_query_count_is_flat() {
-    work_queries(false).await;
-}
-#[tokio::test]
-async fn pr192_board_filters_query_count_is_flat() {
-    work_queries(true).await;
-}
-
 pub(super) async fn snapshot(app: &TestApp) -> String {
     use sha2::{Digest, Sha256};
     let rows = app
@@ -223,7 +146,6 @@ pub(super) async fn snapshot(app: &TestApp) -> String {
                 "messages",
                 "channel_threads",
                 "thread_memberships",
-                "work_thread_events",
                 "agent_events",
                 "background_jobs",
                 "active_storage_blobs",
@@ -269,7 +191,7 @@ pub(super) fn stored_files(app: &TestApp) -> Vec<std::path::PathBuf> {
 async fn pr192_failed_thread_attachment_preserves_post_reopen_and_retry_job() {
     let app = setup().await.without_job_runner().await;
     app.db().write(|tx| {
-        tx.conn().execute_batch("INSERT INTO channel_threads(id,name,room_id,creator_id,work_owner_id,work_status,closed_at,last_activity_at,created_at,updated_at) VALUES(1900700020,'Review',486777696,394959859,394959859,'in_progress','2026-03-01 16:00:00','2026-03-01 16:00:00','2026-03-01 16:00:00','2026-03-01 16:00:00'); CREATE TRIGGER review_reject_variant BEFORE INSERT ON active_storage_variant_records BEGIN SELECT RAISE(ABORT,'review variant failure'); END")?;
+        tx.conn().execute_batch("INSERT INTO channel_threads(id,name,room_id,creator_id,closed_at,last_activity_at,created_at,updated_at) VALUES(1900700020,'Review',486777696,394959859,'2026-03-01 16:00:00','2026-03-01 16:00:00','2026-03-01 16:00:00','2026-03-01 16:00:00'); CREATE TRIGGER review_reject_variant BEFORE INSERT ON active_storage_variant_records BEGIN SELECT RAISE(ABORT,'review variant failure'); END")?;
         Ok(())
     }).await.unwrap();
     let vectors: Value = serde_json::from_str(include_str!(
@@ -322,13 +244,11 @@ async fn differential(approval: bool) {
         let name = case["name"].as_str().unwrap();
         let app = readers().await;
         let zone = case["setup"]["zone"].as_str().map(str::to_owned);
-        let board = case["setup"]["board"].as_bool().unwrap_or(false);
         app.db().write(move |tx| {
             if let Some(zone)=zone {
                 tx.conn().execute("UPDATE users SET time_zone=? WHERE id=?",rusqlite::params![zone,BOT])?;
                 tx.conn().execute("INSERT INTO agent_grants(agent_id,capability,granted_by_id,created_at,updated_at) VALUES(?,'external_action',?,?,?)",rusqlite::params![AGENT,DAVID,tx.now(),tx.now()])?;
             }
-            if board {tx.conn().execute("UPDATE rooms SET type='Rooms::Board' WHERE id=?",[ROOM])?;}
             Ok(())
         }).await.unwrap();
         let mut req = request(

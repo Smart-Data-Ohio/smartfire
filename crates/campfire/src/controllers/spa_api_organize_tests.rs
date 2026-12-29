@@ -1488,17 +1488,16 @@ async fn workspace_room_moves_before_a_room_counting_rooms_the_admin_is_not_in()
 }
 
 #[tokio::test]
-async fn personal_categories_accept_directs_boards_voice_and_stages_while_shared_rejects_directs() {
+async fn personal_categories_accept_directs_voice_and_stages_while_shared_rejects_directs() {
     const GROUP: i64 = 699448329;
     let Some(a) = app(true).await else { return };
     clean_slate(&a).await;
-    let (board, voice, stage) = a
+    let (voice, stage) = a
         .db()
         .write(|tx| {
-            let board = Room::create_for(tx, RoomType::Board, Some("Roadmap"), DAVID, &[DAVID])?;
             let voice = Room::create_for(tx, RoomType::Voice, Some("Lounge"), DAVID, &[DAVID])?;
             let stage = Room::create_for(tx, RoomType::Stage, Some("Hall"), DAVID, &[DAVID])?;
-            Ok((board.id, voice.id, stage.id))
+            Ok((voice.id, stage.id))
         })
         .await
         .unwrap();
@@ -1518,8 +1517,8 @@ async fn personal_categories_accept_directs_boards_voice_and_stages_while_shared
     let admin_cat: api::RoomCategory = parse(&reply);
     sync.until(category_upserted(admin_cat.id), |_| false).await;
 
-    // 1:1 DM, group DM, board, voice and stage all enter a personal category.
-    for room_id in [DIRECT_DAVID_JASON, GROUP, board, voice, stage] {
+    // 1:1 DM, group DM, voice and stage all enter a personal category.
+    for room_id in [DIRECT_DAVID_JASON, GROUP, voice, stage] {
         let path = format!("/api/v1/rooms/{room_id}/category");
         let assigned: api::SidebarRow = ok(&send(
             &mut david,

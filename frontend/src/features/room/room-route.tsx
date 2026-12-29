@@ -1,6 +1,5 @@
 import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
-import { Suspense, useEffect, useLayoutEffect } from "react";
-import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
+import { useEffect, useLayoutEffect } from "react";
 import { store, useStore } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
@@ -13,7 +12,6 @@ import { useTheaterChat } from "../huddle/theater-chat.ts";
 import { RightPane } from "../panes/right-pane.tsx";
 import { usePhoneLayout, useRightPaneView, useRoomPaneLifecycle } from "../panes/use-right-pane.ts";
 import { RoomSettingsHost } from "../rooms/room-settings-host.tsx";
-import { PageLoading } from "../shell/page-loading.tsx";
 import { prefetchThreadMemberships } from "../threads/prefetch.ts";
 import { JoinRoom } from "./join-preview.tsx";
 import type { RoomAccess } from "./message-destination.ts";
@@ -21,13 +19,6 @@ import { followPermalink } from "./permalink-follow.ts";
 import { RoomHeader } from "./room-header.tsx";
 import { Timeline } from "./timeline.tsx";
 import "./room.css";
-
-/** A board's posts, in their own chunk (with boards.css) so chat rooms never load them. */
-const BoardView = lazy(async () => {
-  const module = await import("../boards/board-view.tsx");
-
-  return { default: module.BoardView };
-});
 
 /**
  * Member when the sidebar or the room detail says so. A ready sidebar that omits the room, or a
@@ -52,8 +43,8 @@ function roomAccess(roomId: number): RoomAccess | null {
 
 /**
  * `/app/r/$roomId` (and its permalink, thread and "Create Fizzy card" children): opens the room on
- * the sync engine while it's on screen, then lays out header, timeline and composer (a board shows
- * its posts instead). Switching rooms keys the pane, so each conversation starts fresh and the
+ * the sync engine while it is on screen, then lays out header, timeline and composer.
+ * Switching rooms keys the pane, so each conversation starts fresh and the
  * header cross-fades in.
  */
 export function RoomRoute() {
@@ -190,16 +181,8 @@ function RoomPane({ roomId, focusMessageId }: RoomPaneProps) {
         <LazyCallView roomId={roomId} />
         <div className="room-part" inert={callCovers && !chatBeside}>
           <JoinBanner roomId={roomId} />
-          {kind === "board" ? (
-            <Suspense fallback={<PageLoading />}>
-              <BoardView roomId={roomId} />
-            </Suspense>
-          ) : (
-            <>
-              <Timeline roomId={roomId} focusMessageId={focusMessageId} />
-              <Composer roomId={roomId} />
-            </>
-          )}
+          <Timeline roomId={roomId} focusMessageId={focusMessageId} />
+          <Composer roomId={roomId} />
         </div>
       </section>
       <RightPane roomId={roomId} />

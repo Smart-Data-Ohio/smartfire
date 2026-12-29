@@ -315,7 +315,7 @@ export function createMeAgents(
       key: null,
       github: null,
       removed: false,
-      agent: { ...agentRecord(nextId++), caps: [200, null, null] },
+      agent: { ...agentRecord(nextId++), caps: [200, null] },
       roomIds: [],
       createdAt: timestamp(ctx.now()),
       lastUsedAt: null,

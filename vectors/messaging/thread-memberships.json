@@ -56,13 +56,6 @@
           "closed_at": null,
           "locked_at": null,
           "auto_archive_after_minutes": 4320,
-          "work": false,
-          "work_status": null,
-          "work_owner_id": null,
-          "work_owner": null,
-          "work_owner_active": false,
-          "work_history": null,
-          "work_owner_options": null,
           "joined": true,
           "unread": false,
           "involvement": "mentions",
@@ -84,12 +77,7 @@
             "can_reopen": true,
             "can_lock": true,
             "can_unlock": true,
-            "can_delete": true,
-            "can_convert_work": true,
-            "can_manage_work": false,
-            "can_update_work_status": false,
-            "can_assign_work": false,
-            "can_remove_work": false
+            "can_delete": true
           }
         },
         "membership": {
@@ -100,7 +88,7 @@
           "joined_at": "2026-03-02T16:00:02.000Z"
         }
       },
-      "json_text": "{\"thread\":{\"id\":9,\"name\":\"Membership thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"work\":false,\"work_status\":null,\"work_owner_id\":null,\"work_owner\":null,\"work_owner_active\":false,\"work_history\":null,\"work_owner_options\":null,\"joined\":true,\"unread\":false,\"involvement\":\"mentions\",\"message_count\":0,\"member_count\":1,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":true,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true,\"can_convert_work\":true,\"can_manage_work\":false,\"can_update_work_status\":false,\"can_assign_work\":false,\"can_remove_work\":false}},\"membership\":{\"id\":7,\"user_id\":127326141,\"involvement\":\"mentions\",\"unread_at\":null,\"joined_at\":\"2026-03-02T16:00:02.000Z\"}}",
+      "json_text": "{\"thread\":{\"id\":9,\"name\":\"Membership thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"joined\":true,\"unread\":false,\"involvement\":\"mentions\",\"message_count\":0,\"member_count\":1,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":true,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true}},\"membership\":{\"id\":7,\"user_id\":127326141,\"involvement\":\"mentions\",\"unread_at\":null,\"joined_at\":\"2026-03-02T16:00:02.000Z\"}}",
       "cache_control": "no-store",
       "location": null,
       "membership": {
@@ -132,13 +120,6 @@
           "closed_at": null,
           "locked_at": null,
           "auto_archive_after_minutes": 4320,
-          "work": false,
-          "work_status": null,
-          "work_owner_id": null,
-          "work_owner": null,
-          "work_owner_active": false,
-          "work_history": null,
-          "work_owner_options": null,
           "joined": true,
           "unread": false,
           "involvement": "everything",
@@ -160,12 +141,7 @@
             "can_reopen": true,
             "can_lock": true,
             "can_unlock": true,
-            "can_delete": true,
-            "can_convert_work": true,
-            "can_manage_work": false,
-            "can_update_work_status": false,
-            "can_assign_work": false,
-            "can_remove_work": false
+            "can_delete": true
           }
         },
         "membership": {
@@ -176,7 +152,7 @@
           "joined_at": "2026-03-02T16:00:02.000Z"
         }
       },
-      "json_text": "{\"thread\":{\"id\":9,\"name\":\"Membership thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"work\":false,\"work_status\":null,\"work_owner_id\":null,\"work_owner\":null,\"work_owner_active\":false,\"work_history\":null,\"work_owner_options\":null,\"joined\":true,\"unread\":false,\"involvement\":\"everything\",\"message_count\":0,\"member_count\":1,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":true,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true,\"can_convert_work\":true,\"can_manage_work\":false,\"can_update_work_status\":false,\"can_assign_work\":false,\"can_remove_work\":false}},\"membership\":{\"id\":7,\"user_id\":127326141,\"involvement\":\"everything\",\"unread_at\":null,\"joined_at\":\"2026-03-02T16:00:02.000Z\"}}",
+      "json_text": "{\"thread\":{\"id\":9,\"name\":\"Membership thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"joined\":true,\"unread\":false,\"involvement\":\"everything\",\"message_count\":0,\"member_count\":1,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":true,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true}},\"membership\":{\"id\":7,\"user_id\":127326141,\"involvement\":\"everything\",\"unread_at\":null,\"joined_at\":\"2026-03-02T16:00:02.000Z\"}}",
       "cache_control": "no-store",
       "location": null,
       "membership": {
@@ -232,13 +208,6 @@
           "closed_at": null,
           "locked_at": null,
           "auto_archive_after_minutes": 4320,
-          "work": false,
-          "work_status": null,
-          "work_owner_id": null,
-          "work_owner": null,
-          "work_owner_active": false,
-          "work_history": null,
-          "work_owner_options": null,
           "joined": true,
           "unread": false,
           "involvement": "everything",
@@ -260,12 +229,7 @@
             "can_reopen": true,
             "can_lock": true,
             "can_unlock": true,
-            "can_delete": true,
-            "can_convert_work": true,
-            "can_manage_work": false,
-            "can_update_work_status": false,
-            "can_assign_work": false,
-            "can_remove_work": false
+            "can_delete": true
           }
         },
         "membership": {
@@ -276,7 +240,7 @@
           "joined_at": "2026-03-02T16:00:02.000Z"
         }
       },
-      "json_text": "{\"thread\":{\"id\":9,\"name\":\"Membership thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"work\":false,\"work_status\":null,\"work_owner_id\":null,\"work_owner\":null,\"work_owner_active\":false,\"work_history\":null,\"work_owner_options\":null,\"joined\":true,\"unread\":false,\"involvement\":\"everything\",\"message_count\":0,\"member_count\":1,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":true,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true,\"can_convert_work\":true,\"can_manage_work\":false,\"can_update_work_status\":false,\"can_assign_work\":false,\"can_remove_work\":false}},\"membership\":{\"id\":7,\"user_id\":127326141,\"involvement\":\"everything\",\"unread_at\":null,\"joined_at\":\"2026-03-02T16:00:02.000Z\"}}",
+      "json_text": "{\"thread\":{\"id\":9,\"name\":\"Membership thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"joined\":true,\"unread\":false,\"involvement\":\"everything\",\"message_count\":0,\"member_count\":1,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":true,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true}},\"membership\":{\"id\":7,\"user_id\":127326141,\"involvement\":\"everything\",\"unread_at\":null,\"joined_at\":\"2026-03-02T16:00:02.000Z\"}}",
       "cache_control": "no-store",
       "location": null,
       "membership": {
@@ -306,13 +270,6 @@
           "closed_at": null,
           "locked_at": null,
           "auto_archive_after_minutes": 4320,
-          "work": false,
-          "work_status": null,
-          "work_owner_id": null,
-          "work_owner": null,
-          "work_owner_active": false,
-          "work_history": null,
-          "work_owner_options": null,
           "joined": true,
           "unread": false,
           "involvement": "everything",
@@ -334,12 +291,7 @@
             "can_reopen": true,
             "can_lock": true,
             "can_unlock": true,
-            "can_delete": true,
-            "can_convert_work": true,
-            "can_manage_work": false,
-            "can_update_work_status": false,
-            "can_assign_work": false,
-            "can_remove_work": false
+            "can_delete": true
           }
         },
         "membership": {
@@ -350,7 +302,7 @@
           "joined_at": "2026-03-02T16:00:02.000Z"
         }
       },
-      "json_text": "{\"thread\":{\"id\":9,\"name\":\"Membership thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"work\":false,\"work_status\":null,\"work_owner_id\":null,\"work_owner\":null,\"work_owner_active\":false,\"work_history\":null,\"work_owner_options\":null,\"joined\":true,\"unread\":false,\"involvement\":\"everything\",\"message_count\":0,\"member_count\":1,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":true,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true,\"can_convert_work\":true,\"can_manage_work\":false,\"can_update_work_status\":false,\"can_assign_work\":false,\"can_remove_work\":false}},\"membership\":{\"id\":7,\"user_id\":127326141,\"involvement\":\"everything\",\"unread_at\":null,\"joined_at\":\"2026-03-02T16:00:02.000Z\"}}",
+      "json_text": "{\"thread\":{\"id\":9,\"name\":\"Membership thread\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":935962058,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"joined\":true,\"unread\":false,\"involvement\":\"everything\",\"message_count\":0,\"member_count\":1,\"creator\":{\"id\":149087659,\"name\":\"Jason\",\"role\":\"administrator\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6MTQ5MDg3NjU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--6ab1dc9205475402f2a2d59c27beba22032063f81ed01ac8f39bce177563c4fc/avatar?v=20260125160000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/9\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=9\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":true,\"can_lock\":true,\"can_unlock\":true,\"can_delete\":true}},\"membership\":{\"id\":7,\"user_id\":127326141,\"involvement\":\"everything\",\"unread_at\":null,\"joined_at\":\"2026-03-02T16:00:02.000Z\"}}",
       "cache_control": "no-store",
       "location": null,
       "membership": {

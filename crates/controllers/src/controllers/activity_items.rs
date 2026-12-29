@@ -53,7 +53,7 @@ pub async fn index(c: &mut Ctx) -> Result {
             )?;
             let unread = ActivityItem::unread_count(conn, &viewer, app.db.env().now())? as usize;
             let next = (rows.len() == 100).then(|| rows.last().unwrap().id);
-            let sources = activity::Sources::load_json(conn, &rows)?;
+            let sources = activity::Sources::load(conn, &rows)?;
             let payloads = rows
                 .iter()
                 .map(|item| activity::payload_with_sources(conn, &app, item, &sources))

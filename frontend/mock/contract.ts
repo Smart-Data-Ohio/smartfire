@@ -273,12 +273,11 @@ const searchSectionRow = fieldsOf<SearchSectionRow>({
   roomKind: isString,
   title: isString,
   time: isString,
-  workStatus: nullableString,
   cancelled: isBoolean,
 });
 
 const searchSection = fieldsOf<SearchSection>({
-  kind: literal(["board_posts", "work_threads", "events"]),
+  kind: literal(["events"]),
   rows: arrayOf(searchSectionRow),
 });
 

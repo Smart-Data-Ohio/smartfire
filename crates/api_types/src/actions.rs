@@ -110,7 +110,7 @@ pub struct SavedChanged {
 }
 
 /// `GET /api/v1/forward_destinations`: where the viewer may forward to
-/// (`message_forwards#destinations`): their rooms except boards, sorted by name, each with its
+/// (`message_forwards#destinations`): their rooms, sorted by name, each with its
 /// most recently active threads (up to 50; fewer for someone in more than 40 rooms). Locked
 /// threads are left out.
 ///
@@ -153,7 +153,7 @@ pub struct ForwardThread {
 /// (`message_forwards#create`). Each destination gets a new message with a frozen copy of the
 /// body, the attachment and the note, published as `message.created` there.
 ///
-/// 422 when: not 1 to 5 destinations, a room isn't the viewer's or is a board, a thread doesn't
+/// 422 when: not 1 to 5 destinations, a room isn't the viewer's, a thread doesn't
 /// belong to its room or is locked, a destination repeats, or the note is
 /// over 50 000 characters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

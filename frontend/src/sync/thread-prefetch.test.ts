@@ -3,11 +3,11 @@ import { Deferred, Effect, Fiber } from "effect";
 import { FakeApi } from "../api/testing.ts";
 import { membershipFixture, threadFixture } from "../features/threads/test-fixtures.ts";
 import type { ThreadList } from "../gen/ThreadList.ts";
+import { captureThreadRead } from "../store/membership-changes.ts";
 import type { SyncEvent } from "../store/model.ts";
 import { applyEvents } from "../store/reducers.ts";
 import { initialState, type State } from "../store/state.ts";
 import { mutations, store } from "../store/store.ts";
-import { captureWorkRead } from "../store/work.ts";
 import { mergeThreadSummaries, prefetchMemberships } from "./thread-prefetch.ts";
 
 /** The list landing on `state` with nothing in between since it was asked for. */
@@ -16,7 +16,7 @@ const merge = (state: State, list: ThreadList) =>
     state,
     list,
     state.removalCount,
-    captureWorkRead(state),
+    captureThreadRead(state),
     state.threadMemberships,
   );
 
@@ -82,7 +82,7 @@ describe("mergeThreadSummaries", () => {
   });
 
   it("leaves out a thread removed after the list was asked for, and its membership", () => {
-    const read = captureWorkRead(initialState);
+    const read = captureThreadRead(initialState);
 
     const removed = applyEvents(
       initialState,
@@ -111,7 +111,7 @@ describe("mergeThreadSummaries", () => {
   });
 
   it("doesn't bring back an unread mark a thread.read cleared after the list was asked for", () => {
-    const asked = captureWorkRead(initialState);
+    const asked = captureThreadRead(initialState);
 
     const read = applyEvents(
       initialState,

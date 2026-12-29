@@ -5,7 +5,7 @@ import type { MessageDTO } from "../../store/model.ts";
 import { emptyTimeline } from "../../store/state.ts";
 import { mutations, store, useStore } from "../../store/store.ts";
 import { timelineItems } from "../room/timeline-items.ts";
-import { threadDetailFixture } from "../work/test-fixtures.ts";
+import { threadDetailFixture } from "../threads/test-fixtures.ts";
 import { IgnoredGate, IgnoredNotice, ignoredLabel, useRunReveal } from "./message-content.tsx";
 
 const ROOM = 4;
@@ -222,7 +222,7 @@ describe("ignored messages", () => {
     // The detail was requested before the unignore and answers after it, newer than what's held.
     act(() =>
       mutations.loadThreadDetail({
-        ...threadDetailFixture(50, null, null),
+        ...threadDetailFixture(50),
         parentMessage: { ...parent, ignored: true, updatedAt: "2026-10-11T12:00:00.000Z" },
       }),
     );

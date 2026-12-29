@@ -6,20 +6,16 @@ use crate::models::agent_credential;
 use crate::models::boost::SHORTCODE_LIMIT;
 use crate::models::calendar_event::changes::EventChanges;
 use crate::models::calendar_event::{DESCRIPTION_LIMIT, TITLE_LIMIT, recurrence};
-use crate::models::channel_thread::{checked_tag_names, normalize_tag_names};
 use crate::models::personal_agents::{ACCESS_ROOM_LIMIT, Access};
 use crate::models::poll::ballot;
 use crate::models::search_query::SearchQuery;
 use crate::models::user::{BIO_LIMIT, EMAIL_ADDRESS_LIMIT, NAME_LIMIT};
-use crate::models::work_handoff::normalize_list;
 use crate::models::{room, room::Room};
 use crate::{
-    Agent, AgentChanges, AgentCredential, Boost, CalendarEvent, Error, HandoffPackage,
-    MessageChanges, NewCalendarEvent, NewUser, NewWorkHandoff, RoomType, Search, Timestamp, User,
-    UserChanges, WorkHandoff,
+    Agent, AgentChanges, AgentCredential, Boost, CalendarEvent, Error, MessageChanges,
+    NewCalendarEvent, NewUser, RoomType, Search, Timestamp, User, UserChanges,
 };
 use rusqlite::params;
-use serde_json::json;
 
 fn invalid<T: std::fmt::Debug>(result: Result<T>) -> crate::Errors {
     match result {
@@ -208,73 +204,6 @@ fn an_agent_access_choice_lists_each_room_and_capability_once() {
 }
 
 #[test]
-fn a_tag_list_is_read_only_as_far_as_its_limit_needs() {
-    let names: Vec<String> = (0..10_000).map(|n| format!("tag-{n}")).collect();
-    assert_eq!(normalize_tag_names(&names), names[..50]);
-    assert_eq!(
-        invalid(checked_tag_names(&names)).on("tags"),
-        ["are limited to 5 per post"]
-    );
-    assert_eq!(
-        invalid(checked_tag_names(&["t".repeat(31)])).on("tags"),
-        ["must be at most 30 characters"]
-    );
-    let repeated: Vec<String> = (0..10_000).map(|n| format!(" Tag-{} ", n % 5)).collect();
-    assert_eq!(
-        checked_tag_names(&repeated).unwrap(),
-        ["tag-0", "tag-1", "tag-2", "tag-3", "tag-4"]
-    );
-}
-
-#[test]
-fn a_handoff_list_is_read_only_as_far_as_its_limit_needs() {
-    let links: Vec<String> = (0..10_000)
-        .map(|n| format!("https://example.test/{n}"))
-        .collect();
-    assert_eq!(normalize_list(&json!(links)), links[..11]);
-    assert_eq!(normalize_list(&json!(links.join("\n"))), links[..11]);
-
-    let package = |summary: &str, links: serde_json::Value| HandoffPackage {
-        summary: summary.into(),
-        links,
-        open_questions: json!(["Who signs off?", " Who signs off? "]),
-    };
-    let checked = package("Done", json!(links[..10])).checked().unwrap();
-    assert_eq!(checked.links, json!(links[..10]));
-    assert_eq!(checked.open_questions, json!(["Who signs off?"]));
-    let errors = invalid(package(&"s".repeat(2_001), json!(links)).checked());
-    assert_eq!(
-        errors.on("summary"),
-        ["is too long (maximum is 2000 characters)"]
-    );
-    assert_eq!(errors.on("links"), ["are limited to 10 per handoff"]);
-    let long = json!([format!("https://example.test/{}", "p".repeat(500))]);
-    assert_eq!(
-        invalid(package("Done", long.clone()).checked()).on("links"),
-        ["must be at most 500 characters each"]
-    );
-
-    let t = TestDb::new();
-    t.write(move |tx| {
-        let errors = invalid(WorkHandoff::create(
-            tx,
-            NewWorkHandoff {
-                channel_thread_id: 0,
-                sender_id: id("david"),
-                receiver_agent_id: id("bender_agent"),
-                summary: "Done".into(),
-                links: long,
-                open_questions: json!(vec!["q".repeat(501)]),
-            },
-        ));
-        for field in ["links", "open_questions"] {
-            assert_eq!(errors.on(field), ["must be at most 500 characters each"]);
-        }
-        Ok(())
-    });
-}
-
-#[test]
 fn a_ballot_names_no_more_options_than_a_poll_can_have() {
     assert_eq!(ballot(&[3, 1, 3, 2, 1].repeat(1_000)).unwrap(), [3, 1, 2]);
     assert!(ballot(&(0..10).collect::<Vec<_>>()).is_some());
@@ -311,12 +240,7 @@ fn every_kind_of_room_has_a_bounded_name() {
     let name = "é".repeat(room::NAME_LIMIT);
     t.write(move |tx| {
         let long = format!("{name}é");
-        for kind in [
-            RoomType::Open,
-            RoomType::Closed,
-            RoomType::Board,
-            RoomType::Voice,
-        ] {
+        for kind in [RoomType::Open, RoomType::Closed, RoomType::Voice] {
             let members = [id("david")];
             Room::create_for(tx, kind, Some(&name), id("david"), &members)?;
             let errors = invalid(Room::create_for(

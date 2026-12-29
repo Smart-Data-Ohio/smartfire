@@ -125,32 +125,6 @@
       }
     },
     {
-      "name": "attachment_rest_4",
-      "method": "post",
-      "path": "/rooms/486777696/agents/messages",
-      "body": "--ws11api-attachment\r\nContent-Disposition: form-data; name=\"message[attachment]\"; filename=\"note.txt\"\r\nContent-Type: text/plain\r\n\r\nAttachment α & β\r\n--ws11api-attachment\r\nContent-Disposition: form-data; name=\"message[client_message_id]\"\r\n\r\nattachment-false-4\r\n--ws11api-attachment--\r\n",
-      "setup": {
-        "board": true,
-        "content_type": "multipart/form-data; boundary=ws11api-attachment",
-        "attachment_case": true,
-        "bot_key": false
-      },
-      "attachment_state": {
-        "messages": 0,
-        "attachment": null,
-        "markdown_source": null
-      },
-      "status": 422,
-      "response_body": "{\"errors\":{\"thread\":[\"must be present in a board\"]}}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null
-      }
-    },
-    {
       "name": "attachment_bot_0",
       "method": "post",
       "path": "/rooms/486777696/394959859-BenderToken1/messages",
@@ -267,32 +241,6 @@
       "response_body": "{\"error\":\"Forbidden: agent lacks post_messages capability\"}",
       "response_headers": {
         "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null
-      }
-    },
-    {
-      "name": "attachment_bot_4",
-      "method": "post",
-      "path": "/rooms/486777696/394959859-BenderToken1/messages",
-      "body": "--ws11api-attachment\r\nContent-Disposition: form-data; name=\"attachment\"; filename=\"note.txt\"\r\nContent-Type: text/plain\r\n\r\nAttachment α & β\r\n--ws11api-attachment\r\nContent-Disposition: form-data; name=\"message[client_message_id]\"\r\n\r\nattachment-true-4\r\n--ws11api-attachment--\r\n",
-      "setup": {
-        "board": true,
-        "content_type": "multipart/form-data; boundary=ws11api-attachment",
-        "attachment_case": true,
-        "bot_key": true
-      },
-      "attachment_state": {
-        "messages": 0,
-        "attachment": null,
-        "markdown_source": null
-      },
-      "status": 422,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "application/json",
         "Cache-Control": "no-cache",
         "Pragma": null,
         "Retry-After": null,
@@ -484,7 +432,7 @@
         "markdown_source": null
       },
       "status": 201,
-      "response_body": "{\"id\":1900700004,\"client_message_id\":\"attachment-extended-0\",\"created_at\":\"2026-03-02T16:00:00.000Z\",\"updated_at\":\"2026-03-02T16:00:00.000Z\",\"body\":{\"plain_text\":\"note.txt\",\"html\":\"\"},\"creator\":{\"id\":394959859,\"name\":\"Bender Bot\",\"role\":\"bot\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6Mzk0OTU5ODU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--45b4e2c6494b841a52f363f5aa9577b74bbe34cfadfa5a0a8085333f66406c93/avatar?v=20260102200000\",\"icon_name\":null,\"icon_avatar_url\":null},\"room\":{\"id\":486777696,\"icon_name\":null},\"thread_context\":{\"id\":1900700020,\"name\":\"Owned α & β\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":null,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"work\":true,\"work_status\":\"in_progress\",\"work_owner_id\":394959859,\"work_owner\":{\"id\":394959859,\"name\":\"Bender Bot\",\"role\":\"bot\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6Mzk0OTU5ODU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--45b4e2c6494b841a52f363f5aa9577b74bbe34cfadfa5a0a8085333f66406c93/avatar?v=20260102200000\",\"icon_name\":null,\"icon_avatar_url\":null,\"active\":true,\"human\":false,\"agent\":true},\"work_owner_active\":true,\"work_history\":null,\"work_owner_options\":null,\"joined\":true,\"unread\":false,\"involvement\":\"mentions\",\"message_count\":2,\"member_count\":1,\"creator\":{\"id\":394959859,\"name\":\"Bender Bot\",\"role\":\"bot\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6Mzk0OTU5ODU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--45b4e2c6494b841a52f363f5aa9577b74bbe34cfadfa5a0a8085333f66406c93/avatar?v=20260102200000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/1900700020\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=1900700020\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":true,\"can_lock\":false,\"can_unlock\":false,\"can_delete\":false,\"can_convert_work\":false,\"can_manage_work\":false,\"can_update_work_status\":false,\"can_assign_work\":false,\"can_remove_work\":false}},\"drive_attachments\":[],\"url\":\"http://campfire.test/rooms/486777696?message_id=1900700004&thread=1900700020\",\"thread_id\":1900700020}",
+      "response_body": "{\"id\":1900700004,\"client_message_id\":\"attachment-extended-0\",\"created_at\":\"2026-03-02T16:00:00.000Z\",\"updated_at\":\"2026-03-02T16:00:00.000Z\",\"body\":{\"plain_text\":\"note.txt\",\"html\":\"\"},\"creator\":{\"id\":394959859,\"name\":\"Bender Bot\",\"role\":\"bot\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6Mzk0OTU5ODU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--45b4e2c6494b841a52f363f5aa9577b74bbe34cfadfa5a0a8085333f66406c93/avatar?v=20260102200000\",\"icon_name\":null,\"icon_avatar_url\":null},\"room\":{\"id\":486777696,\"icon_name\":null},\"thread_context\":{\"id\":1900700020,\"name\":\"Owned α & β\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":null,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"joined\":true,\"unread\":false,\"involvement\":\"mentions\",\"message_count\":2,\"member_count\":1,\"creator\":{\"id\":394959859,\"name\":\"Bender Bot\",\"role\":\"bot\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6Mzk0OTU5ODU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--45b4e2c6494b841a52f363f5aa9577b74bbe34cfadfa5a0a8085333f66406c93/avatar?v=20260102200000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/1900700020\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=1900700020\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":true,\"can_lock\":false,\"can_unlock\":false,\"can_delete\":false}},\"drive_attachments\":[],\"url\":\"http://campfire.test/rooms/486777696?message_id=1900700004&thread=1900700020\",\"thread_id\":1900700020}",
       "response_headers": {
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "max-age=0, private, must-revalidate",
@@ -537,40 +485,6 @@
       "response_headers": {
         "Content-Type": "application/json",
         "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null
-      }
-    },
-    {
-      "name": "attachment_extended_rest_3",
-      "method": "post",
-      "path": "/rooms/486777696/agents/messages",
-      "body": "--ws11api-attachment\r\nContent-Disposition: form-data; name=\"message[attachment]\"; filename=\"note.txt\"\r\nContent-Type: text/plain\r\n\r\nAttachment α & β\r\n--ws11api-attachment\r\nContent-Disposition: form-data; name=\"message[client_message_id]\"\r\n\r\nattachment-extended-3\r\n--ws11api-attachment\r\nContent-Disposition: form-data; name=\"thread_id\"\r\n\r\n1900700020\r\n--ws11api-attachment--\r\n",
-      "setup": {
-        "board": true,
-        "content_type": "multipart/form-data; boundary=ws11api-attachment",
-        "attachment_case": true
-      },
-      "attachment_state": {
-        "messages": 1,
-        "attachment": {
-          "filename": "note.txt",
-          "content_type": "text/plain",
-          "byte_size": 18,
-          "checksum": "3tNQ06T7SdqpH3WZA9tcBA==",
-          "metadata": {
-            "identified": true,
-            "analyzed": true
-          }
-        },
-        "markdown_source": null
-      },
-      "status": 201,
-      "response_body": "{\"id\":1900700004,\"client_message_id\":\"attachment-extended-3\",\"created_at\":\"2026-03-02T16:00:00.000Z\",\"updated_at\":\"2026-03-02T16:00:00.000Z\",\"body\":{\"plain_text\":\"note.txt\",\"html\":\"\"},\"creator\":{\"id\":394959859,\"name\":\"Bender Bot\",\"role\":\"bot\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6Mzk0OTU5ODU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--45b4e2c6494b841a52f363f5aa9577b74bbe34cfadfa5a0a8085333f66406c93/avatar?v=20260102200000\",\"icon_name\":null,\"icon_avatar_url\":null},\"room\":{\"id\":486777696,\"icon_name\":null},\"thread_context\":{\"id\":1900700020,\"name\":\"Owned α & β\",\"status\":\"active\",\"room_id\":486777696,\"parent_message_id\":null,\"last_activity_at\":\"2026-03-02T16:00:00.000Z\",\"closed_at\":null,\"locked_at\":null,\"auto_archive_after_minutes\":4320,\"work\":true,\"work_status\":\"in_progress\",\"work_owner_id\":394959859,\"work_owner\":{\"id\":394959859,\"name\":\"Bender Bot\",\"role\":\"bot\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6Mzk0OTU5ODU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--45b4e2c6494b841a52f363f5aa9577b74bbe34cfadfa5a0a8085333f66406c93/avatar?v=20260102200000\",\"icon_name\":null,\"icon_avatar_url\":null,\"active\":true,\"human\":false,\"agent\":true},\"work_owner_active\":true,\"work_history\":null,\"work_owner_options\":null,\"joined\":true,\"unread\":false,\"involvement\":\"mentions\",\"message_count\":2,\"member_count\":1,\"creator\":{\"id\":394959859,\"name\":\"Bender Bot\",\"role\":\"bot\",\"avatar_url\":\"http://campfire.test/users/eyJfcmFpbHMiOnsiZGF0YSI6Mzk0OTU5ODU5LCJwdXIiOiJ1c2VyL2F2YXRhciJ9fQ--45b4e2c6494b841a52f363f5aa9577b74bbe34cfadfa5a0a8085333f66406c93/avatar?v=20260102200000\",\"icon_name\":null,\"icon_avatar_url\":null},\"url\":\"http://campfire.test/rooms/486777696/threads/1900700020\",\"permalink_url\":\"http://campfire.test/rooms/486777696?thread=1900700020\",\"permissions\":{\"can_rename\":true,\"can_close\":true,\"can_reopen\":true,\"can_lock\":false,\"can_unlock\":false,\"can_delete\":false,\"can_convert_work\":false,\"can_manage_work\":false,\"can_update_work_status\":false,\"can_assign_work\":false,\"can_remove_work\":false}},\"drive_attachments\":[],\"url\":\"http://campfire.test/rooms/486777696?message_id=1900700004&thread=1900700020\",\"thread_id\":1900700020}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "max-age=0, private, must-revalidate",
         "Pragma": null,
         "Retry-After": null,
         "Location": null
@@ -1155,32 +1069,6 @@
       }
     },
     {
-      "name": "attachment_rest_direct_1_4",
-      "method": "post",
-      "path": "/rooms/486777696/agents/messages",
-      "body": "{\"message\":{\"attachment\":\"eyJfcmFpbHMiOnsiZGF0YSI6MSwicHVyIjoiYmxvYl9pZCJ9fQ==--14b48c3590d22e2f1a34e72712de6f8ed8058887\",\"client_message_id\":\"direct-attachment_rest_direct_1_4\"}}",
-      "setup": {
-        "board": true,
-        "direct_blob": 1,
-        "attachment_case": true,
-        "bot_key": false
-      },
-      "attachment_state": {
-        "messages": 0,
-        "attachment": null,
-        "markdown_source": null
-      },
-      "status": 422,
-      "response_body": "{\"errors\":{\"thread\":[\"must be present in a board\"]}}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null
-      }
-    },
-    {
       "name": "attachment_rest_direct_9_0",
       "method": "post",
       "path": "/rooms/486777696/agents/messages",
@@ -1313,32 +1201,6 @@
       },
       "status": 403,
       "response_body": "{\"error\":\"Forbidden: agent lacks post_messages capability\"}",
-      "response_headers": {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null
-      }
-    },
-    {
-      "name": "attachment_rest_direct_9_4",
-      "method": "post",
-      "path": "/rooms/486777696/agents/messages",
-      "body": "{\"message\":{\"attachment\":\"eyJfcmFpbHMiOnsiZGF0YSI6OSwicHVyIjoiYmxvYl9pZCJ9fQ==--c23856e7781d3117ac0b64146ee20192b7afa09d\",\"client_message_id\":\"direct-attachment_rest_direct_9_4\"}}",
-      "setup": {
-        "board": true,
-        "direct_blob": 9,
-        "attachment_case": true,
-        "bot_key": false
-      },
-      "attachment_state": {
-        "messages": 0,
-        "attachment": null,
-        "markdown_source": null
-      },
-      "status": 422,
-      "response_body": "{\"errors\":{\"thread\":[\"must be present in a board\"]}}",
       "response_headers": {
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-cache",
@@ -1590,32 +1452,6 @@
       }
     },
     {
-      "name": "attachment_bot_direct_1_4",
-      "method": "post",
-      "path": "/rooms/486777696/394959859-BenderToken1/messages",
-      "body": "{\"attachment\":\"eyJfcmFpbHMiOnsiZGF0YSI6MSwicHVyIjoiYmxvYl9pZCJ9fQ==--14b48c3590d22e2f1a34e72712de6f8ed8058887\",\"message\":{\"client_message_id\":\"direct-attachment_bot_direct_1_4\"}}",
-      "setup": {
-        "board": true,
-        "direct_blob": 1,
-        "attachment_case": true,
-        "bot_key": true
-      },
-      "attachment_state": {
-        "messages": 0,
-        "attachment": null,
-        "markdown_source": null
-      },
-      "status": 422,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "application/json",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null
-      }
-    },
-    {
       "name": "attachment_bot_direct_9_0",
       "method": "post",
       "path": "/rooms/486777696/394959859-BenderToken1/messages",
@@ -1750,32 +1586,6 @@
       "response_body": "{\"error\":\"Forbidden: agent lacks post_messages capability\"}",
       "response_headers": {
         "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "Pragma": null,
-        "Retry-After": null,
-        "Location": null
-      }
-    },
-    {
-      "name": "attachment_bot_direct_9_4",
-      "method": "post",
-      "path": "/rooms/486777696/394959859-BenderToken1/messages",
-      "body": "{\"attachment\":\"eyJfcmFpbHMiOnsiZGF0YSI6OSwicHVyIjoiYmxvYl9pZCJ9fQ==--c23856e7781d3117ac0b64146ee20192b7afa09d\",\"message\":{\"client_message_id\":\"direct-attachment_bot_direct_9_4\"}}",
-      "setup": {
-        "board": true,
-        "direct_blob": 9,
-        "attachment_case": true,
-        "bot_key": true
-      },
-      "attachment_state": {
-        "messages": 0,
-        "attachment": null,
-        "markdown_source": null
-      },
-      "status": 422,
-      "response_body": "",
-      "response_headers": {
-        "Content-Type": "application/json",
         "Cache-Control": "no-cache",
         "Pragma": null,
         "Retry-After": null,

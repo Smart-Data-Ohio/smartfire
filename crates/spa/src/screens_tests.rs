@@ -220,7 +220,6 @@ fn only_intentional_aliases_share_a_url() {
                     ("rooms/closeds#edit", "/rooms/closeds/:id/edit"),
                     ("rooms/voices#edit", "/rooms/voices/:id/edit"),
                     ("rooms/stages#edit", "/rooms/stages/:id/edit"),
-                    ("rooms/boards#edit", "/rooms/boards/:id/edit"),
                 ],
             ),
         ]),
@@ -309,60 +308,6 @@ fn ported_classic_pages_map_to_their_spa_urls() {
     assert_eq!(
         spa_url("rooms#show", "//rooms/12/", None).as_deref(),
         Some("/app/r/12")
-    );
-}
-
-#[test]
-fn board_pages_and_workspace_work_are_ported() {
-    for (endpoint, classic, spa) in [
-        ("rooms#show", "/rooms/12", "/app/r/12"),
-        (
-            "channel_threads#show",
-            "/rooms/12/threads/9",
-            "/app/r/12/t/9",
-        ),
-        (
-            "channel_threads#new",
-            "/rooms/12/threads/new",
-            "/app/r/12/posts/new",
-        ),
-        (
-            "rooms/boards/automations#show",
-            "/rooms/boards/12/automations",
-            "/app/r/12/automations",
-        ),
-        ("work_threads#index", "/work", "/app/work"),
-        (
-            "threads/work/handoffs#new",
-            "/threads/9/work/handoff/new",
-            "/app/t/9/handoff",
-        ),
-        (
-            "threads/work/links#index",
-            "/threads/9/work/links",
-            "/app/t/9/links",
-        ),
-    ] {
-        assert_eq!(spa_url(endpoint, classic, None).as_deref(), Some(spa));
-        assert_eq!(classic_url(spa, None).as_deref(), Some(classic));
-    }
-    // The work filter carries over both ways.
-    assert_eq!(
-        spa_url("work_threads#index", "/work", Some("state=agents")).as_deref(),
-        Some("/app/work?state=agents")
-    );
-    assert_eq!(
-        classic_url("/app/work", Some("state=done")).as_deref(),
-        Some("/work?state=done")
-    );
-    // Creating the handoff stays a classic form post; only its page moves.
-    assert_eq!(
-        spa_url(
-            "threads/work/handoffs#create",
-            "/threads/9/work/handoff",
-            None
-        ),
-        None
     );
 }
 
@@ -472,11 +417,6 @@ fn room_new_and_edit_pages_open_the_create_dialog_and_the_settings() {
             "/rooms/stages/new",
             "/app/rooms/new/stage",
         ),
-        (
-            "rooms/boards#new",
-            "/rooms/boards/new",
-            "/app/rooms/new/board",
-        ),
     ] {
         assert_eq!(spa_url(endpoint, classic, None).as_deref(), Some(spa));
         assert_eq!(classic_url(spa, None).as_deref(), Some(classic));
@@ -486,7 +426,6 @@ fn room_new_and_edit_pages_open_the_create_dialog_and_the_settings() {
         ("rooms/closeds#edit", "/rooms/closeds/12/edit"),
         ("rooms/voices#edit", "/rooms/voices/12/edit"),
         ("rooms/stages#edit", "/rooms/stages/12/edit"),
-        ("rooms/boards#edit", "/rooms/boards/12/edit"),
     ] {
         assert_eq!(
             spa_url(endpoint, classic, None).as_deref(),

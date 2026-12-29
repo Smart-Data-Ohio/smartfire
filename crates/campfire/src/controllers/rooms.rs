@@ -72,18 +72,6 @@ mod remaining_query_tests;
 mod row_broadcast_tests;
 
 #[cfg(test)]
-mod boards_domain_tests;
-
-#[cfg(test)]
-mod boards_rails_cases;
-
-#[cfg(test)]
-mod board_destroy_tests;
-
-#[cfg(test)]
-mod board_automation_tests;
-
-#[cfg(test)]
 pub(crate) mod events {
 
     mod tests;

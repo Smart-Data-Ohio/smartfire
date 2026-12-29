@@ -36,9 +36,17 @@ data.
 
 The additive verifier compares before and after backups. It allows new tables and
 columns and checks existing columns, indexes, foreign keys, triggers and typed
-row values. A migration can retire specific tables or triggers listed by version
-in `crates/db/src/additive.rs`. The exception applies only when the version is
-new in the after backup. Objects that remain must still match.
+row values. The verifier lists each retirement by migration version in
+`crates/db/src/additive.rs`. A rule applies only when the after backup adds
+that version to a known migration history. The verifier reports each retired
+table and its row count.
+
+Migration `20261229013000` removes Boards, Board Automations, and thread
+work tracking. It retires nine tables and the listed columns, indexes, foreign
+keys, and triggers. It converts board rooms to closed rooms with their members,
+threads, and messages intact. The verifier checks all other retained values,
+including every other room type. Restore a pre-migration backup to recover
+retired data.
 
 A mismatch exits 1. Usage errors or unreadable input exit 2.
 
@@ -46,8 +54,8 @@ A mismatch exits 1. Usage errors or unreadable input exit 2.
 
 1. Add `crates/db/migrations/<VERSION>_<name>.sql`. Additive changes (new
    tables, columns, indexes) pass the release verifier. A table rebuild works
-   because foreign keys are off during the run, but the verifier rejects it as
-   not additive, so such a release needs an explicit decision.
+   because foreign keys are off during the run. Declare each retirement in
+   the verifier and test that the migration preserves all other data.
 2. Regenerate the schema files the build boots from:
    `CAMPFIRE_SCHEMA_DUMP=write cargo test -p campfire_db --lib schema::tests::schema_files`.
    That test fails while `crates/db/src/schema.sql`, `schema_migrations.txt` or

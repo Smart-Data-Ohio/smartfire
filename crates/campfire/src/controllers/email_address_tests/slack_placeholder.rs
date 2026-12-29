@@ -773,16 +773,13 @@ async fn slack_placeholder_claim_preserves_mention_activity_and_existing_state()
 }
 
 #[tokio::test]
-async fn slack_placeholder_claim_preserves_calendar_and_board_activity() {
-    use campfire_db::{
-        ActivityItem, BoardSlaNudge, CalendarEvent, ChannelThread, EventAttendance,
-        NewBoardSlaNudge, NewCalendarEvent, NewChannelThread,
-    };
+async fn slack_placeholder_claim_preserves_calendar_activity() {
+    use campfire_db::{ActivityItem, CalendarEvent, EventAttendance, NewCalendarEvent};
 
     let a = app(MAIL).await.without_job_runner().await;
     let (_, placeholder) = prior_import(&a, "completed").await;
     let from = placeholder.id;
-    let (events, nudges, expected_collision) = a
+    let events = a
         .db()
         .write(move |tx| {
             let mut events = Vec::new();
@@ -815,45 +812,7 @@ async fn slack_placeholder_claim_preserves_calendar_and_board_activity() {
                 )?;
                 events.push(event);
             }
-            let board = Room::create_for(
-                tx,
-                RoomType::Board,
-                Some("Engineering"),
-                KEVIN,
-                &[KEVIN, from, DAVID],
-            )?;
-            let thread = ChannelThread::create(
-                tx,
-                NewChannelThread {
-                    room_id: board.id,
-                    creator_id: KEVIN,
-                    name: Some("Board task".into()),
-                    work_status: Some("in_progress".into()),
-                    work_owner_id: Some(from),
-                    ..Default::default()
-                },
-            )?;
-            let mut nudges = Vec::new();
-            for stage in ["nudge", "escalation"] {
-                nudges.push(BoardSlaNudge::claim_and_notify(
-                    tx,
-                    NewBoardSlaNudge {
-                        room_id: board.id,
-                        channel_thread_id: thread.id,
-                        recipient_id: from,
-                        work_status: Some("in_progress".into()),
-                        stage: Some(stage.into()),
-                        status_entered_at: Some(tx.now()),
-                    },
-                    false,
-                )?);
-            }
-            // Model a pre-existing destination row for the same persisted nudge.
-            let collision =
-                ActivityItem::refresh_unread(tx, DAVID, "BoardSlaNudge", nudges[1].id, "work_sla")?
-                    .mark_read(tx)?
-                    .mark_handled(tx)?;
-            Ok((events, nudges, collision))
+            Ok(events)
         })
         .await
         .unwrap();
@@ -861,8 +820,6 @@ async fn slack_placeholder_claim_preserves_calendar_and_board_activity() {
         ("Event", events[0].id, "event_invitation"),
         ("Event", events[1].id, "event_invitation"),
         ("Event", events[2].id, "event_invitation"),
-        ("BoardSlaNudge", nudges[0].id, "work_sla"),
-        ("BoardSlaNudge", nudges[1].id, "work_sla"),
     ];
     let expected = a
         .db()
@@ -884,7 +841,6 @@ async fn slack_placeholder_claim_preserves_calendar_and_board_activity() {
                 expected.push(item);
             }
             expected[1] = existing;
-            expected[4] = expected_collision;
             Ok(expected)
         })
         .await
@@ -918,9 +874,6 @@ async fn slack_placeholder_claim_preserves_calendar_and_board_activity() {
                     .response,
                 "maybe"
             );
-            for nudge in nudges {
-                assert_eq!(BoardSlaNudge::find(conn, nudge.id)?.recipient_id, DAVID);
-            }
             assert!(
                 conn.prepare("PRAGMA foreign_key_check")?
                     .query([])?

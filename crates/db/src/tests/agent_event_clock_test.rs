@@ -1,10 +1,7 @@
 //! PR214: returned schedules must equal the exact timestamp written to SQLite.
 use super::*;
-use crate::models::{
-    agent_delivery::{self, AgentEvent, NewEvent},
-    agent_work_events,
-};
-use crate::{ChannelThread, Clock, Timestamp};
+use crate::models::agent_delivery::{self, AgentEvent, NewEvent};
+use crate::{Clock, Timestamp};
 use serde_json::{Value, json};
 use std::sync::{
     Arc,
@@ -21,7 +18,6 @@ fn compare(kind: &str) {
     t.write(|tx|{
         tx.conn().execute("DELETE FROM agent_grants WHERE agent_id=?",[id("bender_agent")])?;
         tx.conn().execute("INSERT OR IGNORE INTO memberships(room_id,user_id,created_at,updated_at) VALUES(?,?,?,?)",rusqlite::params![id("watercooler"),id("bender"),tx.now(),tx.now()])?;
-        tx.conn().execute("INSERT INTO channel_threads(id,room_id,creator_id,name,work_status,work_owner_id,last_activity_at,created_at,updated_at) VALUES(2106930000,?,?, 'Dynamic clock','planned',?,?,?,?)",rusqlite::params![id("watercooler"),id("david"),id("bender"),tx.now(),tx.now(),tx.now()])?;
         Ok(())
     });
     let mut env = t.db.env().clone();
@@ -36,45 +32,33 @@ fn compare(kind: &str) {
     let kind = kind.to_owned();
     let returned = db
         .write_blocking(move |tx| {
-            if kind == "approval_decided" {
-                crate::AgentGrant::create(
-                    tx,
-                    crate::NewGrant {
-                        agent_id: id("bender_agent"),
-                        capability: "external_action".into(),
-                        granted_by_id: id("david"),
-                        ..Default::default()
-                    },
-                )?;
-                let approval = crate::AgentApproval::create(
-                    tx,
-                    crate::NewApproval {
-                        agent_id: id("bender_agent"),
-                        action: "deploy".into(),
-                        summary: "Clock check".into(),
-                        ..Default::default()
-                    },
-                )?;
-                agent_delivery::create_delivered(
-                    tx,
-                    NewEvent {
-                        agent_id: id("bender_agent"),
-                        agent_approval_id: Some(approval.id),
-                        event_type: kind,
-                        ..Default::default()
-                    },
-                )
-            } else {
-                let thread = ChannelThread::find(tx.conn(), 2106930000)?;
-                Ok(agent_work_events::record_owner_change(
-                    tx,
-                    &thread,
-                    None,
-                    Some(id("bender")),
-                    Some(id("david")),
-                )?
-                .remove(0))
-            }
+            crate::AgentGrant::create(
+                tx,
+                crate::NewGrant {
+                    agent_id: id("bender_agent"),
+                    capability: "external_action".into(),
+                    granted_by_id: id("david"),
+                    ..Default::default()
+                },
+            )?;
+            let approval = crate::AgentApproval::create(
+                tx,
+                crate::NewApproval {
+                    agent_id: id("bender_agent"),
+                    action: "deploy".into(),
+                    summary: "Clock check".into(),
+                    ..Default::default()
+                },
+            )?;
+            agent_delivery::create_delivered(
+                tx,
+                NewEvent {
+                    agent_id: id("bender_agent"),
+                    agent_approval_id: Some(approval.id),
+                    event_type: kind,
+                    ..Default::default()
+                },
+            )
         })
         .unwrap();
     let stored = t.read(|conn| AgentEvent::find(conn, returned.id).map(|v| v.unwrap()));
@@ -104,8 +88,4 @@ fn compare(kind: &str) {
 #[test]
 fn pr214_delivered_schedule_matches_persisted_timestamp() {
     compare("approval_decided");
-}
-#[test]
-fn pr214_work_schedule_matches_persisted_timestamp() {
-    compare("work_assigned");
 }

@@ -36,7 +36,6 @@ pub(super) fn register(registry: &mut Registry) {
     registry.register(saved_reminder);
     registry.register(test_notification);
     registry.register(event_reminder);
-    registry.register(board_nudge);
     registry.register(huddle_invitation_delivery);
     registry.register(huddle_join_delivery);
     registry.register(huddle_push_request);
@@ -131,10 +130,6 @@ source_job!(
     campfire_db::models::notification_push::EventReminderJob
 );
 source_job!(
-    BoardNudge,
-    campfire_db::models::notification_push::BoardNudgeJob
-);
-source_job!(
     HuddleInvitationDelivery,
     campfire_db::models::notification_push::HuddleInvitationDeliveryJob
 );
@@ -170,24 +165,6 @@ async fn event_reminder(app: App, job: EventReminder, _: Execution) -> JobResult
                 job.0.event_id,
                 now,
             )? {
-                pool.queue(conn, &push.payload, push.subscriptions, now)?;
-            }
-            Ok(())
-        })
-        .await
-        .map_err(super::discard_missing)?;
-    Ok(Outcome::Done)
-}
-async fn board_nudge(app: App, job: BoardNudge, _: Execution) -> JobResult {
-    let Some(pool) = app.web_push.clone() else {
-        return Ok(Outcome::Done);
-    };
-    let now = app.db.env().now();
-    app.db
-        .read(move |conn| {
-            if let Some(push) =
-                campfire_db::models::notification_push::board_nudge_push(conn, job.0.nudge_id, now)?
-            {
                 pool.queue(conn, &push.payload, push.subscriptions, now)?;
             }
             Ok(())

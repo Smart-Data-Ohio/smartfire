@@ -132,6 +132,8 @@ if name == "docker":
             live = (copies / "live/production.sqlite3").read_bytes().replace(b"+bookkeeping", b"")
             print("before: integrity MATCH")
             print("after: integrity MATCH")
+            if os.environ.get("COMPARISON_RETIREMENT"):
+                print(os.environ["COMPARISON_RETIREMENT"])
             if live == reference:
                 print("MATCH: 88 preexisting tables preserved")
                 print("ADDITIVE: 0 tables, 0 columns")
@@ -156,6 +158,8 @@ if name == "docker":
             for version in migrations("MIGRATIONS"):
                 print("MIGRATED: " + version)
             print("MIGRATIONS: %d applied" % len(migrations("MIGRATIONS")))
+            if os.environ.get("REHEARSAL_RETIREMENT"):
+                print(os.environ["REHEARSAL_RETIREMENT"])
             print("MATCH: 88 preexisting tables preserved")
             print("ADDITIVE: 0 tables, %d columns" % len(migrations("MIGRATIONS")))
             (work / "campfire-fixture/rehearsal/rehearsal-after.sqlite3").write_bytes(b"fixture")
@@ -336,12 +340,14 @@ class ReleaseTest(unittest.TestCase):
 
     def test_a_release_with_migrations_rehearses_then_migrates_the_stopped_live_database(self):
         versions = "20261006120000,20261007120000"
-        results = self.host.release(MIGRATIONS=versions)
+        results = self.host.release(MIGRATIONS=versions, REHEARSAL_RETIREMENT="rooms: retired (schema)")
         for phase, (result, _) in results.items():
             with self.subTest(phase=phase):
                 self.assertOk(result)
         freeze = self.host.json("freeze-result.json")
         self.assertEqual(freeze["rehearsal"]["migrations"], versions.split(","))
+        self.assertEqual(freeze["rehearsal"]["preserved"], "88 preexisting tables preserved")
+        self.assertEqual(freeze["rehearsal"]["additive"], "0 tables, 2 columns")
         self.assertEqual(freeze["rehearsal"]["database_sha256"], freeze["frozen_live_database_sha256"])
         # The rehearsal ran on a copy, in a scratch directory, with no network.
         rehearsal = next(c for c in results["freeze"][1] if c[:2] == ["docker", "run"])
@@ -561,6 +567,25 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(len(comparisons), 2, "the job-queue tolerance is checked in both directions")
                 self.assertTrue((self.host.state / "rollback-compare-reverse.txt").exists())
                 self.assertEqual(list((self.host.volume / "db").glob("*.release-restore")), [])
+
+    def test_rollback_refuses_retirements_even_if_only_the_job_queue_changed(self):
+        for jobs, retirement in [
+            ("", "thread_tags: retired (rows 1)"),
+            ("1", "thread_tags: retired (rows 1)"),
+            ("", "rooms: retired (schema)"),
+            ("1", "rooms: retired (values)"),
+        ]:
+            with self.subTest(jobs=jobs, retirement=retirement):
+                self.tearDown()
+                self.setUp()
+                results = self.host.release(MIGRATIONS="20261006120000", CANDIDATE_UNHEALTHY="1",
+                                            CANDIDATE_BOOKKEEPING="1", CANDIDATE_JOBS=jobs)
+                self.assertEqual(results["cutover"][0].returncode, 10)
+                written = self.host.db.read_bytes()
+                result, _ = self.host.run("rollback", COMPARISON_RETIREMENT=retirement)
+                self.assertEqual(result.returncode, 30, result.stdout + result.stderr)
+                self.assertEqual(self.host.json("rollback-result.json")["action"], "refused-database-changed")
+                self.assertEqual(self.host.db.read_bytes(), written)
 
     def test_job_queue_changes_alongside_any_other_write_are_never_discarded(self):
         results = self.host.release(MIGRATIONS="20261006120000", CANDIDATE_UNHEALTHY="1",

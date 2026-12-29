@@ -83,9 +83,8 @@ pub struct BotAgent {
     pub description: Option<String>,
     /// `null` is unlimited.
     pub daily_message_cap: Option<i64>,
-    pub daily_board_post_cap: Option<i64>,
     pub daily_external_action_cap: Option<i64>,
-    /// "2/50 messages · 0 board posts · 0 external actions", in the viewer's day.
+    /// "2/50 messages · 0 external actions", in the viewer's day.
     pub usage: String,
     /// The kill switch was used: it can't be undone from here.
     pub suspended: bool,
@@ -193,7 +192,6 @@ pub struct UpdateBotAgent {
     pub runtime: Option<String>,
     pub description: Option<String>,
     pub daily_message_cap: Option<String>,
-    pub daily_board_post_cap: Option<String>,
     pub daily_external_action_cap: Option<String>,
 }
 

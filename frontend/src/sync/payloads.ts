@@ -34,7 +34,6 @@ import type { AppearanceSettings } from "../gen/AppearanceSettings.ts";
 import type { ApprovalUpdated } from "../gen/ApprovalUpdated.ts";
 import type { Attachment } from "../gen/Attachment.ts";
 import type { BlockState } from "../gen/BlockState.ts";
-import type { BoardAutomationsChanged } from "../gen/BoardAutomationsChanged.ts";
 import type { Boost } from "../gen/Boost.ts";
 import type { CallSettings } from "../gen/CallSettings.ts";
 import type { Connection } from "../gen/Connection.ts";
@@ -105,7 +104,6 @@ import type { ThreadUnread } from "../gen/ThreadUnread.ts";
 import type { Typing } from "../gen/Typing.ts";
 import type { User } from "../gen/User.ts";
 import type { UserPresence } from "../gen/UserPresence.ts";
-import type { WorkFacts } from "../gen/WorkFacts.ts";
 import type { WorkspaceBranding } from "../gen/WorkspaceBranding.ts";
 import type { WorkspaceCategory } from "../gen/WorkspaceCategory.ts";
 import type { WorkspaceLayout } from "../gen/WorkspaceLayout.ts";
@@ -212,8 +210,7 @@ const poll = fieldsOf<Poll>({
 
 const agentStep = fieldsOf<AgentStep>({
   id: isInt,
-  messageId: nullableInt,
-  threadId: nullableInt,
+  messageId: isInt,
   name: isString,
   status: isString,
   inputSummary: nullableString,
@@ -289,18 +286,6 @@ export const isMessage = fieldsOf<MessageDTO>({
   webhook: nullOr(messageWebhook),
 });
 
-const workFacts = fieldsOf<WorkFacts>({
-  status: isString,
-  owner: nullOr(user),
-  ownerActive: isBoolean,
-  runUrl: nullableString,
-  resultUpdatedAt: nullableString,
-  links: arrayOf(object),
-  tags: strings,
-  messageCount: isInt,
-  updatedAt: isString,
-});
-
 const thread = fieldsOf<Thread>({
   id: isInt,
   roomId: isInt,
@@ -313,7 +298,6 @@ const thread = fieldsOf<Thread>({
   lastActivityAt: isString,
   autoArchiveAfterMinutes: isInt,
   createdAt: isString,
-  work: nullOr(workFacts),
 });
 
 const activitySource = fieldsOf<ActivitySource>({
@@ -778,7 +762,7 @@ export const payloads = {
   }),
   "agent.steps": fieldsOf<AgentStepsChanged>({
     roomId: isInt,
-    messageId: nullableInt,
+    messageId: isInt,
     threadId: nullableInt,
     steps: arrayOf(agentStep),
   }),
@@ -789,7 +773,6 @@ export const payloads = {
     ignoredByMe: isBoolean,
     revision: isInt,
   }),
-  "board.automations.changed": fieldsOf<BoardAutomationsChanged>(roomOnly),
   "events.changed": fieldsOf<EventsChanged>(roomOnly),
   "huddle.afk.moved": fieldsOf<HuddleAfkMoved>({
     identity: isString,

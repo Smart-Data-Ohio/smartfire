@@ -54,85 +54,6 @@ fn ignore_non_message_notification_sources_suppress_current_and_queued_delivery(
 }
 
 #[test]
-fn ignore_work_activity_filters_old_items_and_stops_new_notifications() {
-    use crate::models::{channel_thread::WorkChanges, user_block::UserBlock};
-    use crate::{
-        ActivityItem, ChannelThread, NewChannelThread, ThreadInvolvement, ThreadMembership, User,
-    };
-    let t = TestDb::new();
-    let (viewer, author) = (id("jason"), id("david"));
-    let thread = t.write(move |tx| {
-        let thread = ChannelThread::create(
-            tx,
-            NewChannelThread {
-                room_id: id("designers"),
-                creator_id: author,
-                name: Some("Ignore work events".into()),
-                work_status: Some("planned".into()),
-                ..Default::default()
-            },
-        )?;
-        ThreadMembership::join(tx, thread.id, viewer)?
-            .update_involvement(tx, ThreadInvolvement::Everything)?;
-        Ok(thread)
-    });
-    let thread_id = thread.id;
-    t.write(move |tx| {
-        ChannelThread::find(tx.conn(), thread_id)?.update_work(
-            tx,
-            &User::find(tx.conn(), author)?,
-            WorkChanges {
-                status: Some(Some("in_progress".into())),
-                ..Default::default()
-            },
-        )
-    });
-    t.read(|conn| {
-        assert_eq!(
-            ActivityItem::unread_count(conn, &User::find(conn, viewer)?, t.now())?,
-            1
-        );
-        Ok(())
-    });
-    t.write(move |tx| {
-        tx.conn().execute(
-            "UPDATE activity_items SET read_at=? WHERE user_id=?",
-            rusqlite::params![tx.now(), viewer],
-        )?;
-        UserBlock::set(tx, viewer, author, true)
-    });
-    t.read(|conn| {
-        let user = User::find(conn, viewer)?;
-        assert!(ActivityItem::accessible_to(conn, &user)?.is_empty());
-        assert_eq!(ActivityItem::unread_count(conn, &user, t.now())?, 0);
-        Ok(())
-    });
-    let before = t.events().len();
-    t.write(move |tx| {
-        ChannelThread::find(tx.conn(), thread_id)?.update_work(
-            tx,
-            &User::find(tx.conn(), author)?,
-            WorkChanges {
-                status: Some(Some("done".into())),
-                ..Default::default()
-            },
-        )
-    });
-    assert!(t.events()[before..].iter().any(|event| {
-        matches!(event, crate::Event::Broadcast(request) if request.decode::<crate::models::activity_item::ActivityItemRecorded>()
-            .is_some_and(|recorded| recorded.unwrap().user_id == viewer && request.arguments["id"] == 0))
-    }), "{:?}", &t.events()[before..]);
-    t.read(|conn| {
-        assert_eq!(
-            ActivityItem::unread_count(conn, &User::find(conn, viewer)?, t.now())?,
-            0,
-            "the canonical publication must leave the blocker's visible inbox unchanged"
-        );
-        Ok(())
-    });
-}
-
-#[test]
 fn ignore_existing_room_and_thread_unread_and_push_badges_follow_policy() {
     use crate::models::user_block::UserBlock;
     use crate::{ChannelThread, Membership, NewMessage, PushSubscription, ThreadMembership};
@@ -589,45 +510,6 @@ fn ignore_thread_replies_suppress_unread_mentions_and_delivery_only_for_blocker(
 }
 
 #[test]
-fn ignore_search_sections_exclude_ignored_thread_authors() {
-    use crate::models::{search_query::SearchQuery, user_block::UserBlock};
-    use crate::{ChannelThread, NewChannelThread};
-    let t = TestDb::new();
-    let viewer = id("david");
-    let (hidden, visible) = t.write(move |tx| {
-        let mut ids = Vec::new();
-        for author in [id("kevin"), id("jason")] {
-            ids.push(
-                ChannelThread::create(
-                    tx,
-                    NewChannelThread {
-                        room_id: id("designers"),
-                        creator_id: author,
-                        name: Some("Ignore section witness".into()),
-                        work_status: Some("planned".into()),
-                        ..Default::default()
-                    },
-                )?
-                .id,
-            );
-        }
-        UserBlock::set(tx, viewer, id("kevin"), true)?;
-        Ok((ids[0], ids[1]))
-    });
-    t.read(|conn| {
-        let results = SearchQuery::parse_extended("Ignore section witness")
-            .sections_for_user(conn, viewer)?;
-        let ids: Vec<i64> = results
-            .iter()
-            .flat_map(|section| section.records.iter().map(|record| record.id))
-            .collect();
-        assert!(!ids.contains(&hidden));
-        assert!(ids.contains(&visible));
-        Ok(())
-    });
-}
-
-#[test]
 fn ignore_reading_a_filtered_thread_persists_the_read_cursor() {
     use crate::models::user_block::UserBlock;
     use crate::{ChannelThread, NewMessage, ThreadMembership};
@@ -671,65 +553,6 @@ fn ignore_reading_a_filtered_thread_persists_the_read_cursor() {
             membership
                 .last_read_message_id
                 .is_some_and(|id| id >= message.id)
-        );
-        Ok(())
-    });
-}
-
-#[test]
-fn ignore_board_unread_filters_only_the_authors_content() {
-    use crate::models::user_block::UserBlock;
-    use crate::{ChannelThread, Membership, NewChannelThread, Room, RoomType};
-    let t = TestDb::new();
-    let (viewer, author, unrelated) = (id("jason"), id("david"), id("kevin"));
-    let room = t.write(move |tx| {
-        Room::create_for(
-            tx,
-            RoomType::Board,
-            Some("Ignored board"),
-            author,
-            &[viewer, author, unrelated],
-        )
-    });
-    let room_id = room.id;
-    t.write(move |tx| {
-        ChannelThread::create_board_post(
-            tx,
-            NewChannelThread {
-                room_id,
-                creator_id: author,
-                name: Some("Visible post".into()),
-                work_status: Some("planned".into()),
-                ..Default::default()
-            },
-            Some("Board opener".into()),
-        )?;
-        Ok(())
-    });
-    for (blocked, unread) in [(unrelated, true), (author, false)] {
-        t.write(move |tx| UserBlock::set(tx, viewer, blocked, true));
-        t.read(|conn| {
-            assert_eq!(
-                Membership::find_by_room_and_user(conn, room_id, viewer)?
-                    .unwrap()
-                    .unread(),
-                unread
-            );
-            assert_eq!(Membership::unread_count(conn, viewer, t.now())? > 0, unread);
-            Ok(())
-        });
-    }
-    t.write(move |tx| {
-        Membership::find_by_room_and_user(tx.conn(), room_id, viewer)?
-            .unwrap()
-            .read(tx)?;
-        UserBlock::set(tx, viewer, author, false)
-    });
-    t.read(|conn| {
-        assert!(
-            !Membership::find_by_room_and_user(conn, room_id, viewer)?
-                .unwrap()
-                .unread()
         );
         Ok(())
     });
@@ -793,51 +616,6 @@ fn ignore_thread_recording_preserves_visible_group_and_never_creates_or_bumps_hi
     post(author);
     t.read(|conn| {
         assert_eq!(ActivityItem::find(conn, read.id)?, read);
-        Ok(())
-    });
-}
-
-#[test]
-fn ignore_sla_activity_maps_the_board_posts_author_for_all_read_paths() {
-    use crate::models::activity_item::ActivitySource;
-    use crate::models::user_block::UserBlock;
-    use crate::{ActivityItem, BoardSlaNudge, NewBoardSlaNudge, User};
-    let t = TestDb::new();
-    let (viewer, author) = (id("jason"), id("david"));
-    let thread =
-        channel_thread_test::create_thread(&t, "designers", "david", None, Some("SLA ignore"));
-    let thread_id = thread.id;
-    let item = t.write(move |tx| {
-        let nudge = BoardSlaNudge::create(
-            tx,
-            NewBoardSlaNudge {
-                room_id: id("designers"),
-                channel_thread_id: thread_id,
-                recipient_id: viewer,
-                work_status: Some("planned".into()),
-                stage: Some("nudge".into()),
-                status_entered_at: Some(tx.now()),
-            },
-        )?;
-        ActivityItem::record(
-            tx,
-            viewer,
-            ActivitySource::BoardSlaNudge(nudge.id),
-            "work_sla",
-            false,
-        )?
-        .ok_or(crate::Error::RecordNotFound("ActivityItem"))
-    });
-    t.write(move |tx| UserBlock::set(tx, viewer, author, true));
-    t.read(|conn| {
-        let user = User::find(conn, viewer)?;
-        assert!(ActivityItem::find_accessible(conn, &user, item.id)?.is_none());
-        assert!(ActivityItem::accessible_to(conn, &user)?.is_empty());
-        assert_eq!(ActivityItem::unread_count(conn, &user, t.now())?, 0);
-        assert_eq!(
-            ActivityItem::unread_snapshot(conn, viewer, t.now())?.count,
-            0
-        );
         Ok(())
     });
 }

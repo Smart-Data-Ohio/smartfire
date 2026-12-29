@@ -30,7 +30,6 @@ function pollThread(status: Thread["status"]): Thread {
     autoArchiveAfterMinutes: 1440,
     visibility: "public",
     createdAt: "2026-10-09T12:00:00Z",
-    work: null,
   };
 }
 

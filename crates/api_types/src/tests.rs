@@ -248,7 +248,6 @@ fn room_and_membership_round_trip() {
         (RoomKind::Direct, "direct"),
         (RoomKind::Voice, "voice"),
         (RoomKind::Stage, "stage"),
-        (RoomKind::Board, "board"),
     ] {
         assert_wire(&kind, json!(wire));
     }

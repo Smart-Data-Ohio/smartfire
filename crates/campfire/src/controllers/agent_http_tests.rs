@@ -663,25 +663,21 @@ async fn step_endpoints_recheck_removed_private_agent_parents() {
             if campfire_db::Membership::find_by_room_and_user(tx.conn(), room, user)?.is_none() {
                 campfire_db::Membership::create_default(tx, room, user)?;
             }
-            for capability in ["post_messages", "manage_threads"] {
-                campfire_db::AgentGrant::create(
-                    tx,
-                    campfire_db::NewGrant {
-                        agent_id: AGENT,
-                        capability: capability.into(),
-                        granted_by_id: 127326141,
-                        ..Default::default()
-                    },
-                )?;
-            }
+            campfire_db::AgentGrant::create(
+                tx,
+                campfire_db::NewGrant {
+                    agent_id: AGENT,
+                    capability: "post_messages".into(),
+                    granted_by_id: 127326141,
+                    ..Default::default()
+                },
+            )?;
             let mut thread = campfire_db::ChannelThread::create(
                 tx,
                 campfire_db::NewChannelThread {
                     room_id: room,
                     creator_id: user,
                     visibility: campfire_db::models::channel_thread::ThreadVisibility::Private,
-                    work_status: Some("in_progress".into()),
-                    work_owner_id: Some(user),
                     ..Default::default()
                 },
             )?;
@@ -697,10 +693,8 @@ async fn step_endpoints_recheck_removed_private_agent_parents() {
         })
         .await
         .unwrap();
-    let bodies = [
-        json!({"message_id":message_id,"name":"Inspect","output_summary":"Secret output"}),
-        json!({"thread_id":thread_id,"name":"Inspect","output_summary":"Secret output"}),
-    ];
+    let bodies =
+        [json!({"message_id":message_id,"name":"Inspect","output_summary":"Secret output"})];
     let mut ids = Vec::new();
     for body in &bodies {
         let reply = app

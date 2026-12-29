@@ -20,7 +20,6 @@ fn ws11_poll_payload_matrix_and_dropped_page_cursor_match_rails() {
         for (approval, owner, summary, note, expiry) in [(900010001,agent,"Ship <>&",Some(""),tx.now().since(jiff::SignedDuration::from_hours(1))),(900010002,900010002,"Other",None,tx.now().since(jiff::SignedDuration::from_hours(24)))] {
             tx.conn().execute("INSERT INTO agent_approvals(id,agent_id,action,summary,status,decision_note,expires_at,created_at,updated_at) VALUES (?,?,'release',?,'pending',?,?,?,?)",params![approval,owner,summary,note,expiry,tx.now(),tx.now()])?;
         }
-        tx.conn().execute("INSERT INTO channel_threads(id,room_id,creator_id,name,work_status,work_owner_id,last_activity_at,created_at,updated_at) VALUES (900020001,?,?,'Inspect','planned',?,?,?,?)",params![room,actor,id("bender"),tx.now(),tx.now(),tx.now()])?;
         for (event,kind,event_room,event_actor,message,approval,metadata) in [
             (900000001,"reply",Some(room),Some(actor),Some(136976342),None,json!({"hop":2})),
             (900000002,"github_action_completed",None,None,None,None,json!({"action":"github.comment","status":false,"url":null,"message":""})),
@@ -28,11 +27,6 @@ fn ws11_poll_payload_matrix_and_dropped_page_cursor_match_rails() {
             (900000004,"approval_decided",None,None,None,None,json!({"approval_id":900010001,"decided_by":"Fallback","note":"Fallback"})),
             (900000005,"approval_decided",None,None,None,Some(900010001),json!({})),
             (900000006,"approval_decided",None,None,None,None,json!({"approval_id":900010002})),
-            (900000007,"work_assigned",Some(room),Some(actor),None,None,json!({"thread_id":900020001,"assigned_by":"David"})),
-            (900000008,"work_handed_off",Some(room),None,None,None,json!({"thread_id":900020001,"handoff":{"id":9,"summary":"<>&","links":[],"open_questions":[],"sender_name":"Sender","receiver_agent_id":agent,"secret":"omit"}})),
-            (900000009,"work_unassigned",Some(room),None,None,None,json!({"thread_id":0,"work_snapshot":{"id":7,"title":"Deleted"}})),
-            (900000010,"work_assigned",Some(room),None,None,None,json!({"thread_id":0,"work_snapshot":{"id":7}})),
-            (900000011,"work_unassigned",Some(room),None,None,None,json!({"thread_id":0,"work_snapshot":[]})),
             (900000012,"slash_command",Some(room),Some(actor),None,None,json!({"thread_id":900020001,"command":"inspect","arguments":""})),
             (900000013,"slash_command",Some(room),None,None,None,json!([])),
             (900000014,"mention",None,None,Some(136976342),None,json!({})),

@@ -108,9 +108,7 @@ fn dump(conn: &Connection, table: &str) -> Vec<String> {
                     assert_eq!(row.get::<_, Option<crate::Timestamp>>(*i).unwrap(), None);
                     return false;
                 }
-                if (table == "rooms" && name.as_str() == "client_room_id")
-                    || (table == "channel_threads" && name.as_str() == "client_post_id")
-                {
+                if table == "rooms" && name.as_str() == "client_room_id" {
                     let key: Option<String> = row.get(*i).unwrap();
                     assert_eq!(key, None, "classic fixtures never set API creation keys");
                     false
@@ -135,8 +133,6 @@ fn dump(conn: &Connection, table: &str) -> Vec<String> {
                         name.as_str(),
                         "activity_revision" | "appearance_preferences" | "pronouns" | "nickname"
                     ))
-                    && !(table == "rooms"
-                        && matches!(name.as_str(), "tags_required" | "default_board_tag_id"))
             })
             .filter(|(_, name)| {
                 !(table == "rooms"
@@ -189,7 +185,7 @@ fn tables(conn: &Connection) -> Vec<String> {
     // These port-only tables have no table in the frozen Rails schema.
     crate::sql::query_all(
         conn,
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('ar_internal_metadata', 'message_group_mentions', 'board_tags', 'user_blocks', 'workspace_categories', 'workspace_invites', 'channel_webhooks', 'channel_webhook_messages', 'announcement_follows', 'announcement_publications', 'announcement_deliveries', 'soundboard_sounds', 'notification_sounds', 'stickers', 'thread_access_memberships', 'oauth_clients', 'oauth_connections', 'oauth_authorizations', 'oauth_tokens', 'oauth_assertion_jtis', 'bot_avatars', 'mcp_event_subscriptions', 'mcp_event_deliveries', 'user_email_addresses', 'email_address_deactivations', 'slack_workspace_users', 'slack_catalog_scans', 'slack_import_coverages', 'direct_agent_requests', 'direct_agent_approvals') ORDER BY name",
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('ar_internal_metadata', 'message_group_mentions', 'user_blocks', 'workspace_categories', 'workspace_invites', 'channel_webhooks', 'channel_webhook_messages', 'announcement_follows', 'announcement_publications', 'announcement_deliveries', 'soundboard_sounds', 'notification_sounds', 'stickers', 'thread_access_memberships', 'oauth_clients', 'oauth_connections', 'oauth_authorizations', 'oauth_tokens', 'oauth_assertion_jtis', 'bot_avatars', 'mcp_event_subscriptions', 'mcp_event_deliveries', 'user_email_addresses', 'email_address_deactivations', 'slack_workspace_users', 'slack_catalog_scans', 'slack_import_coverages', 'direct_agent_requests', 'direct_agent_approvals') ORDER BY name",
         [],
         |r| r.get(0),
     )

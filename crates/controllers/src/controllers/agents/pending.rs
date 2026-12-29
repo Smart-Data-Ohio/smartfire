@@ -1,7 +1,7 @@
 //! Shared HTTP policy and dispatch to the agent domain services.
 //! REST and MCP enter the same operation after their own callback/throttle order.
 use super::mcp::blank;
-use super::{id, render_result, ruby_i64, text};
+use super::{id, render_result, ruby_i64};
 use crate::app::AppCtx;
 use crate::concerns::{self, Before, agent_api};
 use crate::controllers::presenters::page::db_error;
@@ -56,41 +56,17 @@ async fn dispatch(
         "get_context" => return super::conversations::context(c, agent_id, args).await,
         "post_message" => return super::conversations::post(c, agent_id, args, rest).await,
         "open_dm" => return super::conversations::dm(c, agent_id, args, rest).await,
-        "create_board_post" | "update_work" | "update_board_post" | "set_result"
-        | "handoff_work" => {
-            return super::work_writes::operation(c, agent_id, operation, args, rest).await;
-        }
         _ => {}
     }
-    let reader = matches!(
-        operation,
-        "list_rooms" | "read_messages" | "list_work" | "get_work" | "list_board_posts"
-    );
     let op = operation.to_owned();
     let fields = args.clone();
-    let (result, args) = c
+    let result = c
         .app()
         .db
-        .write(move |tx| {
-            let mut fields = fields;
-            if op == "list_board_posts" {
-                let agent = Agent::find(tx.conn(), agent_id)?
-                    .ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
-                let ids = super::reads::lookup_ids(&fields["room_id"]);
-                fields["room_id"] = json!(
-                    Room::for_user(tx.conn(), agent.user_id)?
-                        .into_iter()
-                        .filter(|room| ids.contains(&room.id))
-                        .map(|room| room.id)
-                        .min()
-                        .unwrap_or(0)
-                );
-            }
-            Ok((preflight(tx, agent_id, &op, fields.clone())?, fields))
-        })
+        .write(move |tx| preflight(tx, agent_id, &op, fields))
         .await
         .map_err(db_error)?;
-    if reader && result.is_ok() {
+    if operation == "list_rooms" && result.is_ok() {
         super::reads::operation(c, agent_id, operation, args).await
     } else if matches!(operation, "create_poll" | "get_poll") && result.is_ok() {
         super::polls::operation(c, agent_id, operation, args, rest).await
@@ -143,7 +119,7 @@ fn preflight(
                 }
             }
         }
-        "post_message" | "start_stream" | "create_poll" | "get_poll" | "list_board_posts" => {
+        "post_message" | "start_stream" | "create_poll" | "get_poll" => {
             let missing = if op == "get_poll" {
                 "Poll not found"
             } else {
@@ -163,16 +139,9 @@ fn preflight(
                     return Ok(fail("Poll not found", 404));
                 }
             }
-            let cap = if op == "list_board_posts" {
-                "read_messages"
-            } else {
-                "post_messages"
-            };
+            let cap = "post_messages";
             if !allowed(tx, &agent, cap, Some(room.id))? {
                 return Ok(forbidden(cap));
-            }
-            if op == "list_board_posts" && !room.board() {
-                return Ok(fail("Room is not a board", 422));
             }
             if matches!(op, "post_message" | "start_stream") && present(&args, "thread_id") {
                 let Some(thread) =
@@ -199,40 +168,8 @@ fn preflight(
                     return Ok(ServiceResult::budget(denial));
                 }
             }
-            if op == "list_board_posts" {
-                let status = text(args.get("status")).unwrap_or_default();
-                let status = campfire_richtext::ruby::strip(&status);
-                if !status.is_empty()
-                    && !matches!(
-                        status,
-                        "planned" | "in_progress" | "blocked" | "done" | "open" | "all"
-                    )
-                {
-                    return Ok(fail(
-                        "Status must be one of planned, in_progress, blocked, done, open, all",
-                        422,
-                    ));
-                }
-                let owner = text(args.get("owner")).unwrap_or_default();
-                let owner = campfire_richtext::ruby::strip(&owner);
-                if !owner.is_empty()
-                    && !matches!(owner, "me" | "agents")
-                    && !owner.bytes().all(|b| b.is_ascii_digit())
-                {
-                    return Ok(fail("Owner must be a user id, me, or agents", 422));
-                }
-            }
         }
-        "get_work" => {
-            let owned=tx.conn().query_row("SELECT t.room_id FROM channel_threads t JOIN memberships m ON m.room_id=t.room_id WHERE t.id=? AND t.work_status IS NOT NULL AND t.work_owner_id=? AND m.user_id=?",rusqlite::params![number(&args,"work_id"),agent.user_id,agent.user_id],|r|r.get::<_,i64>(0)).optional()?;
-            let Some(room) = owned else {
-                return Ok(fail("Work not found", 404));
-            };
-            if !allowed(tx, &agent, "read_messages", Some(room))? {
-                return Ok(fail("Work not found", 404));
-            }
-        }
-        "list_work" | "list_rooms" => {}
+        "list_rooms" => {}
         _ => {
             return Err(campfire_db::Error::Other(format!(
                 "Unknown agent operation: {op}"
@@ -241,13 +178,7 @@ fn preflight(
     }
     if matches!(
         op,
-        "list_rooms"
-            | "read_messages"
-            | "list_work"
-            | "get_work"
-            | "list_board_posts"
-            | "create_poll"
-            | "get_poll"
+        "list_rooms" | "read_messages" | "create_poll" | "get_poll"
     ) {
         return Ok(ServiceResult::ok(Value::Null, 200));
     }
@@ -274,7 +205,6 @@ async fn rest(c: &mut Ctx, settings: Action) -> Result {
         no_store,
         limit,
     } = settings;
-    let mut member_room = None;
     // Room-first controllers do membership before their Bearer-only check.
     if room_first {
         match concerns::before_actions(c, Before::default().allow_agent_access()).await {
@@ -299,10 +229,9 @@ async fn rest(c: &mut Ctx, settings: Action) -> Result {
             })
             .await
             .map_err(db_error)?;
-        let Some(found) = found else {
+        if found.is_none() {
             return Ok(c.head(StatusCode::NOT_FOUND).content_type("text/html"));
         };
-        member_room = Some(found);
     }
     let identity = if room_first {
         agent_api::token(c)?
@@ -320,46 +249,10 @@ async fn rest(c: &mut Ctx, settings: Action) -> Result {
     }
     if room_first {
         let room = id(c, "room_id");
-        let cap = if op == "list_board_posts" {
-            "read_messages"
-        } else {
-            "post_messages"
-        };
-        if op == "create_board_post" {
-            let user = concerns::require_current_user(c)?.id;
-            let facts = c
-                .app()
-                .db
-                .read(move |conn| {
-                    access::capabilities_for_user_in_room(
-                        conn,
-                        user,
-                        room,
-                        &["post_messages", "manage_threads"],
-                    )
-                })
-                .await
-                .map_err(db_error)?;
-            for capability in ["post_messages", "manage_threads"] {
-                if facts[capability] == Some(false) {
-                    return render_result(c, forbidden(capability));
-                }
-            }
-        } else {
-            concerns::ensure_agent_capability(c, cap, room).await?;
-        }
+        concerns::ensure_agent_capability(c, "post_messages", room).await?;
     }
     if limit > 0 {
         agent_api::throttle(c, limit, controller, action)?;
-    }
-    if matches!(op, "list_board_posts" | "create_board_post") {
-        let board = member_room
-            .as_ref()
-            .expect("board controllers load member room first")
-            .board();
-        if !board {
-            return render_result(c, fail("Room is not a board", 422));
-        }
     }
     if no_store {
         agent_api::no_store(c);
@@ -369,38 +262,12 @@ async fn rest(c: &mut Ctx, settings: Action) -> Result {
     }
 
     let mut args = args;
-    if op == "update_work" {
-        for key in ["work_status", "tags", "run_url"] {
-            if args.get(key).is_none()
-                && let Some(value) = args.get("work").and_then(|work| work.get(key)).cloned()
-            {
-                args[key] = value;
-            }
-        }
-        if args.get("note").is_none_or(blank) {
-            if let Some(work) = args.get("work")
-                && !work.is_null()
-                && !work.is_object()
-            {
-                return Err(Error::internal(anyhow::anyhow!(
-                    "work does not support dig"
-                )));
-            }
-            if let Some(note) = args.get("work").and_then(|work| work.get("note")).cloned() {
-                args["note"] = note;
-            }
-        }
-    }
-    for key in ["message_id", "poll_id", "work_id"] {
+    for key in ["message_id", "poll_id"] {
         if matches!(
             op,
             "pin_message" | "unpin_message" | "append_stream" | "finalize_stream"
         ) && key == "message_id"
             || op == "get_poll" && key == "poll_id"
-            || matches!(
-                op,
-                "get_work" | "update_work" | "set_result" | "handoff_work"
-            ) && key == "work_id"
         {
             args[key] = json!(id(c, "id"));
         }
@@ -571,118 +438,6 @@ pub async fn polls_show(c: &mut Ctx) -> Result {
             rescue: true,
             no_store: false,
             limit: 120,
-        },
-    )
-    .await
-}
-
-pub async fn posts_index(c: &mut Ctx) -> Result {
-    rest(
-        c,
-        Action {
-            controller: "agents/posts",
-            action: "index",
-            op: "list_board_posts",
-            room_first: true,
-            rescue: true,
-            no_store: true,
-            limit: 0,
-        },
-    )
-    .await
-}
-
-pub async fn posts_create(c: &mut Ctx) -> Result {
-    rest(
-        c,
-        Action {
-            controller: "agents/posts",
-            action: "create",
-            op: "create_board_post",
-            room_first: true,
-            rescue: true,
-            no_store: true,
-            limit: 30,
-        },
-    )
-    .await
-}
-
-pub async fn work_index(c: &mut Ctx) -> Result {
-    rest(
-        c,
-        Action {
-            controller: "agents/work",
-            action: "index",
-            op: "list_work",
-            room_first: false,
-            rescue: false,
-            no_store: true,
-            limit: 0,
-        },
-    )
-    .await
-}
-
-pub async fn work_show(c: &mut Ctx) -> Result {
-    rest(
-        c,
-        Action {
-            controller: "agents/work",
-            action: "show",
-            op: "get_work",
-            room_first: false,
-            rescue: false,
-            no_store: true,
-            limit: 0,
-        },
-    )
-    .await
-}
-
-pub async fn work_update(c: &mut Ctx) -> Result {
-    rest(
-        c,
-        Action {
-            controller: "agents/work",
-            action: "update",
-            op: "update_work",
-            room_first: false,
-            rescue: false,
-            no_store: true,
-            limit: 0,
-        },
-    )
-    .await
-}
-
-pub async fn work_result(c: &mut Ctx) -> Result {
-    rest(
-        c,
-        Action {
-            controller: "agents/work",
-            action: "result",
-            op: "set_result",
-            room_first: false,
-            rescue: false,
-            no_store: true,
-            limit: 0,
-        },
-    )
-    .await
-}
-
-pub async fn work_handoff(c: &mut Ctx) -> Result {
-    rest(
-        c,
-        Action {
-            controller: "agents/work",
-            action: "handoff",
-            op: "handoff_work",
-            room_first: false,
-            rescue: false,
-            no_store: true,
-            limit: 60,
         },
     )
     .await

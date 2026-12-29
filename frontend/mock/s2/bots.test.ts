@@ -27,7 +27,7 @@ describe("the mock's bot pages", () => {
     await expectStatus<Json>(server, "POST", "/__mock/viewer-role", { role: "administrator" }, 200);
     const path = "/api/v1/admin/agents";
 
-    for (const type of ["closed", "board", "voice", "stage"]) {
+    for (const type of ["closed", "voice", "stage"]) {
       const { room } = await expectStatus<RoomMutation>(
         server,
         "POST",
@@ -223,8 +223,7 @@ describe("the mock's bot pages", () => {
             runtime: before.runtime,
             description: before.description,
             dailyMessageCap: before.management?.budgetUsage[0]?.limit,
-            dailyBoardPostCap: before.management?.budgetUsage[1]?.limit,
-            dailyExternalActionCap: before.management?.budgetUsage[2]?.limit,
+            dailyExternalActionCap: before.management?.budgetUsage[1]?.limit,
           },
         });
         expect((await get<CredentialList>(server, `${path}/credentials`)).botId).toBe(userId);
@@ -289,13 +288,13 @@ describe("the mock's bot pages", () => {
     expect(await get<GrantList>(server, path)).toMatchObject(legacy);
     expect(await profile()).toEqual(legacy);
 
-    for (const capability of ["react", "manage_threads"])
+    for (const capability of ["react", "post_messages"])
       await expectStatus<GrantList>(server, "POST", path, { capability, roomId: null }, 200);
 
     const history = await get<GrantList>(server, path);
     expect(history.legacy).toBe(false);
-    expect((await profile())?.grants.map((g) => g.capability)).toEqual(["manage_threads", "react"]);
-    const added = history.grants.find((g) => g.capability === "manage_threads");
+    expect((await profile())?.grants.map((g) => g.capability)).toEqual(["post_messages", "react"]);
+    const added = history.grants.find((g) => g.capability === "post_messages");
     await expectStatus<GrantList>(server, "DELETE", `${path}/${added?.id}`, null, 200);
     expect(await profile()).toEqual({
       legacy: false,
@@ -310,14 +309,14 @@ describe("the mock's bot pages", () => {
     const { server } = harness();
     const path = `/api/v1/admin/bots/${AGENT_IDS.atlas}`;
     const profile = () => get<AgentProfile>(server, `/api/v1/agents/${AGENT_IDS.atlas}`);
-    expect((await profile()).grants?.grants).toHaveLength(3);
+    expect((await profile()).grants?.grants).toHaveLength(2);
 
     if (action === "remove") {
       await expectStatus<Json>(server, "DELETE", path, null, 200);
     } else {
       await expectStatus<BotChange>(server, "POST", `${path}/kill_switch`, null, 200);
       const history = await get<GrantList>(server, `${path}/grants`);
-      expect(history.grants).toHaveLength(4);
+      expect(history.grants).toHaveLength(3);
       expect(history.grants.every((grant) => grant.status === "revoked")).toBe(true);
     }
 
@@ -549,7 +548,6 @@ describe("the mock's bot pages", () => {
           runtime: "Runtime",
           description: "Updated",
           dailyMessageCap: "23",
-          dailyBoardPostCap: "4",
           dailyExternalActionCap: "2",
         },
       },
@@ -558,7 +556,6 @@ describe("the mock's bot pages", () => {
 
     expect(edited.bot.agent).toMatchObject({
       dailyMessageCap: 23,
-      dailyBoardPostCap: 4,
       dailyExternalActionCap: 2,
     });
     expect(await get<PersonalAgent>(server, ownerPath)).toMatchObject({
@@ -578,7 +575,7 @@ describe("the mock's bot pages", () => {
     );
     expect(await get<Bot>(server, adminPath)).toMatchObject({
       name: "Owner rename",
-      agent: { provider: "Owner provider", dailyMessageCap: 31, dailyBoardPostCap: 4 },
+      agent: { provider: "Owner provider", dailyMessageCap: 31 },
     });
     expect(
       (await get<BotList>(server, "/api/v1/admin/bots")).bots.find(
@@ -1002,7 +999,7 @@ describe("the mock's bot pages", () => {
       server,
       "PATCH",
       `/api/v1/admin/bots/${BOT_ID}`,
-      { name: "Helper", agent: { dailyMessageCap: "5", dailyBoardPostCap: "" } },
+      { name: "Helper", agent: { dailyMessageCap: "5" } },
       200,
     );
 

@@ -340,7 +340,6 @@ pub fn room_kind(kind: RoomType) -> api::RoomKind {
         RoomType::Direct => api::RoomKind::Direct,
         RoomType::Voice => api::RoomKind::Voice,
         RoomType::Stage => api::RoomKind::Stage,
-        RoomType::Board => api::RoomKind::Board,
     }
 }
 
@@ -658,27 +657,26 @@ fn message_sound(sound: &campfire_db::Sound) -> api::MessageSound {
 }
 
 /// `agent_steps`' columns as [`agent_step`] reads them.
-const STEP_COLUMNS: &str = r#""agent_steps"."id", "agent_steps"."message_id", "agent_steps"."channel_thread_id", "agent_steps"."name", "agent_steps"."status", "agent_steps"."input_summary", "agent_steps"."output_summary", "agent_steps"."duration_ms", "agent_steps"."position", "agent_steps"."created_at", "agent_steps"."updated_at""#;
+const STEP_COLUMNS: &str = r#""agent_steps"."id", "agent_steps"."message_id", "agent_steps"."name", "agent_steps"."status", "agent_steps"."input_summary", "agent_steps"."output_summary", "agent_steps"."duration_ms", "agent_steps"."position", "agent_steps"."created_at", "agent_steps"."updated_at""#;
 
 /// One `agent_steps` row (selected as [`STEP_COLUMNS`]) as the wire carries it (`AgentStep#payload`).
 fn agent_step(row: &rusqlite::Row<'_>) -> rusqlite::Result<api::AgentStep> {
     Ok(api::AgentStep {
         id: row.get(0)?,
         message_id: row.get(1)?,
-        thread_id: row.get(2)?,
-        name: row.get(3)?,
-        status: match row.get::<_, String>(4)?.as_str() {
+        name: row.get(2)?,
+        status: match row.get::<_, String>(3)?.as_str() {
             "running" => api::AgentStepStatus::Running,
             "done" => api::AgentStepStatus::Done,
             "failed" => api::AgentStepStatus::Failed,
             _ => api::AgentStepStatus::Pending,
         },
-        input_summary: row.get(5)?,
-        output_summary: row.get(6)?,
-        duration_ms: row.get(7)?,
-        position: row.get(8)?,
-        created_at: time(row.get(9)?),
-        updated_at: row_version(row.get(10)?),
+        input_summary: row.get(4)?,
+        output_summary: row.get(5)?,
+        duration_ms: row.get(6)?,
+        position: row.get(7)?,
+        created_at: time(row.get(8)?),
+        updated_at: row_version(row.get(9)?),
     })
 }
 
@@ -693,23 +691,9 @@ pub fn message_steps(conn: &Connection, ids: &[i64]) -> Result<HashMap<i64, Vec<
         ids,
         agent_step,
     )? {
-        if let Some(message_id) = step.message_id {
-            steps.entry(message_id).or_default().push(step);
-        }
+        steps.entry(step.message_id).or_default().push(step);
     }
     Ok(steps)
-}
-
-/// A work thread's agent steps, in `(position, id)` order (`agent_steps_channel_thread_<id>`).
-pub fn thread_steps(conn: &Connection, thread_id: i64) -> Result<Vec<api::AgentStep>> {
-    ids_query(
-        conn,
-        &format!(
-            r#"SELECT {STEP_COLUMNS} FROM "agent_steps" WHERE "agent_steps"."channel_thread_id" IN ({{}}) ORDER BY "agent_steps"."position", "agent_steps"."id""#
-        ),
-        &[thread_id],
-        agent_step,
-    )
 }
 
 /// Runs `sql`, whose one `IN ({})` takes `ids`; nothing for no ids.
@@ -1671,7 +1655,7 @@ pub struct ForwardSearch {
     pub before: Option<campfire_db::channel_thread::ThreadCursor>,
 }
 
-/// `message_forwards#destinations`: the viewer's rooms except boards, sorted by lowercased name,
+/// `message_forwards#destinations`: the viewer's rooms, sorted by lowercased name,
 /// with a page of each room's unlocked threads. A direct room is named by its other members. In
 /// a search, a room whose name matches has all its threads, and any other only the matching ones.
 pub fn forward_destinations(
@@ -1681,7 +1665,7 @@ pub fn forward_destinations(
     now: Timestamp,
 ) -> Result<api::ForwardDestinationList> {
     let mut rooms = Room::for_user(conn, viewer.id)?;
-    rooms.retain(|room| !room.board() && search.room_id.is_none_or(|id| id == room.id));
+    rooms.retain(|room| search.room_id.is_none_or(|id| id == room.id));
     rooms.sort_by_cached_key(|room| room.name.as_ref().map(|name| name.to_ascii_lowercase()));
     let mut direct_names = HashMap::<i64, Vec<String>>::new();
     let mut statement = conn.prepare_cached(
@@ -1759,7 +1743,7 @@ pub fn forward_destinations(
                     .into_iter()
                     .map(|thread| api::ForwardThread {
                         id: thread.id,
-                        status: thread_status(thread.status_in_room(&room, now)),
+                        status: thread_status(thread.status(now)),
                         name: thread.name,
                     })
                     .collect(),
@@ -1780,27 +1764,19 @@ fn thread_visibility(
     }
 }
 
-/// A thread as every member of its room sees it, with its work facts ([`crate::work::facts`])
-/// when it's tracked.
-pub fn thread(
-    thread: &campfire_db::ChannelThread,
-    room: &Room,
-    now: Timestamp,
-    work: Option<api::WorkFacts>,
-) -> api::Thread {
+pub fn thread(thread: &campfire_db::ChannelThread, now: Timestamp) -> api::Thread {
     api::Thread {
         id: thread.id,
         room_id: thread.room_id,
         parent_message_id: thread.parent_message_id,
         creator_id: thread.creator_id,
         name: thread.name.clone(),
-        status: thread_status(thread.status_in_room(room, now)),
+        status: thread_status(thread.status(now)),
         visibility: thread_visibility(thread.visibility),
         reply_count: thread.messages_count,
         last_activity_at: time(thread.last_activity_at),
         auto_archive_after_minutes: thread.auto_archive_after_minutes,
         created_at: time(thread.created_at),
-        work,
     }
 }
 
@@ -1838,34 +1814,15 @@ pub fn thread_permissions(
     use campfire_db::models::channel_thread::ThreadStatus as Db;
     let settings = thread.settings_manageable_in_room(room, viewer);
     let moderator = thread.manageable_in_room(room, viewer);
-    let status = thread.status_in_room(room, now);
+    let status = thread.status(now);
     let locked = thread.locked_at.is_some();
-    // The viewer reads the thread from a room they belong to; a board post's name is work
-    // metadata, which its owner may change too (`channel_threads#update`).
-    let rename = if room.board() {
-        thread.work_manageable_in_room(room, viewer, true)
-    } else {
-        settings
-    };
-    let [
-        can_convert_work,
-        can_manage_work,
-        can_update_work_status,
-        can_assign_work,
-        can_remove_work,
-    ] = crate::work::permissions(thread, room, viewer);
     api::ThreadPermissions {
-        can_rename: rename,
-        can_close: status == Db::Active && if room.board() { moderator } else { settings },
+        can_rename: settings,
+        can_close: status == Db::Active && settings,
         can_reopen: status == Db::Closed && member,
         can_lock: moderator && !locked,
         can_unlock: moderator && locked,
         can_delete: moderator,
-        can_convert_work,
-        can_manage_work,
-        can_update_work_status,
-        can_assign_work,
-        can_remove_work,
     }
 }
 
@@ -1887,25 +1844,14 @@ pub(crate) fn thread_detail(
         messages_and_fetches_for_viewer(conn, app, parent.as_slice(), viewer.id)?;
     let parent_message = parents.pop();
     fetches.thread_header(conn, thread, now)?;
-    let facts = crate::work::facts(conn, &app.secrets, std::slice::from_ref(thread), now)?
-        .remove(&thread.id);
     let permissions = thread_permissions(thread, room, viewer, membership.is_some(), now);
-    let (work, work_people) = match facts {
-        Some(_) => {
-            let (work, people) = crate::work::detail(conn, app, thread, room, &permissions)?;
-            (Some(work), people)
-        }
-        None => (None, Vec::new()),
-    };
-    let people = std::iter::once(thread.creator_id)
-        .chain(parent.as_ref().map(|parent| parent.creator_id))
-        .chain(work_people);
+    let people =
+        std::iter::once(thread.creator_id).chain(parent.as_ref().map(|parent| parent.creator_id));
     let detail = api::ThreadDetail {
-        thread: self::thread(thread, room, now, facts),
+        thread: self::thread(thread, now),
         permissions,
         membership: membership.as_ref().map(thread_membership),
         parent_message,
-        work,
         users: users(conn, &app.secrets, people, now)?,
     };
     Ok((detail, fetches))
@@ -1939,21 +1885,17 @@ pub fn thread_list(
             page.threads.iter().map(|thread| thread.creator_id),
             now,
         )?,
-        threads: thread_summaries(conn, secrets, viewer_id, room, &page.threads, now)?,
+        threads: thread_summaries(conn, viewer_id, &page.threads, now)?,
         next_cursor: page.next.map(|(at, id)| crate::cursor::encode(at, id)),
     })
 }
 
-/// Thread rows already filtered for the viewer by the listing query, with batched work facts.
 pub(crate) fn thread_summaries(
     conn: &Connection,
-    secrets: &Secrets,
     viewer_id: i64,
-    room: &Room,
     threads: &[campfire_db::ChannelThread],
     now: Timestamp,
 ) -> Result<Vec<api::ThreadSummary>> {
-    let mut facts = crate::work::facts(conn, secrets, threads, now)?;
     let ids: Vec<i64> = threads.iter().map(|thread| thread.id).collect();
     let memberships: HashMap<i64, campfire_db::ThreadMembership> =
         campfire_db::ThreadMembership::for_user_threads(conn, viewer_id, &ids)?
@@ -1963,7 +1905,7 @@ pub(crate) fn thread_summaries(
     Ok(threads
         .iter()
         .map(|thread| api::ThreadSummary {
-            thread: self::thread(thread, room, now, facts.remove(&thread.id)),
+            thread: self::thread(thread, now),
             membership: memberships.get(&thread.id).map(thread_membership),
         })
         .collect())
@@ -2249,7 +2191,7 @@ mod tests {
         ] {
             let step = conn
                 .query_row(
-                    "SELECT 1,NULL,NULL,'Check','done',NULL,NULL,NULL,0,?1,?1",
+                    "SELECT 1,2,'Check','done',NULL,NULL,NULL,0,?1,?1",
                     [input],
                     super::agent_step,
                 )

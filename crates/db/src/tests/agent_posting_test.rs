@@ -1,7 +1,7 @@
 use super::channel_thread_test::frozen;
 use super::*;
 use crate::models::agent_posting::{self as posting, Cap, PostingOutcome};
-use crate::{ChannelThread, Error, Message, NewChannelThread, NewMessage, Room};
+use crate::{Error, Message, NewMessage};
 use rusqlite::params;
 
 #[test]
@@ -115,7 +115,7 @@ fn ws11_posting_budget_replays_before_counting_and_rolls_notices_back() {
 }
 
 #[test]
-fn ws11_message_budget_excludes_board_openers_and_counts_local_days() {
+fn ws11_message_budget_counts_local_days() {
     let t = frozen();
     let now: jiff::Timestamp = "2026-03-09T01:00:00Z".parse().unwrap();
     t.clock.travel_to(crate::Timestamp::from_jiff(now));
@@ -131,16 +131,6 @@ fn ws11_message_budget_excludes_board_openers_and_counts_local_days() {
         tx.conn().execute(
             "UPDATE messages SET created_at='2026-01-01 00:00:00' WHERE creator_id=?",
             [id("bender")],
-        )?;
-        let opener = Message::create(
-            tx,
-            NewMessage {
-                room_id: id("watercooler"),
-                creator_id: id("bender"),
-                body: Some("Opener".into()),
-                board_post_opener: true,
-                ..Default::default()
-            },
         )?;
         assert!(posting::check_budget(tx, id("bender_agent"), Cap::Messages)?.is_none());
         let counted = Message::create(
@@ -163,27 +153,21 @@ fn ws11_message_budget_excludes_board_openers_and_counts_local_days() {
             [counted.id],
         )?;
         assert!(posting::check_budget(tx, id("bender_agent"), Cap::Messages)?.is_none());
-        assert!(Message::find(tx.conn(), opener.id)?.board_post_opener);
         Ok(())
     });
 }
 
 #[test]
-fn ws11_board_and_external_budgets_have_separate_notices_and_admin_fallback() {
+fn ws11_external_budget_notifies_admins_without_an_owner() {
     let t = frozen();
     t.write(|tx| {
-        tx.conn().execute("UPDATE agents SET owner_id=NULL,daily_board_post_cap=1,daily_external_action_cap=1 WHERE id=?", [id("bender_agent")])?;
-        tx.conn().execute("UPDATE rooms SET type='Rooms::Board' WHERE id=?", [id("watercooler")])?;
-        Room::find(tx.conn(), id("watercooler"))?.grant_to(tx, &[id("bender")])?;
-        assert!(posting::check_budget(tx, id("bender_agent"), Cap::BoardPosts)?.is_none());
-        ChannelThread::create(tx, NewChannelThread { room_id: id("watercooler"), creator_id: id("bender"), name: Some("Post".into()), work_status: Some("planned".into()), ..Default::default() })?;
-        assert!(posting::check_budget(tx, id("bender_agent"), Cap::BoardPosts)?.is_some());
+        tx.conn().execute("UPDATE agents SET owner_id=NULL,daily_external_action_cap=1 WHERE id=?", [id("bender_agent")])?;
         assert!(posting::check_budget(tx, id("bender_agent"), Cap::ExternalActions)?.is_none());
         tx.conn().execute("INSERT INTO agent_approvals (agent_id,action,summary,created_at,updated_at,expires_at) VALUES (?,'deploy','Deploy',?,?,?)", params![id("bender_agent"), tx.now(), tx.now(), tx.now()])?;
         assert!(posting::check_budget(tx, id("bender_agent"), Cap::ExternalActions)?.is_some());
-        assert_eq!(tx.conn().query_row("SELECT COUNT(*) FROM agent_budget_notices WHERE agent_id=?", [id("bender_agent")], |r| r.get::<_, i64>(0))?, 2);
+        assert_eq!(tx.conn().query_row("SELECT COUNT(*) FROM agent_budget_notices WHERE agent_id=?", [id("bender_agent")], |r| r.get::<_, i64>(0))?, 1);
         let admins: i64 = tx.conn().query_row("SELECT COUNT(*) FROM users WHERE role=1 AND status=0", [], |r| r.get(0))?;
-        assert_eq!(tx.conn().query_row("SELECT COUNT(*) FROM activity_items WHERE source_type='AgentBudgetNotice'", [], |r| r.get::<_, i64>(0))?, 2 * admins);
+        assert_eq!(tx.conn().query_row("SELECT COUNT(*) FROM activity_items WHERE source_type='AgentBudgetNotice'", [], |r| r.get::<_, i64>(0))?, admins);
         Ok(())
     });
 }

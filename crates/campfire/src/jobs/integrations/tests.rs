@@ -110,7 +110,7 @@ fn ws11_legacy_webhook_retry_policy_keeps_transient_sources() {
 }
 
 #[tokio::test]
-async fn ws11_sync_replies_use_root_links_threads_boards_and_locking() {
+async fn ws11_sync_replies_use_root_links_threads_and_locking() {
     let app = TestApp::boot()
         .await
         .expect("build the default parity seed");
@@ -128,12 +128,7 @@ async fn ws11_sync_replies_use_root_links_threads_boards_and_locking() {
         assert_eq!(reply.thread_id, Some(thread.id));
         assert_eq!(reply.reply_to_message_id, Some(trigger.id));
         assert_eq!(campfire_db::ChannelThread::find(tx.conn(), thread.id)?.messages_count, 2);
-        tx.conn().execute("UPDATE rooms SET type='Rooms::Board' WHERE id=?", [ALL_TALK])?;
-        tx.conn().execute("UPDATE channel_threads SET work_status='in_progress' WHERE id=?", [thread.id])?;
         thread = campfire_db::ChannelThread::find(tx.conn(), thread.id)?;
-        let board_reply = create_reply(tx, Some(&trigger), NewMessage { room_id: ALL_TALK, creator_id: BENDER, body: Some("Board answer".into()), ..Default::default() })?;
-        assert_eq!(board_reply.thread_id, Some(thread.id));
-        assert_eq!(board_reply.reply_to_message_id, Some(trigger.id));
         thread.lock_conversation(tx)?;
         assert!(matches!(create_reply(tx, Some(&trigger), NewMessage { room_id: ALL_TALK, creator_id: BENDER, body: Some("Locked".into()), ..Default::default() }), Err(campfire_db::Error::Other(error)) if error == campfire_db::models::channel_thread::LOCKED_MESSAGE));
         Ok(())

@@ -453,7 +453,7 @@
         {
           "id": 10,
           "room_id": 699448333,
-          "room_type": "Rooms::Board",
+          "room_type": "Rooms::Closed",
           "room_name": "Oracle Board",
           "title": "Oracle launch plan",
           "time": "2026-03-02T16:00:00.000000Z",

@@ -3,4 +3,4 @@
 /**
  * `rooms.type`.
  */
-export type RoomKind = "open" | "closed" | "direct" | "voice" | "stage" | "board";
+export type RoomKind = "open" | "closed" | "direct" | "voice" | "stage";

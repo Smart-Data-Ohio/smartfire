@@ -42,12 +42,6 @@ describe("listing and opening threads", () => {
       canLock: false,
       canUnlock: true,
       canDelete: true,
-      // Untracked, and the viewer moderates: it can become work (s4/work.ts).
-      canConvertWork: true,
-      canManageWork: false,
-      canUpdateWorkStatus: false,
-      canAssignWork: false,
-      canRemoveWork: false,
     });
     expect((await server.handle({ method: "GET", path: "/api/v1/threads/99" })).status).toBe(404);
   });

@@ -733,7 +733,7 @@ async fn a_stage_says_nothing_to_people_outside_it() {
         .db()
         .write(|tx| {
             let room =
-                Room::create_for(tx, RoomType::Stage, Some("Board"), DAVID, &[DAVID, JASON])?;
+                Room::create_for(tx, RoomType::Stage, Some("Stage"), DAVID, &[DAVID, JASON])?;
             let jason = Membership::find_by_room_and_user(tx.conn(), room.id, JASON)?
                 .unwrap()
                 .id;
@@ -1853,8 +1853,8 @@ async fn answered_dm_huddle_does_not_record_missed_note() {
 
 #[tokio::test]
 async fn repeat_huddle_reusing_grant_shows_fresh_timestamp_in_activity() {
-    use campfire_kit::Clock as _;
     use crate::controllers::presenters::test_support::SEED_NOW;
+    use campfire_kit::Clock as _;
     let clock = std::sync::Arc::new(campfire_kit::FrozenClock::new(SEED_NOW.parse().unwrap()));
     let a = TestApp::boot_with_settings(configured(), clock.clone(), &[("SPA_ENABLED", "1")])
         .await
@@ -2113,7 +2113,9 @@ async fn banner_only_unanswered_caller_leaving_after_60s_records_missed_note() {
     // Activity opt-out is preserved while the DM still gets one missed note from David.
     let list: api::ActivityList = parse(&kevin.send(get("/api/v1/activity")).await);
     assert!(
-        list.items.iter().all(|item| item.source.room_id != Some(dm.id)),
+        list.items
+            .iter()
+            .all(|item| item.source.room_id != Some(dm.id)),
         "huddle_invitations=false opt-out must stay respected in Activity"
     );
 
@@ -2127,14 +2129,18 @@ async fn banner_only_unanswered_caller_leaving_after_60s_records_missed_note() {
         .iter()
         .filter(|message| message.system_note)
         .collect();
-    assert_eq!(notes.len(), 1, "banner-only unanswered call >60s must record one missed note");
+    assert_eq!(
+        notes.len(),
+        1,
+        "banner-only unanswered call >60s must record one missed note"
+    );
     assert!(notes[0].body_html.contains("Missed huddle from David"));
 }
 
 #[tokio::test]
 async fn dedup_window_reissue_keeps_stable_activity_timestamp_and_single_dm_note() {
-    use campfire_kit::Clock as _;
     use crate::controllers::presenters::test_support::SEED_NOW;
+    use campfire_kit::Clock as _;
     let clock = std::sync::Arc::new(campfire_kit::FrozenClock::new(SEED_NOW.parse().unwrap()));
     let a = TestApp::boot_with_settings(configured(), clock.clone(), &[("SPA_ENABLED", "1")])
         .await

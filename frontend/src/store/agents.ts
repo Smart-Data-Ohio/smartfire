@@ -599,46 +599,7 @@ function newerOnly(
   });
 }
 
-/**
- * `agent.steps` merged into a held message or work detail. Unheld parents pick up their steps
- * when they load.
- */
 export function applyAgentSteps(state: State, change: AgentStepsChanged): State {
-  if (change.messageId === null) {
-    const threadId = change.threadId;
-
-    const detail =
-      threadId === null
-        ? undefined
-        : (state.work.details[threadId] ?? state.threadPanes[threadId]?.work);
-
-    if (threadId === null || detail == null) {
-      return state;
-    }
-
-    const steps = mergeSteps(detail.steps, change.steps);
-
-    return steps === detail.steps
-      ? state
-      : {
-          ...state,
-          work: {
-            ...state.work,
-            details: { ...state.work.details, [threadId]: { ...detail, steps: [...steps] } },
-          },
-          threadPanes:
-            state.threadPanes[threadId] === undefined
-              ? state.threadPanes
-              : {
-                  ...state.threadPanes,
-                  [threadId]: {
-                    ...state.threadPanes[threadId],
-                    work: { ...detail, steps: [...steps] },
-                  },
-                },
-        };
-  }
-
   const message = state.messages[change.messageId];
 
   if (message === undefined) {
