@@ -7,6 +7,7 @@
 import { Deferred, Effect, Exit } from "effect";
 
 export interface KeyedSerial<K> {
+  readonly hasPending: (key: K) => boolean;
   /**
    * Runs `effect` once every earlier `run` with the same key has finished.
    * When `onReserved` is given, it runs synchronously right after this call reserves its FIFO
@@ -29,6 +30,7 @@ export function keyedSerial<K>(): KeyedSerial<K> {
   const queues = new Map<K, KeyQueue>();
 
   return {
+    hasPending: (key) => queues.has(key),
     run: (key, effect, onReserved) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.suspend(() => {

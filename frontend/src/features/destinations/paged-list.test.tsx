@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { stubListViewport } from "../../test/list-viewport.ts";
 import { PagedList, type PagedState } from "./paged-list.tsx";
 
 function state(overrides: Partial<PagedState>): PagedState {
@@ -28,6 +29,36 @@ function renderList(paged: PagedState) {
     </PagedList>,
   );
 }
+
+it("leaves Home and End to the reply field inside a row", async ({ onTestFinished }) => {
+  stubListViewport();
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  render(
+    <PagedList state={state({})} label="Tasks" errorText="" isEmpty={false} empty={null}>
+      {[
+        <div key="task" className="list-row">
+          <button className="list-row-open" type="button">
+            Task
+          </button>
+          <textarea aria-label="Reply" />
+        </div>,
+      ]}
+    </PagedList>,
+  );
+
+  const field = await screen.findByRole("textbox");
+
+  field.focus();
+
+  for (const key of ["Home", "End"]) {
+    expect(fireEvent.keyDown(field, { key })).toBe(true);
+    expect(document.activeElement).toBe(field);
+  }
+});
 
 describe("a paged list with no rows loaded", () => {
   it("shows the empty state once the server has nothing more", () => {

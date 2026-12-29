@@ -10,7 +10,7 @@ import { Button } from "../../ui/button.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { Tooltip } from "../../ui/tooltip.tsx";
 import type { RowMotion } from "../destinations/list-motion.ts";
-import { ListRow } from "../destinations/list-row.tsx";
+import { ListRow, onRowArrow } from "../destinations/list-row.tsx";
 import { UNKNOWN_NAME, useUser } from "../people/people.ts";
 import { RowAuthorAvatar, RowAuthorName } from "../people/user-card-trigger.tsx";
 import { timeAgo } from "../threads/thread-format.ts";
@@ -194,7 +194,7 @@ interface AnswerFormProps {
 /** The choices and a reply, then what to do with the item. */
 function AnswerForm({ item, onAct }: AnswerFormProps) {
   const id = useId();
-  const draft = useTaskDraft(item.id);
+  const draft = useTaskDraft(item);
   const [busy, setBusy] = useState<TaskActionKind | null>(null);
   const chosen = chosenOptions(item, draft);
   const body = draft.body.trim();
@@ -418,7 +418,7 @@ export function TaskCard({ item, now, motion, reorder, onSeen, onAct }: TaskCard
   const closed = item.closureReason;
 
   return (
-    <ListRow motion={motion} state={item.unread ? "unread" : undefined}>
+    <ListRow motion={motion} state={item.unread ? "unread" : undefined} onKeyDown={onRowArrow}>
       <article className="task-card" aria-labelledby={titleId}>
         <header className="task-head">
           <RowAuthorAvatar userId={item.agentUserId} />

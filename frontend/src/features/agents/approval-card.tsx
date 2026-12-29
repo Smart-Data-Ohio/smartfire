@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { type FocusEvent, type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
+import { type FocusEvent, useLayoutEffect, useRef, useState } from "react";
 import type { AgentApproval } from "../../gen/AgentApproval.ts";
 import type { ApprovalDecision } from "../../gen/ApprovalDecision.ts";
 import { formatFull } from "../../lib/time.ts";
@@ -10,7 +10,7 @@ import { Icon } from "../../ui/icons/icon.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { Tooltip } from "../../ui/tooltip.tsx";
 import type { RowMotion } from "../destinations/list-motion.ts";
-import { focusSiblingRow, ListRow } from "../destinations/list-row.tsx";
+import { ListRow, onRowArrow } from "../destinations/list-row.tsx";
 import { UNKNOWN_NAME, useUser } from "../people/people.ts";
 import { RowAuthorName } from "../people/user-card-trigger.tsx";
 import {
@@ -189,22 +189,8 @@ export function ApprovalCard({
     }
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-
-    if (
-      plain &&
-      (event.key === "ArrowDown" || event.key === "ArrowUp") &&
-      event.target instanceof HTMLElement &&
-      event.target.classList.contains("list-row-open")
-    ) {
-      event.preventDefault();
-      focusSiblingRow(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
-    }
-  };
-
   return (
-    <ListRow motion={motion} state={status} onKeyDown={onKeyDown}>
+    <ListRow motion={motion} state={status} onKeyDown={onRowArrow}>
       <div className="approval-card-pad">
         <Beam active={beamed && pending} radius={10}>
           {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- track focus on the controls inside the card */}

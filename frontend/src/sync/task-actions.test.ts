@@ -114,10 +114,12 @@ describe("task actions", () => {
       const fake = yield* withList;
       const gate = yield* Deferred.make<void>();
 
+      const last = yield* Deferred.make<void>();
+      const mark = store.getState().tasks.mark;
       let version = 4;
 
       yield* fake.route("POST /tasks/3/move", () =>
-        Deferred.await(gate).pipe(
+        Deferred.await(version === 4 ? gate : last).pipe(
           Effect.map(() => {
             version += 1;
 
@@ -137,7 +139,12 @@ describe("task actions", () => {
 
       yield* Deferred.succeed(gate, undefined);
       yield* Fiber.join(up);
+      expect(store.getState().tasks.mark).toBe(mark);
+      yield* tasks.load(OPEN);
+      expect(shown()).toEqual([3, 1, 2]);
+      yield* Deferred.succeed(last, undefined);
       yield* Fiber.join(top);
+      expect(store.getState().tasks.mark).toBe(mark + 1);
 
       const bodies = (yield* fake.requests).flatMap((request) =>
         request.path === "/tasks/3/move" ? [request.body] : [],

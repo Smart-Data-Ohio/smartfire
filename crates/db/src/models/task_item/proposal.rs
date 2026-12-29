@@ -13,7 +13,7 @@ use crate::models::agent_access::{
 use crate::models::agent_payloads::json_time;
 use crate::models::agent_service::{ServiceResult, invalid};
 use crate::models::ignore_policy;
-use crate::sql::{query_all, query_one};
+use crate::sql::{count, query_all, query_one};
 use crate::{Agent, AgentKind, Connection, Errors, Message, Result, Room, Timestamp, Tx, User};
 
 pub const KEY_LIMIT: usize = 128;
@@ -27,6 +27,7 @@ pub const OPTION_LIMIT: usize = 20;
 pub const OPTION_TEXT_LIMIT: usize = 200;
 /// The most items one agent listing carries.
 pub const LIST_LIMIT: i64 = 100;
+const OPEN_LIMIT: i64 = 200;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -195,9 +196,9 @@ pub fn put(tx: &mut Tx<'_>, agent_id: i64, key: &str, request: Value) -> Result<
 
     let existing = query_one(
         tx.conn(),
-        "SELECT * FROM task_items WHERE owner_id=? AND agent_id=? AND stable_key=?",
-        params![owner_id, agent_id, key],
-        TaskItem::from_row,
+        &format!("{OWN_ITEMS} AND t.owner_id=?2 AND t.stable_key=?3"),
+        params![agent_id, owner_id, key],
+        agent_item,
     )?;
     let content = proposal.fingerprint();
     if let Some(item) = &existing {
@@ -218,8 +219,25 @@ pub fn put(tx: &mut Tx<'_>, agent_id: i64, key: &str, request: Value) -> Result<
             "No task has this key: leave out base_version",
             None,
         ));
+    } else if count(
+        tx.conn(),
+        "SELECT COUNT(*) FROM task_items WHERE owner_id=? AND agent_id=? AND state='open'",
+        [owner_id, agent_id],
+    )? >= OPEN_LIMIT
+    {
+        return Ok(ServiceResult::fail(
+            format!("You already have {OPEN_LIMIT} open tasks for this person"),
+            422,
+        ));
     }
-    let destination = check!(resolve(tx.conn(), &agent, owner_id, &proposal)?);
+    let mut destination = check!(resolve(tx.conn(), &agent, owner_id, &proposal)?);
+    // Editing the same anchor must not redirect a reply to a replacement thread.
+    if let Some(item) = &existing
+        && proposal.anchor_id.is_some()
+        && proposal.anchor_id == item.anchor_message_id
+    {
+        destination.thread_id = item.anchor_thread_id.or(destination.thread_id);
+    }
     // A message the item already cites may since be gone: keeping it isn't citing it anew.
     let kept = existing.as_ref().map_or(&[][..], |item| &item.sources);
     let cited = proposal.cited();
@@ -231,7 +249,7 @@ pub fn put(tx: &mut Tx<'_>, agent_id: i64, key: &str, request: Value) -> Result<
     let created = existing.is_none();
     let id = write(tx, owner_id, &agent, key, existing, &proposal, &destination)?;
     save_sources(tx, id, &cited)?;
-    let item = TaskItem::find_owned(tx.conn(), owner_id, id)?;
+    let item = find(tx.conn(), agent_id, id)?.ok_or(crate::Error::RecordNotFound("TaskItem"))?;
     if proposal.notify != Some(false) {
         notice::record(tx, &item, created)?;
     }
@@ -431,8 +449,18 @@ fn readable_message(conn: &Connection, agent: &Agent, id: i64) -> Result<Option<
 }
 
 /// A personal agent that changed hands doesn't see what its earlier owner answered.
-const OWN_ITEMS: &str = "SELECT t.* FROM task_items t JOIN agents a ON a.id=t.agent_id
+const OWN_ITEMS: &str = "SELECT t.*, m.markdown_source AS live_answer_body
+  FROM task_items t JOIN agents a ON a.id=t.agent_id
+  LEFT JOIN messages m ON m.id=t.answer_message_id
   WHERE t.agent_id=?1 AND (a.kind!='personal' OR a.owner_id=t.owner_id)";
+
+/// Only the live answer belongs in agent responses, including retries of a PUT.
+fn agent_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskItem> {
+    Ok(TaskItem {
+        answer_body: row.get("live_answer_body")?,
+        ..TaskItem::from_row(row)?
+    })
+}
 
 /// The agent's own items, newest change first.
 pub fn list(conn: &Connection, agent_id: i64, state: Option<&str>) -> Result<ServiceResult> {
@@ -449,20 +477,23 @@ pub fn list(conn: &Connection, agent_id: i64, state: Option<&str>) -> Result<Ser
             "{OWN_ITEMS} AND (?2 IS NULL OR t.state=?2) ORDER BY t.updated_at DESC,t.id DESC LIMIT ?3"
         ),
         params![agent_id, state, LIST_LIMIT],
-        TaskItem::from_row,
+        agent_item,
     )?;
     let tasks: Vec<_> = items.iter().map(payload).collect();
     Ok(ServiceResult::ok(json!({ "tasks": tasks }), 200))
 }
 
-pub fn show(conn: &Connection, agent_id: i64, id: i64) -> Result<ServiceResult> {
-    let item = query_one(
+fn find(conn: &Connection, agent_id: i64, id: i64) -> Result<Option<TaskItem>> {
+    query_one(
         conn,
         &format!("{OWN_ITEMS} AND t.id=?2"),
         [agent_id, id],
-        TaskItem::from_row,
-    )?;
-    Ok(match item {
+        agent_item,
+    )
+}
+
+pub fn show(conn: &Connection, agent_id: i64, id: i64) -> Result<ServiceResult> {
+    Ok(match find(conn, agent_id, id)? {
         Some(item) => ServiceResult::ok(payload(&item), 200),
         None => ServiceResult::fail("Task not found", 404),
     })

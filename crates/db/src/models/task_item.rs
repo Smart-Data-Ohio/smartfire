@@ -182,6 +182,8 @@ pub enum ActionOutcome {
         item: Box<TaskItem>,
         /// The answer, for as long as it exists.
         message_id: Option<i64>,
+        /// Only the request that started the thread announces it.
+        created_thread_id: Option<i64>,
     },
     Refused(Refusal),
 }
@@ -216,6 +218,11 @@ pub enum TaskPosition {
 struct Committed {
     item: TaskItem,
     message_id: Option<i64>,
+}
+
+struct PostedAnswer {
+    message: Message,
+    created_thread_id: Option<i64>,
 }
 
 /// An item's destination, once the owner is known to reach it.
@@ -402,12 +409,20 @@ impl TaskItem {
                 let Some(anchor) = anchor else {
                     return Ok(None);
                 };
+                if self.room_id != Some(anchor.room_id) {
+                    return Ok(None);
+                }
                 let Some(room) = Room::find_for_user(conn, self.owner_id, anchor.room_id)? else {
                     return Ok(None);
                 };
                 let thread = anchor_thread(conn, &anchor)?;
+                if let Some(expected) = self.anchor_thread_id
+                    && thread.as_ref().map(|t| t.id) != Some(expected)
+                {
+                    return Ok(None);
+                }
                 if let Some(thread) = &thread
-                    && !thread.readable_by(conn, self.owner_id)?
+                    && (thread.room_id != room.id || !thread.readable_by(conn, self.owner_id)?)
                 {
                     return Ok(None);
                 }
@@ -499,6 +514,7 @@ impl TaskItem {
             return Ok(ActionOutcome::Committed {
                 item: Box::new(item),
                 message_id,
+                created_thread_id: None,
             });
         }
         if action.version != item.version {
@@ -515,9 +531,17 @@ impl TaskItem {
             )));
         }
 
-        let message = if action.kind == ActionKind::Answer {
-            match item.answer(tx, &chosen, body)? {
-                Ok(message) => Some(message),
+        let selected: Vec<_> = item
+            .options
+            .iter()
+            .filter(|option| chosen.contains(option.id.as_str()))
+            .collect();
+        let posted = if action.kind == ActionKind::Answer {
+            if selected.len() != chosen.len() {
+                return refused(Refusal::invalid("option_ids", "includes an unknown option"));
+            }
+            match item.answer(tx, &selected, body)? {
+                Ok(answer) => Some(answer),
                 Err(refusal) => return refused(refusal),
             }
         } else {
@@ -538,15 +562,16 @@ impl TaskItem {
             "UPDATE task_items SET state=?1,closure_reason=?2,closed_at=?3,unread=0,version=version+1,updated_at=?4 WHERE id=?5",
             params![state, reason, reason.map(|_| now), now, id],
         )?;
-        if let Some(message) = &message {
+        if let Some(answer) = &posted {
+            let option_ids: Vec<_> = selected.iter().map(|option| &option.id).collect();
             tx.conn().execute(
                 "UPDATE task_items SET answer_option_ids_json=?,answer_body=?,answer_message_id=?,anchor_thread_id=? WHERE id=?",
-                params![json!(chosen).to_string(), body, message.id, message.thread_id, id],
+                params![json!(option_ids).to_string(), body, answer.message.id, answer.message.thread_id, id],
             )?;
         }
         let committed = Committed {
             item: Self::find_owned(tx.conn(), owner_id, id)?,
-            message_id: message.map(|message| message.id),
+            message_id: posted.as_ref().map(|answer| answer.message.id),
         };
         tx.conn().execute(
             "INSERT INTO task_receipts(owner_id,idempotency_key,task_item_id,action,payload_fingerprint,response_json,created_at) VALUES (?,?,?,?,?,?,?)",
@@ -564,6 +589,7 @@ impl TaskItem {
         Ok(ActionOutcome::Committed {
             item: Box::new(committed.item),
             message_id: committed.message_id,
+            created_thread_id: posted.and_then(|answer| answer.created_thread_id),
         })
     }
 
@@ -571,16 +597,9 @@ impl TaskItem {
     fn answer(
         &self,
         tx: &mut Tx<'_>,
-        chosen: &BTreeSet<&str>,
+        chosen: &[&TaskOption],
         body: Option<&str>,
-    ) -> Result<std::result::Result<Message, Refusal>> {
-        let known = |id: &&str| self.options.iter().any(|option| option.id == **id);
-        if !chosen.iter().all(known) {
-            return Ok(Err(Refusal::invalid(
-                "option_ids",
-                "includes an unknown option",
-            )));
-        }
+    ) -> Result<std::result::Result<PostedAnswer, Refusal>> {
         if !self.multiple && chosen.len() > 1 {
             return Ok(Err(Refusal::invalid(
                 "option_ids",
@@ -600,47 +619,44 @@ impl TaskItem {
         {
             return Ok(Err(Refusal::conflict(channel_thread::LOCKED_MESSAGE)));
         }
-        let attributes = self.answer_message(chosen, body)?;
-        let message = self.post(tx, place, attributes)?;
-        agent_posting::broadcast_create(tx, &message)?;
-        bot_webhook_fanout::deliver(tx, &message)?;
-        Ok(Ok(message))
+        let attributes = self.answer_message(chosen, body);
+        let posted = self.post(tx, place, attributes)?;
+        agent_posting::broadcast_create(tx, &posted.message)?;
+        bot_webhook_fanout::deliver(tx, &posted.message)?;
+        Ok(Ok(posted))
     }
 
-    /// The chosen labels in the item's order, then what the owner wrote. The labels are the
-    /// agent's words, so they never mention anyone in the owner's name.
-    fn answer_message(&self, chosen: &BTreeSet<&str>, body: Option<&str>) -> Result<NewMessage> {
-        use campfire_richtext::markdown::{group_mentions, literal_person_mentions};
-        let labels: Vec<_> = self
-            .options
-            .iter()
-            .filter(|option| chosen.contains(option.id.as_str()))
-            .map(|option| literal_person_mentions(&option.label))
-            .collect();
-        let chosen = match labels.as_slice() {
-            [label] => label.clone(),
-            labels => labels
-                .iter()
-                .map(|label| format!("- {label}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        };
-        let names_group = !group_mentions(&chosen)
-            .map_err(|error| crate::Error::Other(error.to_string()))?
-            .is_empty();
-        let parts: Vec<_> = [chosen.as_str(), body.unwrap_or_default()]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect();
-        Ok(NewMessage {
+    fn answer_message(&self, chosen: &[&TaskOption], body: Option<&str>) -> NewMessage {
+        let mut source = String::new();
+        for option in chosen {
+            if !source.is_empty() {
+                source.push('\n');
+            }
+            if chosen.len() > 1 {
+                source.push_str("- ");
+            }
+            // Escape only the agent's words. Markdown and mentions in the owner's reply still work.
+            for ch in option.label.trim().chars() {
+                if ch.is_ascii_punctuation() {
+                    source.push('\\');
+                }
+                source.push(ch);
+            }
+        }
+        if let Some(body) = body {
+            if !source.is_empty() {
+                source.push_str("\n\n");
+            }
+            source.push_str(body);
+        }
+        NewMessage {
             creator_id: self.owner_id,
-            markdown_source: Some(parts.join("\n\n")),
-            suppress_group_mentions: names_group,
+            markdown_source: Some(source),
             ..Default::default()
-        })
+        }
     }
 
-    fn post(&self, tx: &mut Tx<'_>, place: Place, attributes: NewMessage) -> Result<Message> {
+    fn post(&self, tx: &mut Tx<'_>, place: Place, attributes: NewMessage) -> Result<PostedAnswer> {
         let room_id = match place {
             Place::Room(room) => room.id,
             Place::Dm(Some(room), _) => room.id,
@@ -659,8 +675,8 @@ impl TaskItem {
             Place::Thread(room, anchor, thread) => {
                 // Before a thread is started for an answer the room won't take.
                 room.check_poster(tx.conn(), self.owner_id)?;
-                let mut thread = match thread {
-                    Some(thread) => thread,
+                let (mut thread, created_thread_id) = match thread {
+                    Some(thread) => (thread, None),
                     None => {
                         let thread = ChannelThread::create(
                             tx,
@@ -672,19 +688,26 @@ impl TaskItem {
                             },
                         )?;
                         ThreadMembership::join(tx, thread.id, self.owner_id)?;
-                        thread
+                        let id = thread.id;
+                        (thread, Some(id))
                     }
                 };
-                return thread.post_message(tx, self.owner_id, attributes);
+                return Ok(PostedAnswer {
+                    message: thread.post_message(tx, self.owner_id, attributes)?,
+                    created_thread_id,
+                });
             }
         };
-        Message::create(
-            tx,
-            NewMessage {
-                room_id,
-                ..attributes
-            },
-        )
+        Ok(PostedAnswer {
+            message: Message::create(
+                tx,
+                NewMessage {
+                    room_id,
+                    ..attributes
+                },
+            )?,
+            created_thread_id: None,
+        })
     }
 }
 

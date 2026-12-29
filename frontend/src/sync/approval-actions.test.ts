@@ -491,8 +491,10 @@ describe("approval actions", () => {
           }),
         );
 
+        const mark = store.getState().tasks.mark;
         const error = yield* Effect.flip(approvals.decide(100, "approved", null));
 
+        expect(store.getState().tasks.mark).toBeGreaterThan(mark);
         expect(error).toBe(refusal);
         expect(store.getState().approvals.items[100]).toEqual(decided);
         expect(pendingIds()).toEqual([]);
@@ -525,6 +527,7 @@ describe("approval actions", () => {
         return Deferred.await(gate).pipe(Effect.as(reply));
       });
 
+      const mark = store.getState().tasks.mark;
       const deciding = yield* Effect.forkChild(approvals.decide(100, "approved", "Ship it"));
 
       yield* Effect.yieldNow;
@@ -539,8 +542,26 @@ describe("approval actions", () => {
 
       const decided = yield* Fiber.join(deciding);
 
+      expect(store.getState().tasks.mark).toBeGreaterThan(mark);
       expect(decided.decidedAt).toBe(reply.decidedAt);
       expect(store.getState().approvals.items[100]?.decidedAt).toBe(reply.decidedAt);
+    }).pipe(Effect.provide(FakeApi.layerClient)),
+  );
+
+  it.effect("refreshes the Tasks badge when a decision is interrupted", () =>
+    Effect.gen(function* () {
+      const fake = yield* withPending;
+      const mark = store.getState().tasks.mark;
+      const started = yield* Deferred.make<void>();
+
+      yield* fake.route("PATCH /agent_approvals/100", () =>
+        Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+      );
+      const deciding = yield* Effect.forkChild(approvals.decide(100, "approved", null));
+
+      yield* Deferred.await(started);
+      yield* Fiber.interrupt(deciding);
+      expect(store.getState().tasks.mark).toBeGreaterThan(mark);
     }).pipe(Effect.provide(FakeApi.layerClient)),
   );
 

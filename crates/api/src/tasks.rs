@@ -441,7 +441,16 @@ async fn act_on_task(c: &mut Ctx) -> Result {
         .await
         .map_err(db_error)?;
     let (item, message_id) = match outcome {
-        ActionOutcome::Committed { item, message_id } => (item, message_id),
+        ActionOutcome::Committed {
+            item,
+            message_id,
+            created_thread_id,
+        } => {
+            if let Some(thread_id) = created_thread_id {
+                c.app().broadcasts.thread_created(thread_id);
+            }
+            (item, message_id)
+        }
         ActionOutcome::Refused(Refusal::Conflict(message)) => return Err(conflict(c, &message)),
         ActionOutcome::Refused(Refusal::Invalid(errors)) => {
             return Err(fail(c, record_invalid(&errors, &[])));

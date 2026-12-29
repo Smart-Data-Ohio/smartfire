@@ -2,6 +2,7 @@ import type { TaskClosureReason } from "../../gen/TaskClosureReason.ts";
 import type { TaskItem } from "../../gen/TaskItem.ts";
 import type { TaskSort } from "../../gen/TaskSort.ts";
 import type { TaskSource } from "../../gen/TaskSource.ts";
+import { trimUrlEnd } from "../../lib/trim-url-end.ts";
 
 export const TASK_SORTS: readonly { readonly value: TaskSort; readonly label: string }[] = [
   { value: "manual", label: "Manual" },
@@ -32,7 +33,7 @@ export function linkedText(text: string): readonly TextPart[] {
   let at = 0;
 
   for (const match of text.matchAll(/https?:\/\/[^\s<>"]+/g)) {
-    const url = match[0].replace(/[.,;:!?'\])}]+$/, "");
+    const url = trimUrlEnd(match[0]);
 
     if (match.index > at) {
       parts.push({ text: text.slice(at, match.index), href: null });

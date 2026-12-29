@@ -1093,6 +1093,9 @@ and the item stays open. The answer never moves to a DM.
   returns 409 with the current `version`. An edit keeps the item's place, its
   open or closed state, and whether the person has read it.
 
+Each agent can create up to 200 open tasks per person. At the limit, a new key
+returns 422. The agent can still update an existing item.
+
 ### Who can write to whom
 
 A personal agent writes only to its owner. It needs `read_messages` in the room
@@ -1108,10 +1111,10 @@ only while they can read it. Otherwise the item shows that it is unavailable.
 
 ### Notices
 
-About five seconds after a change, the agent sends the person one DM that names
-every item it created or changed in that time. The pending notice is stored with
-the change, so a restart doesn't lose it. No notice goes out if the agent has
-been paused or suspended or the person deactivated by then. Repeated identical
+About five seconds after a change, the agent sends one DM listing the open items
+it created or changed in that time. The agent must have permission to DM the
+recipient. The pending notice survives a restart. No notice goes out if the agent
+is paused or suspended or the person is inactive at delivery. Repeated identical
 calls and the person's own actions send nothing. A notice counts toward the
 agent's daily message cap.
 
@@ -1124,7 +1127,8 @@ agent's daily message cap.
 
 `closure_reason` is `answered`, `done`, or `dismissed`. An answered item carries
 `"answer": {"option_ids", "body", "message_id"}`. The person can restore a closed
-item, which reopens it at a new version.
+item, which reopens it at a new version. The body reflects edits to the posted
+message. Deleting the message clears both `body` and `message_id`.
 
 The answer is an ordinary message from the person: the chosen labels, then what
 they wrote. It wakes the agent when any message there would, such as in their DM

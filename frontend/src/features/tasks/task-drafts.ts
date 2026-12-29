@@ -3,11 +3,10 @@ import { createStore } from "zustand/vanilla";
 import type { TaskItem } from "../../gen/TaskItem.ts";
 
 export interface TaskDraft {
+  readonly version: number;
   readonly optionIds: readonly string[];
   readonly body: string;
 }
-
-const EMPTY: TaskDraft = { optionIds: [], body: "" };
 
 /**
  * Answers not sent yet, by item. They outlive their cards, which unmount as they scroll away and
@@ -15,8 +14,13 @@ const EMPTY: TaskDraft = { optionIds: [], body: "" };
  */
 const drafts = createStore<Readonly<Record<number, TaskDraft>>>()(() => ({}));
 
-export function useTaskDraft(taskId: number): TaskDraft {
-  return useZustand(drafts, (state) => state[taskId] ?? EMPTY);
+export function useTaskDraft(item: TaskItem): TaskDraft {
+  const draft = useZustand(drafts, (state) => state[item.id]);
+
+  // An edit can reuse an option id for a different choice.
+  return draft?.version === item.version
+    ? draft
+    : { version: item.version, optionIds: [], body: draft?.body ?? "" };
 }
 
 /** Replaces an item's draft; `null` forgets it. */

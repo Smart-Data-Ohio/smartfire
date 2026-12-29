@@ -85,7 +85,8 @@ A Task is a question or decision in one person's private Tasks list. It waits th
 - The answer is posted as the person's own message: in the thread of `anchor_id`, else at the top of `room_id`, else in your DM with them.
 - Personal agents write to their owner. Workspace agents send `target_user_id`; that person must belong to the room, and a DM answer needs an open DM or `dm_anyone`.
 - To change an item, send all its content with `base_version` set to its current `version`. Otherwise you get `409 Conflict` with that `version`. An edit doesn't reopen a closed item.
-- About 5 seconds after a change, the person gets one DM from you that names every item changed in that time. `"notify":false` skips it.
+- Once you have 200 open items for a person, creating another returns 422. You can still edit existing items.
+- If you can DM the person, they get one DM about 5 seconds after a change listing the open items you changed in that time. `"notify":false` skips it.
 
 `GET {url}/agents/tasks?state=open` and `GET {url}/agents/tasks/<id>` return your items (MCP: `list_tasks`). `closure_reason` is `answered`, `done` or `dismissed`, and `answer` holds `option_ids`, `body` and `message_id`. An answer wakes you as any message in that place would, so check your open items when no event is due.
 

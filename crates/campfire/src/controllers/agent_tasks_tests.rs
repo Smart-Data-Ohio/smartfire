@@ -8,6 +8,7 @@ use super::presenters::test_support::{
 use super::spa::settings_tests::Sync;
 use campfire_api_types::{ServerFrame, SyncPayload, TasksChanged};
 use campfire_cable::sync::Audience;
+use campfire_db::models::channel_thread::ThreadVisibility;
 use campfire_db::models::task_item::notice::TaskNoticeJob;
 use campfire_db::{
     Agent, AgentApproval, AgentCredential, AgentGrant, AgentKind, ChannelThread, Job, Message,
@@ -529,6 +530,14 @@ async fn an_answer_goes_where_the_item_points_once() {
     .await;
     let body = json!({"action": "answer", "version": 1, "optionIds": ["low"], "body": "For now."});
     let before = messages(&a).await;
+    let mut sync = super::spa::api_tests::Sync::in_process(
+        &a,
+        &kevin.cookie_header(),
+        &[format!("room:{DESIGNERS}")],
+        Value::Null,
+    )
+    .await;
+    sync.welcome().await;
     let first = act(&mut kevin, threaded, "one", body.clone()).await;
     status(&first, 200, "an answer");
     let answered = first.json();
@@ -550,6 +559,11 @@ async fn an_answer_goes_where_the_item_points_once() {
         .expect("the answer started a thread");
     assert_eq!(posted.thread_id, Some(thread.id));
     assert_eq!(answered["message"]["threadId"], thread.id);
+    let created = sync.until(
+        |event| matches!(&event.payload, SyncPayload::ThreadCreated(created) if created.id == thread.id),
+        |_| false,
+    ).await;
+    assert_eq!(created.topic, format!("room:{DESIGNERS}"));
 
     // The same request again gets the same reply and posts nothing.
     let again = act(&mut kevin, threaded, "one", body).await;
@@ -696,6 +710,55 @@ async fn an_answer_that_cannot_be_posted_changes_nothing() {
 }
 
 #[tokio::test]
+async fn deleting_a_private_thread_never_makes_the_answer_public() {
+    let a = app().await;
+    let bot = kevins(&a).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+    let root = said(&a, DESIGNERS, "Which limit do we want?").await;
+    let thread = a
+        .db()
+        .write(move |tx| {
+            let thread = ChannelThread::create(
+                tx,
+                NewChannelThread {
+                    room_id: DESIGNERS,
+                    creator_id: KEVIN,
+                    parent_message_id: Some(root),
+                    visibility: ThreadVisibility::Private,
+                    ..Default::default()
+                },
+            )?;
+            thread.add_access_member(tx, KEVIN, bot.user)?;
+            Ok(thread)
+        })
+        .await
+        .unwrap();
+    let task = propose(
+        &a,
+        bot,
+        "private",
+        json!({"title": "Limit?", "anchor_id": root, "notify": false}),
+    )
+    .await;
+    a.db().write(move |tx| thread.destroy(tx)).await.unwrap();
+    let before = messages(&a).await;
+    let answer = json!({"action": "answer", "version": 1, "body": "Keep this private"});
+    status(
+        &act(&mut kevin, task, "private", answer).await,
+        409,
+        "deleted private thread",
+    );
+    assert_eq!(messages(&a).await, before);
+    assert!(
+        a.db()
+            .read(move |conn| ChannelThread::find_by_parent_message(conn, root))
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn a_locked_thread_takes_no_answer() {
     let a = app().await;
     let bot = kevins(&a).await;
@@ -791,7 +854,7 @@ async fn a_burst_of_changes_sends_one_dm_five_seconds_later() {
     assert!(notice.contains("Ship it?"), "{notice}");
     assert!(!notice.contains("Whenever"), "{notice}");
 
-    // Neither a retry nor anything Kevin does sends another.
+    // A retry, closing the task and editing it after closure all stay quiet.
     let same = json!({"title": "Which limit, by Friday?"});
     status(&put(&a, bot, "limit", same).await, 200, "a retry");
     let done = act(
@@ -802,6 +865,8 @@ async fn a_burst_of_changes_sends_one_dm_five_seconds_later() {
     )
     .await;
     status(&done, 200, "done");
+    let edit = json!({"title": "Limit confirmed", "base_version": 3});
+    status(&put(&a, bot, "limit", edit).await, 200, "edit after close");
     let pending: i64 = a
         .db()
         .read(|conn| {

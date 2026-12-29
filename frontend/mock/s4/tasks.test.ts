@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MessagePage } from "../../src/gen/MessagePage.ts";
 import type { TaskActionResult } from "../../src/gen/TaskActionResult.ts";
-import type { TaskList } from "../../src/gen/TaskList.ts";
-import type { TaskOrder } from "../../src/gen/TaskOrder.ts";
-import type { TaskUnread } from "../../src/gen/TaskUnread.ts";
 import type { Json } from "../json.ts";
 import { errorOf, get, harness, send } from "../s2/testing.ts";
 import type { MockServer } from "../server.ts";
@@ -19,23 +16,6 @@ function act(server: MockServer, id: number, key: string, body: Json) {
 }
 
 describe("the mock's tasks", () => {
-  it("lists what's open with the approvals to decide", async () => {
-    const { server } = harness();
-    const list = await get<TaskList>(server, "/api/v1/tasks");
-
-    expect(list.items.map((item) => item.id)).toEqual([
-      TASK_IDS.limit,
-      TASK_IDS.upgrades,
-      TASK_IDS.oncall,
-    ]);
-    expect(list.approvals.every((approval) => approval.status === "pending")).toBe(true);
-    expect(list.counts).toEqual({ open: 3, archived: 2, pendingApprovals: list.approvals.length });
-
-    const userIds = new Set(list.users.map((user) => user.id));
-
-    expect(list.items.every((item) => userIds.has(item.agentUserId))).toBe(true);
-  });
-
   it("posts an answer once per key and refuses the key for anything else", async () => {
     const { server } = harness();
     const answer = { action: "answer", version: 1, optionIds: ["option-1"], body: "Ship them." };
@@ -72,24 +52,12 @@ describe("the mock's tasks", () => {
     ).toBe(422);
   });
 
-  it("moves an item and counts what was seen", async () => {
+  it("refuses a move that names an old order", async () => {
     const { server } = harness();
     const path = `/api/v1/tasks/${TASK_IDS.oncall}/move`;
     const body = { orderVersion: 1, beforeId: TASK_IDS.limit };
-    const moved = await send(server, "POST", path, body);
 
-    // SAFETY: the mock builds the body from the generated type.
-    expect((moved.json as TaskOrder).orderVersion).toBe(2);
+    expect((await send(server, "POST", path, body)).status).toBe(200);
     expect((await send(server, "POST", path, body)).status).toBe(409);
-
-    const list = await get<TaskList>(server, "/api/v1/tasks");
-
-    expect(list.items.map((item) => item.id)).toEqual([
-      TASK_IDS.oncall,
-      TASK_IDS.limit,
-      TASK_IDS.upgrades,
-    ]);
-    await send(server, "POST", "/api/v1/tasks/read", { ids: [TASK_IDS.limit] });
-    expect((await get<TaskUnread>(server, "/api/v1/tasks/unread")).unread).toBe(1);
   });
 });

@@ -151,13 +151,19 @@ export const decide = Effect.fn("approvals.decide")(function* (
   const decided = yield* api
     .decideApproval(approvalId, note === null ? { decision } : { decision, note })
     .pipe(
-      Effect.tap((decided) => Effect.sync(() => mutations.settleApproval(decided, read))),
+      Effect.tap((decided) =>
+        Effect.sync(() => {
+          mutations.settleApproval(decided, read);
+          mutations.markTasksChanged();
+        }),
+      ),
       Effect.tapError((error) =>
         Effect.gen(function* () {
           rollBack();
 
           if (needsRefetch(error)) {
             mutations.markApprovalsStale();
+            mutations.markTasksChanged();
 
             if (before !== undefined) {
               yield* load(before.agentId, "all");
@@ -174,6 +180,7 @@ export const decide = Effect.fn("approvals.decide")(function* (
         Effect.sync(() => {
           rollBack();
           mutations.markApprovalsStale();
+          mutations.markTasksChanged();
         }),
       ),
     );

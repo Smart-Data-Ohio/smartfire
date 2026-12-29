@@ -18,6 +18,7 @@ import { ledgerListKey, ledgerListOf } from "../../store/ledger.ts";
 import { initialState } from "../../store/state.ts";
 import { mutations, store } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
+import { stubListViewport } from "../../test/list-viewport.ts";
 import { removeToast, toastSnapshot } from "../../ui/toast-store.ts";
 import { AgentApprovals } from "./agent-approvals-tab.tsx";
 import { useAgentApprovals, useAgentLedger } from "./agent-hooks.ts";
@@ -213,42 +214,7 @@ describe("S4 client contracts", () => {
   it("shows a base decision-note refusal through the existing toast", async () => {
     const message = "Decision note is too long (maximum is 200 characters)";
 
-    // Give the virtual list a viewport, since jsdom has no layout or ResizeObserver.
-    vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      return this.parentElement;
-    });
-    vi.stubGlobal(
-      "ResizeObserver",
-      class implements ResizeObserver {
-        private readonly callback: ResizeObserverCallback;
-
-        constructor(callback: ResizeObserverCallback) {
-          this.callback = callback;
-        }
-
-        observe(target: Element) {
-          queueMicrotask(() =>
-            this.callback(
-              [
-                {
-                  target,
-                  contentRect: new DOMRect(0, 0, 800, 600),
-                  borderBoxSize: [],
-                  contentBoxSize: [],
-                  devicePixelContentBoxSize: [],
-                },
-              ],
-              this,
-            ),
-          );
-        }
-
-        readonly unobserve = vi.fn();
-        readonly disconnect = vi.fn();
-      },
-    );
+    stubListViewport();
     vi.spyOn(actions.approvals, "load").mockResolvedValue(undefined);
     vi.spyOn(actions.approvals, "decide").mockRejectedValue(
       Object.assign(new Error(message), { fields: { base: [message] } }),

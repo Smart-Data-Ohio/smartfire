@@ -12,7 +12,8 @@ CREATE TABLE task_items (
   destination TEXT NOT NULL DEFAULT 'dm' CHECK (destination IN ('dm', 'room', 'thread')),
   room_id INTEGER REFERENCES rooms(id) ON DELETE SET NULL,
   anchor_message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
-  anchor_thread_id INTEGER REFERENCES channel_threads(id) ON DELETE SET NULL,
+  -- Keep a deleted thread distinct from a root that never had one.
+  anchor_thread_id INTEGER,
   options_json TEXT NOT NULL DEFAULT '[]',
   multiple INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'closed')),

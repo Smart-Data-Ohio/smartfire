@@ -3,7 +3,7 @@
  * fail. An action, a move and marking read land the server's reply; a refused action or move
  * reads the list again, since the refusal usually means it changed.
  */
-import { Clock, Effect, Predicate } from "effect";
+import { Clock, Effect, Exit, Predicate } from "effect";
 import * as api from "../api/task-endpoints.ts";
 import type { ActOnTask } from "../gen/ActOnTask.ts";
 import { uuid7 } from "../lib/uuid7.ts";
@@ -16,7 +16,15 @@ import { keyedSerial } from "./serial.ts";
 /** The most ids one read may carry. */
 const READ_LIMIT = 200;
 
+/** Moves wait for each other: each names the order version the last one made. */
+const moves = keyedSerial<"order">();
+
 export const load = Effect.fn("tasks.load")(function* (query: TaskQuery) {
+  // A socket echo can arrive before the next queued move has reached the server.
+  if (!query.archived && query.sort === "manual" && moves.hasPending("order")) {
+    return;
+  }
+
   mutations.setTaskListLoading(query);
 
   const state = store.getState();
@@ -97,9 +105,6 @@ export const act = Effect.fn("tasks.act")(function* (taskId: number, request: Ac
   );
 });
 
-/** Moves wait for each other: each names the order version the last one made. */
-const moves = keyedSerial<"order">();
-
 /** Puts an item before or after another in the viewer's own order, at once. */
 export const move = Effect.fn("tasks.move")(function* (
   query: TaskQuery,
@@ -124,5 +129,13 @@ export const move = Effect.fn("tasks.move")(function* (
       }),
       () => mutations.showTaskMove(query, taskId, place, otherId),
     )
-    .pipe(Effect.ensuring(Effect.sync(() => mutations.markTasksChanged())));
+    .pipe(
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          if (Exit.isFailure(exit) || !moves.hasPending("order")) {
+            mutations.markTasksChanged();
+          }
+        }),
+      ),
+    );
 });

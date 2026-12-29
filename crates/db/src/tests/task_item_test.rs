@@ -120,7 +120,9 @@ fn act(tx: &mut Tx<'_>, item: &TaskItem, key: &str, action: &TaskAction) -> Resu
 }
 fn committed(outcome: ActionOutcome) -> (TaskItem, Option<i64>) {
     match outcome {
-        ActionOutcome::Committed { item, message_id } => (*item, message_id),
+        ActionOutcome::Committed {
+            item, message_id, ..
+        } => (*item, message_id),
         ActionOutcome::Refused(refusal) => panic!("refused: {refusal:?}"),
     }
 }
@@ -206,6 +208,32 @@ fn a_key_names_one_item_and_an_edit_needs_its_version() {
         assert_eq!(edited.rank, item.rank);
         assert_eq!(edited.state, TaskState::Closed);
         assert!(!edited.unread, "an edit isn't a new arrival");
+        Ok(())
+    });
+}
+
+#[test]
+fn each_agent_can_propose_up_to_200_open_tasks_per_person() {
+    let t = workspace();
+    t.write(|tx| {
+        let ask = |owner: &str| {
+            json!({
+                "title": "A", "room_id": id("watercooler"),
+                "target_user_id": id(owner), "notify": false
+            })
+        };
+        let first = proposed(tx, "first", ask("david"))?;
+        for i in 1..200 {
+            assert_eq!(status(tx, &i.to_string(), ask("david"))?, 201);
+        }
+        assert_eq!(status(tx, "extra", ask("david"))?, 422);
+        assert_eq!(status(tx, "extra", ask("jason"))?, 201);
+        let mut edit = ask("david");
+        edit["base_version"] = json!(1);
+        edit["title"] = json!("Changed");
+        assert_eq!(status(tx, "first", edit)?, 200);
+        committed(act(tx, &first, "done", &action(ActionKind::Done, 2))?);
+        assert_eq!(status(tx, "extra", ask("david"))?, 201);
         Ok(())
     });
 }
@@ -363,6 +391,9 @@ fn an_anchor_answers_in_its_thread() {
         assert_eq!(closed.answer_option_ids, ["n"]);
         assert!(!closed.unread && closed.answered());
 
+        let replay = act(tx, &first, "k1", &answer(1, &["n"], Some("Not yet")))?;
+        assert!(matches!(replay, ActionOutcome::Committed { created_thread_id: None, .. }));
+
         // The thread that's there now, and a message inside it, are the same place.
         for (key, anchor) in [("second", root.id), ("third", message.id)] {
             let item = proposed(tx, key, ask(key, anchor))?;
@@ -391,10 +422,11 @@ fn a_room_or_nothing_answers_on_a_timeline() {
             tx,
             "room",
             json!({"title": "A", "room_id": id("watercooler"), "multiple": true, "options": [
-                {"id": "a", "label": "Apples"}, {"id": "b", "label": "Bread"}, {"id": "c", "label": "Corn"}]}),
+                {"id": "z", "label": "Apples"}, {"id": "b", "label": "Bread"}, {"id": "c", "label": "Corn"}]}),
         )?;
         // Labels come out in the item's order.
-        let (_, message) = committed(act(tx, &item, "k1", &answer(1, &["c", "a"], None))?);
+        let (closed, message) = committed(act(tx, &item, "k1", &answer(1, &["c", "z"], None))?);
+        assert_eq!(closed.answer_option_ids, ["z", "c"]);
         let message = Message::find(tx.conn(), message.unwrap())?;
         assert_eq!((message.room_id, message.thread_id), (id("watercooler"), None));
         assert_eq!(message.markdown_source.as_deref(), Some("- Apples\n- Corn"));
@@ -416,6 +448,26 @@ fn a_lost_destination_fails_instead_of_moving_the_answer() {
         let root = post(tx, "david", "watercooler", "Root")?;
         let locked = post(tx, "david", "watercooler", "Locked")?;
         let private = post(tx, "jason", "watercooler", "Private")?;
+        let hidden = proposed(
+            tx,
+            "hidden",
+            json!({"title": "Hidden", "anchor_id": private.id}),
+        )?;
+        tx.conn()
+            .execute("UPDATE users SET role=0 WHERE id=?", [id("david")])?;
+        thread_on(tx, &private, ThreadVisibility::Private)?;
+
+        let parent = post(tx, "david", "watercooler", "Private thread")?;
+        let original = thread_on(tx, &parent, ThreadVisibility::Private)?;
+        original.add_access_member(tx, id("david"), id("bender"))?;
+        let deleted = proposed(
+            tx,
+            "deleted",
+            json!({"title": "Private", "anchor_id": parent.id}),
+        )?;
+        assert_eq!(deleted.anchor_thread_id, Some(original.id));
+        original.destroy(tx)?;
+
         let anchored = proposed(tx, "gone", json!({"title": "A", "anchor_id": root.id}))?;
         let stuck = proposed(tx, "locked", json!({"title": "B", "anchor_id": locked.id}))?;
         let left = proposed(
@@ -434,15 +486,12 @@ fn a_lost_destination_fails_instead_of_moving_the_answer() {
             [id("designers"), id("david")],
         )?;
         let before = count(tx, "messages")?;
+        let unavailable = "The place this answer goes to is no longer available";
         for (item, why) in [
-            (
-                &anchored,
-                "The place this answer goes to is no longer available",
-            ),
-            (
-                &left,
-                "The place this answer goes to is no longer available",
-            ),
+            (&anchored, unavailable),
+            (&left, unavailable),
+            (&hidden, unavailable),
+            (&deleted, unavailable),
             (&stuck, "This thread is locked"),
         ] {
             let outcome = act(tx, item, &item.stable_key, &answer(1, &[], Some("Yes")))?;
@@ -454,8 +503,19 @@ fn a_lost_destination_fails_instead_of_moving_the_answer() {
         assert_eq!(count(tx, "task_receipts")?, 0);
         assert!(Room::find_direct_for(tx.conn(), &[id("bender"), id("david")])?.is_none());
 
+        assert!(ChannelThread::find_by_parent_message(tx.conn(), parent.id)?.is_none());
+
+        // Even an edit on the same anchor cannot redirect an answer to a public replacement.
+        thread_on(tx, &parent, ThreadVisibility::Public)?;
+        let edited = proposed(
+            tx,
+            "deleted",
+            json!({"title": "Still private", "anchor_id": parent.id, "base_version": 1}),
+        )?;
+        assert_eq!(edited.anchor_thread_id, Some(original.id));
+        assert!(edited.place(tx.conn())?.is_none());
+
         // A private thread on the anchor that the agent can't see is no place to propose.
-        thread_on(tx, &private, ThreadVisibility::Private)?;
         assert_eq!(
             status(tx, "p", json!({"title": "D", "anchor_id": private.id}))?,
             404
@@ -585,16 +645,20 @@ fn an_answer_chooses_among_the_options_or_says_something() {
 fn a_label_never_mentions_anyone_in_the_owners_name() {
     let t = personal();
     t.write(|tx| {
-        let label = "Ask @everyone";
+        let label = "[**Ask**](https://example.com) @everyone @[David]";
         let item = proposed(
             tx,
             "a",
             json!({"title": "A", "room_id": id("watercooler"), "options": [{"id": "y", "label": label}]}),
         )?;
-        let (_, message) = committed(act(tx, &item, "k", &answer(1, &["y"], None))?);
+        let (_, message) = committed(act(tx, &item, "k", &answer(1, &["y"], Some("**Now** @channel")))?);
         let message = Message::find(tx.conn(), message.unwrap())?;
-        assert_eq!(message.markdown_source.as_deref(), Some(label));
-        assert_eq!(count(tx, "message_group_mentions")?, 0);
+        use campfire_richtext::markdown::{self, GroupMention, IconCatalog};
+        let source = message.markdown_source.as_deref().unwrap();
+        let html = markdown::render(source, &|_: &str| None, &IconCatalog::default()).unwrap();
+        assert!(html.contains(label), "{html}");
+        assert!(html.contains("<strong>Now</strong>"), "{html}");
+        assert_eq!(markdown::group_mentions(source).unwrap(), [GroupMention::Channel]);
         Ok(())
     });
 }
@@ -837,8 +901,9 @@ fn a_notice_is_dropped_when_it_no_longer_applies() {
                 .execute("UPDATE users SET status=1 WHERE id=?", [id("david")])?;
             Ok(())
         }),
-        ("handled", |tx, item| {
-            act(tx, item, "k", &action(ActionKind::Done, 1)).map(drop)
+        ("handled then edited", |tx, item| {
+            act(tx, item, "k", &action(ActionKind::Done, 1))?;
+            proposed(tx, "a", json!({"title": "B", "base_version": 2})).map(drop)
         }),
     ];
     for (why, change) in changes {
@@ -901,6 +966,33 @@ fn an_agent_sees_its_own_items_for_its_present_owner() {
             .unwrap();
         assert_eq!(shown["answer"]["body"], "Fine");
         assert!(shown.get("unread").is_none());
+        let mut message =
+            Message::find(tx.conn(), shown["answer"]["message_id"].as_i64().unwrap())?;
+        message.edit(
+            tx,
+            crate::MessageChanges {
+                markdown_source: Some("Actually, wait".into()),
+                ..Default::default()
+            },
+        )?;
+        let edited = proposal::show(tx.conn(), id(AGENT), item.id)?
+            .payload
+            .unwrap();
+        assert_eq!(edited["answer"]["body"], "Actually, wait");
+        message.destroy(tx)?;
+        let shown = proposal::show(tx.conn(), id(AGENT), item.id)?
+            .payload
+            .unwrap();
+        let listed = proposal::list(tx.conn(), id(AGENT), Some("closed"))?
+            .payload
+            .unwrap();
+        let retry = put(tx, "a", json!({"title": "A"}))?.payload.unwrap();
+        for task in [&shown, &listed["tasks"][0], &retry] {
+            assert_eq!(
+                task["answer"],
+                json!({"message_id": null, "body": null, "option_ids": []})
+            );
+        }
         assert_eq!(proposal::show(tx.conn(), 0, item.id)?.status, 404);
 
         tx.conn().execute(

@@ -136,8 +136,7 @@ export function PagedList({ state, label, errorText, empty, isEmpty, children }:
       !plain ||
       (event.key !== "Home" && event.key !== "End") ||
       !(target instanceof Element) ||
-      target.closest(".list-row") === null ||
-      target.closest(".list-row-bar") !== null
+      !target.classList.contains("list-row-open")
     ) {
       return;
     }

@@ -29,14 +29,15 @@ impl Job for TaskNoticeJob {
 #[derive(Debug, Serialize, Deserialize)]
 struct Entry {
     task_id: i64,
-    /// The version this change made.
-    version: i64,
     created: bool,
 }
 
 /// Adds the change to the agent's pending notice, starting one if there's none. The row and its
 /// job commit with the change.
 pub(super) fn record(tx: &mut Tx<'_>, item: &TaskItem, created: bool) -> Result<()> {
+    if item.state == TaskState::Closed {
+        return Ok(());
+    }
     let now = tx.now();
     let pending = query_one(
         tx.conn(),
@@ -52,7 +53,6 @@ pub(super) fn record(tx: &mut Tx<'_>, item: &TaskItem, created: bool) -> Result<
     )?;
     let mut entry = Entry {
         task_id: item.id,
-        version: item.version,
         created,
     };
     let Some((id, summary, deliver_after)) = pending else {
@@ -176,7 +176,7 @@ fn message(tx: &Tx<'_>, owner_id: i64, entries: &[Entry]) -> Result<Option<Strin
             Err(crate::Error::RecordNotFound(_)) => continue,
             Err(error) => return Err(error),
         };
-        if item.state == TaskState::Closed && item.version > entry.version {
+        if item.state == TaskState::Closed {
             continue;
         }
         let change = if entry.created { "New" } else { "Updated" };

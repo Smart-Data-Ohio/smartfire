@@ -66,6 +66,13 @@ describe("an item's text", () => {
       { text: "http://b.example", href: "http://b.example" },
       { text: ").", href: null },
     ]);
+    const url = "https://en.wikipedia.org/wiki/Task_(computing)";
+
+    expect(linkedText(`(${url}).`)).toEqual([
+      { text: "(", href: null },
+      { text: url, href: url },
+      { text: ").", href: null },
+    ]);
     expect(linkedText("javascript:alert(1)")).toEqual([
       { text: "javascript:alert(1)", href: null },
     ]);
@@ -87,7 +94,7 @@ describe("an item's text", () => {
   });
 
   it("drops a draft's choices an edit took away", () => {
-    const draft = { optionIds: ["low", "gone"], body: "" };
+    const draft = { version: 1, optionIds: ["low", "gone"], body: "" };
 
     expect(chosenOptions(taskFixture(1), draft)).toEqual(["low"]);
   });
@@ -171,6 +178,21 @@ describe("a task's card", () => {
       version: 4,
       optionIds: ["low", "high"],
       body: "Both.",
+    });
+  });
+
+  it("keeps the reply but drops choices when an edit reuses an option id", async () => {
+    setTaskDraft(1, { version: 1, optionIds: ["low"], body: "Wait" });
+    const user = await mount({ version: 2, options: [{ id: "low", label: "Ship it" }] });
+
+    expect(screen.getByRole<HTMLInputElement>("radio").checked).toBe(false);
+    await user.type(screen.getByRole("textbox"), "!");
+    await user.click(button("Answer"));
+    expect(onAct).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      action: "answer",
+      version: 2,
+      optionIds: [],
+      body: "Wait!",
     });
   });
 
