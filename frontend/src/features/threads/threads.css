@@ -46,6 +46,48 @@
     padding: var(--space-2) var(--space-4) var(--space-1);
   }
 
+  /* Earlier agent replies behind one line, its button's edge in line with the replies' text. */
+  .agent-fold {
+    margin-top: var(--message-group-gap);
+    padding: var(--space-1) var(--space-4) var(--space-1)
+      calc(var(--space-4) + var(--message-gutter));
+  }
+
+  .agent-fold-toggle.button {
+    max-width: 100%;
+    height: auto;
+    min-height: var(--button-height);
+    padding-block: var(--space-1);
+    border: 1px solid var(--border);
+    font-size: var(--text-meta);
+    text-align: left;
+    white-space: normal;
+  }
+
+  .agent-fold-toggle:hover .avatar-group .avatar {
+    box-shadow: 0 0 0 2px var(--bg-hover);
+  }
+
+  .agent-fold-toggle:active .avatar-group .avatar {
+    box-shadow: 0 0 0 2px var(--bg-active);
+  }
+
+  .agent-fold-chevron {
+    flex-shrink: 0;
+    color: var(--text-faint);
+    transition: rotate var(--duration-micro) var(--ease-enter);
+  }
+
+  .agent-fold-toggle[aria-expanded="true"] .agent-fold-chevron {
+    rotate: 180deg;
+  }
+
+  @media (width < 720px) and (pointer: coarse) {
+    .agent-fold-toggle.button {
+      --button-height: var(--touch-target);
+    }
+  }
+
   .thread-parent-gone {
     display: flex;
     align-items: center;

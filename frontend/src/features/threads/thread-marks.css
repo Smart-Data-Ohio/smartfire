@@ -43,7 +43,7 @@
     outline-offset: 1px;
   }
 
-  .thread-indicator .avatar-group .avatar {
+  .thread-indicator .avatar-group .agent-avatar {
     border-radius: var(--radius-xs);
   }
 

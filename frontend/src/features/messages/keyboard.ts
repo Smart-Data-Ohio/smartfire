@@ -103,11 +103,12 @@ export function nextRowIndex(index: number, count: number, command: RowCommand):
   }
 }
 
-const ROW = "[data-message-row]";
+/** Where ↑/↓ stop: message rows, and a control on a line of its own between them. */
+const ROW = "[data-message-row], [data-row-stop]";
 
 const LIST = '[data-message-list], [role="log"]';
 
-/** The focusable message rows of the list `element` sits in, in document order. */
+/** The focusable rows of the list `element` sits in, in document order. */
 export function rowsAround(element: Element): HTMLElement[] {
   const list = element.closest(LIST);
 

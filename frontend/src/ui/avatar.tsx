@@ -14,6 +14,8 @@ interface AvatarProps {
   readonly presence?: PresenceStatus;
   /** Hide it from assistive tech when the name is already right next to it (message rows). */
   readonly decorative?: boolean;
+  /** A circle, for a message's or thread's author: agents and webhooks keep the rounded square. */
+  readonly round?: boolean;
 }
 
 const PRESENCE_LABEL = {
@@ -44,6 +46,7 @@ export function Avatar({
   size = 36,
   presence,
   decorative = false,
+  round = false,
 }: AvatarProps) {
   const [failed, setFailed] = useState(false);
   const hue = avatarHue(userId ?? name);
@@ -77,11 +80,17 @@ export function Avatar({
   );
 
   return decorative ? (
-    <span className="avatar" aria-hidden="true" style={style}>
+    <span className="avatar" data-round={round || undefined} aria-hidden="true" style={style}>
       {content}
     </span>
   ) : (
-    <span className="avatar" role="img" aria-label={label} style={style}>
+    <span
+      className="avatar"
+      data-round={round || undefined}
+      role="img"
+      aria-label={label}
+      style={style}
+    >
       {content}
     </span>
   );

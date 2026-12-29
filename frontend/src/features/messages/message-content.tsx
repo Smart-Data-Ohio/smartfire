@@ -396,8 +396,8 @@ export function IgnoredGate({
   );
 }
 
-/** Which ignored runs a timeline shows, and the toggle its lines call. */
-export interface IgnoredReveal {
+/** Which collapsed runs a timeline shows, and the toggle their lines call. */
+export interface RunReveal {
   readonly revealed: ReadonlySet<number>;
   /** The focused message, unless the reader hid its run: a permalink opens the run it lands in. */
   readonly focusId: number | null;
@@ -405,11 +405,11 @@ export interface IgnoredReveal {
 }
 
 /**
- * A timeline's shown ignored runs, by message id; local to the screen, never saved. `navigation`
+ * A timeline's shown runs, by message id; local to the screen, never saved. `navigation`
  * names the navigation that brought the reader here (the history entry's key): each one that
  * lands on a permalink opens its run again, even after the reader hid it on an earlier visit.
  */
-export function useIgnoredReveal(focusMessageId: number | null, navigation: string): IgnoredReveal {
+export function useRunReveal(focusMessageId: number | null, navigation: string): RunReveal {
   const [revealed, setRevealed] = useState<ReadonlySet<number>>(() => new Set());
   const target = `${navigation}:${focusMessageId ?? ""}`;
   const [seen, setSeen] = useState(target);

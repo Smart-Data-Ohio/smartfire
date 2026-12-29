@@ -12,6 +12,11 @@ interface UserAvatarProps {
   readonly decorative?: boolean;
   /** Draw a picked bot avatar live (panes and profiles); lists leave it still. */
   readonly live?: boolean;
+  /**
+   * Draw a person as a circle (message and thread authors). An agent stays a rounded square, and so
+   * does an account the store doesn't hold: a webhook's bot is listed nowhere.
+   */
+  readonly roundPeople?: boolean;
 }
 
 /**
@@ -26,6 +31,7 @@ export function UserAvatar({
   presence = false,
   decorative = false,
   live = false,
+  roundPeople = false,
 }: UserAvatarProps) {
   const user = useUser(userId);
   const status = usePresenceStatus(presence ? userId : undefined);
@@ -55,6 +61,7 @@ export function UserAvatar({
       userId={userId}
       size={size}
       decorative={decorative}
+      round={roundPeople && user !== undefined}
       {...(user === undefined ? {} : { src: user.avatarUrl })}
       {...(status === undefined ? {} : { presence: status })}
     />

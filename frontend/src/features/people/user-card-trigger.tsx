@@ -171,7 +171,7 @@ export function RowAuthorAvatar({
 }) {
   const touchPhone = useActionSheet();
   const name = useUser(userId)?.name ?? UNKNOWN_NAME;
-  const avatar = <UserAvatar userId={userId} size={size} decorative />;
+  const avatar = <UserAvatar userId={userId} size={size} decorative roundPeople />;
 
   if (touchPhone) {
     return (

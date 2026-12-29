@@ -12,7 +12,7 @@ import { Skeleton, SkeletonReveal } from "../../ui/skeleton.tsx";
 import { hasCards, useCardsChunkLoaded, useCardsChunkSettled } from "../cards/card-slot.tsx";
 import { useEditingId } from "../messages/editing-store.ts";
 import { useListEdges } from "../messages/list-edges.ts";
-import { IgnoredNotice, useIgnoredReveal } from "../messages/message-content.tsx";
+import { IgnoredNotice, useRunReveal } from "../messages/message-content.tsx";
 import { mentionsViewer } from "../messages/message-mentions.ts";
 import { isUnreadHeld, releaseUnread } from "../messages/unread-hold.ts";
 import { useChatSounds } from "../messages/use-chat-sounds.ts";
@@ -173,7 +173,7 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
     select: (location) => location.state.__TSR_key ?? location.href,
   });
 
-  const reveal = useIgnoredReveal(focusMessageId, navigation);
+  const reveal = useRunReveal(focusMessageId, navigation);
   const ignores = useStore((state) => state.ignores);
 
   const items = timelineItems({
@@ -747,6 +747,9 @@ export function Timeline({ roomId, focusMessageId }: TimelineProps) {
         return <UnreadDivider key={item.key} count={item.count} />;
       case "earlier":
         // Room timelines page older messages on scroll; only a board post's thread has this row.
+        return <div key={item.key} />;
+      case "agents":
+        // Only threads fold agent replies.
         return <div key={item.key} />;
       case "ignored":
         return (

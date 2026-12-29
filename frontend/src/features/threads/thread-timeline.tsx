@@ -1,5 +1,5 @@
 import { useLocation } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { VList, type VListHandle } from "virtua";
 import { toMillis } from "../../lib/time.ts";
 import type { MessageDTO, PendingMessage } from "../../store/model.ts";
@@ -11,10 +11,10 @@ import { Icon } from "../../ui/icons/icon.tsx";
 import { Skeleton, SkeletonReveal } from "../../ui/skeleton.tsx";
 import { useCardsChunkLoaded } from "../cards/card-slot.tsx";
 import { useListEdges } from "../messages/list-edges.ts";
-import { IgnoredGate, IgnoredNotice, useIgnoredReveal } from "../messages/message-content.tsx";
+import { IgnoredGate, IgnoredNotice, useRunReveal } from "../messages/message-content.tsx";
 import { mentionsViewer } from "../messages/message-mentions.ts";
 import { useToday } from "../messages/use-today.ts";
-import { useViewportAnchor } from "../messages/viewport-anchor.ts";
+import { rowsMeasured, useViewportAnchor } from "../messages/viewport-anchor.ts";
 import { PaneError } from "../panes/pane-states.tsx";
 import { DayDivider } from "../room/dividers.tsx";
 import { useFollowPosted } from "../room/follow-posted.ts";
@@ -26,6 +26,8 @@ import {
   type TimelineItem,
   timelineItems,
 } from "../room/timeline-items.ts";
+import { AgentFold } from "./agent-fold.tsx";
+import { useAgentFolds } from "./agent-folds.ts";
 import { replyCountLabel } from "./thread-format.ts";
 
 export const REPLIES_FAILED = "These replies couldn't be loaded.";
@@ -35,6 +37,9 @@ const PAGE_AHEAD = 600;
 
 /** A reply that arrived less than this ago, after the pane opened, rises in. */
 const LIVE_WINDOW_MS = 8000;
+
+/** Pages a thread whose replies fold away loads without its reader asking; they ask for more. */
+const MAX_AUTO_LOAD_PAGES = 2;
 
 const NO_PENDING: readonly string[] = [];
 
@@ -132,7 +137,10 @@ interface ThreadTimelineProps {
   readonly intro?: ReactNode;
 }
 
-/** Under a post's work while the discussion's start isn't loaded: brings in the replies before. */
+/**
+ * Brings in the replies before the window: under a post's work, or on top of a folded thread that
+ * has loaded all it does by itself.
+ */
 function EarlierReplies({
   hidden,
   onLoad,
@@ -181,6 +189,11 @@ export function ThreadTimeline({
     last: null,
   });
 
+  /** The reader has scrolled or pressed something since the last older page they asked for. */
+  const readerMovedRef = useRef(false);
+  const shownRef = useRef<readonly TimelineItem[]>([]);
+  const heldRef = useRef<() => ReadonlySet<number>>(() => new Set());
+
   const pending = pendingIds.flatMap((id): PendingMessage[] => {
     const entry = pendingById[id];
 
@@ -195,27 +208,51 @@ export function ThreadTimeline({
     select: (location) => location.state.__TSR_key ?? location.href,
   });
 
-  const reveal = useIgnoredReveal(focusMessageId, navigation);
+  const reveal = useRunReveal(focusMessageId, navigation);
   const ignores = useStore((state) => state.ignores);
+  const placement = `${timeline.generation}:${focusMessageId ?? ""}`;
 
-  const items = loaded
-    ? timelineItems({
-        timeline,
-        messages,
-        pending,
-        now: today,
-        introFirst,
-        revealed: reveal.revealed,
-        focusId: reveal.focusId,
-        ignores,
-      })
-    : [];
+  // Where the window started each time a folded thread loaded the page before it by itself.
+  const [autoLoads, setAutoLoads] = useState<{
+    readonly threadId: number;
+    readonly from: readonly number[];
+  }>({ threadId, from: [] });
+
+  if (autoLoads.threadId !== threadId) setAutoLoads({ threadId, from: [] });
+
+  const autoLoadsDone =
+    timeline.before !== null &&
+    (autoLoads.from.length >= MAX_AUTO_LOAD_PAGES || autoLoads.from.includes(timeline.before));
+
+  const { items, toggle: toggleFold } = useAgentFolds({
+    rows: loaded
+      ? timelineItems({
+          timeline,
+          messages,
+          pending,
+          now: today,
+          introFirst,
+          offerEarlier: introFirst || autoLoadsDone,
+          revealed: reveal.revealed,
+          focusId: reveal.focusId,
+          ignores,
+        })
+      : [],
+    messages,
+    viewerId,
+    ignores,
+    focusMessageId,
+    hasNewer: timeline.after !== null,
+    navigation,
+    placement,
+    shownRef,
+    heldRef,
+  });
 
   useListEdges(containerRef, listRef, items);
   const firstKey = items[0]?.key ?? null;
   const lastKey = items.findLast((item) => item.kind !== "loading")?.key ?? null;
   const shift = prepended(items, committedRef.current);
-  const placement = `${timeline.generation}:${focusMessageId ?? ""}`;
   const cardsLoaded = useCardsChunkLoaded();
 
   const focusIndex =
@@ -232,6 +269,7 @@ export function ThreadTimeline({
     followEnd,
     takeControl,
     keepMounted,
+    heldMessages,
   } = useViewportAnchor({
     containerRef,
     listRef,
@@ -241,6 +279,14 @@ export function ThreadTimeline({
     cardsLoaded,
     parentId: parent?.id ?? null,
     shifted: shift && !introFirst,
+    onTakeControl: () => {
+      readerMovedRef.current = true;
+    },
+  });
+
+  useLayoutEffect(() => {
+    shownRef.current = items;
+    heldRef.current = heldMessages;
   });
 
   // Place each loaded window on its permalink, a post's work, or the newest reply.
@@ -310,6 +356,69 @@ export function ThreadTimeline({
     // oxlint-disable-next-line react/exhaustive-deps -- when the window's end moves, not on every render
   }, [loaded, timeline.after]);
 
+  const hasFolded = items.some((item) => item.kind === "agents" && !item.revealed);
+
+  /** Where the window starts, while the thread may still load what comes before by itself. */
+  const autoLoadsBefore =
+    hasFolded && !introFirst && !autoLoadsDone && !timeline.loadingOlder ? timeline.before : null;
+
+  const autoLoadOlder = useCallback(
+    (before: number) => {
+      void actions.threads.loadOlder(threadId);
+      setAutoLoads(({ from }) => ({
+        threadId,
+        from: from.includes(before) ? from : [...from, before],
+      }));
+    },
+    [threadId],
+  );
+
+  useLayoutEffect(() => {
+    readerMovedRef.current = false;
+  }, [threadId]);
+
+  // A folded window can be shorter than the view, where no scroll asks for the replies before it.
+  useEffect(() => {
+    const viewport = containerRef.current?.querySelector<HTMLElement>('[role="log"]');
+    const content = viewport?.firstElementChild;
+
+    if (autoLoadsBefore === null || !viewport || !content) {
+      return;
+    }
+
+    let frame = 0;
+
+    const fill = () => {
+      cancelAnimationFrame(frame);
+
+      if (viewport.clientHeight === 0) {
+        return;
+      }
+
+      // Until a row is measured the list counts a guess at its height.
+      if (!rowsMeasured(viewport)) {
+        frame = requestAnimationFrame(fill);
+
+        return;
+      }
+
+      if (viewport.scrollHeight <= viewport.clientHeight) {
+        resizes.disconnect();
+        autoLoadOlder(autoLoadsBefore);
+      }
+    };
+
+    const resizes = new ResizeObserver(fill);
+
+    resizes.observe(viewport);
+    resizes.observe(content);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      resizes.disconnect();
+    };
+  }, [autoLoadsBefore, autoLoadOlder]);
+
   const onScroll = (offset: number) => {
     const list = listRef.current;
 
@@ -323,7 +432,14 @@ export function ThreadTimeline({
 
     // A post's work leads its pane and earlier replies load on request, under it.
     if (!introFirst && offset < PAGE_AHEAD && timeline.before !== null && !timeline.loadingOlder) {
-      void actions.threads.loadOlder(threadId);
+      // A page that folds away leaves the view as near the top as it was, and its landing scrolls
+      // the list: without the reader, that would go on to the thread's start.
+      if (!hasFolded || readerMovedRef.current) {
+        readerMovedRef.current = false;
+        void actions.threads.loadOlder(threadId);
+      } else if (autoLoadsBefore !== null) {
+        autoLoadOlder(autoLoadsBefore);
+      }
     }
 
     loadNewerNear(distance);
@@ -347,8 +463,11 @@ export function ThreadTimeline({
         return (
           <EarlierReplies
             key={item.key}
-            hidden={replyCount - timeline.ids.length}
-            onLoad={() => void actions.threads.loadOlder(threadId)}
+            hidden={timeline.after === null ? replyCount - timeline.ids.length : 0}
+            onLoad={() => {
+              readerMovedRef.current = false;
+              void actions.threads.loadOlder(threadId);
+            }}
           />
         );
       case "loading":
@@ -369,6 +488,20 @@ export function ThreadTimeline({
             count={item.ids.length}
             revealed={item.revealed}
             onToggle={() => reveal.toggle(item.ids, !item.revealed)}
+          />
+        );
+      case "agents":
+        return (
+          <AgentFold
+            key={item.key}
+            messages={item.messages}
+            revealed={item.revealed}
+            onToggle={() => {
+              // Opened, the view stays on the replies; folded, it may be at the end again.
+              takeControl(item.revealed);
+              toggleFold(item);
+            }}
+            onNavigate={takeControl}
           />
         );
       case "pending":

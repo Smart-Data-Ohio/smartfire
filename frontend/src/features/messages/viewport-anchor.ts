@@ -75,6 +75,53 @@ function hasInteraction(element: HTMLElement | null | undefined): boolean {
   );
 }
 
+/** Whether every mounted row has a height: Virtua hides one until it measures it. */
+export function rowsMeasured(viewport: HTMLElement): boolean {
+  return Array.from(viewport.firstElementChild?.children ?? []).every(
+    (row) => row instanceof HTMLElement && row.style.visibility !== "hidden",
+  );
+}
+
+interface EndReading {
+  readonly follows: boolean;
+  /** The reader may take up the end again without scrolling to it. */
+  readonly allowEnd: boolean;
+}
+
+/**
+ * Whether the view is still at the end `anchor` pinned, read without moving or re-pinning it.
+ * `offset` is where the anchor's witness row starts now; `undefined` when it's gone.
+ */
+function readEnd(
+  element: HTMLElement,
+  anchor: Extract<Anchor, { kind: "end" }>,
+  {
+    offset,
+    paused,
+    motion,
+  }: {
+    readonly offset: number | undefined;
+    readonly paused: boolean;
+    readonly motion: boolean;
+  },
+): EndReading {
+  const { scrollTop } = element;
+  const end = endOffset(element);
+  const compensation = anchor.row && offset !== undefined ? offset - anchor.row.offset : 0;
+
+  const atEnd = end - scrollTop <= 1;
+  const reference = anchor.scroll + compensation;
+  const expected = paused ? Math.max(0, Math.min(end, reference)) : reference;
+  const continuous = (!anchor.row || offset !== undefined) && Math.abs(scrollTop - expected) <= 1;
+
+  return {
+    follows: motion
+      ? (!anchor.row || offset !== undefined) && followsMotion(scrollTop, end, reference)
+      : continuous || (!paused && atEnd),
+    allowEnd: atEnd || (Math.abs(compensation) > 1 && continuous),
+  };
+}
+
 // Scroll handlers and observers share these callbacks. Both need the latest committed
 // placement, but React reserves Effect Events for calls from effects.
 function useCommittedCallback<Args extends unknown[], Result>(callback: (...args: Args) => Result) {
@@ -180,25 +227,15 @@ export function useViewportAnchor({
 
     if (!element) return { anchor, follows: null, allowEnd: null };
 
-    const { scrollTop } = element;
-    const end = endOffset(element);
-    const paused = hasInteraction(element) || correctionPendingRef.current;
     const index = anchor.row ? previous.indices.get(anchor.row.id) : undefined;
-    const offset = index !== undefined ? listRef.current?.getItemOffset(index) : undefined;
-    const compensation = anchor.row && offset !== undefined ? offset - anchor.row.offset : 0;
-
-    const atEnd = end - scrollTop <= 1;
-    const reference = anchor.scroll + compensation;
-    const expected = paused ? Math.max(0, Math.min(end, reference)) : reference;
-    const continuous = (!anchor.row || offset !== undefined) && Math.abs(scrollTop - expected) <= 1;
-    const motion = endMotionRef.current;
 
     return {
       anchor,
-      follows: motion
-        ? (!anchor.row || offset !== undefined) && followsMotion(scrollTop, end, reference)
-        : continuous || (!paused && atEnd),
-      allowEnd: atEnd || (Math.abs(compensation) > 1 && continuous),
+      ...readEnd(element, anchor, {
+        offset: index !== undefined ? listRef.current?.getItemOffset(index) : undefined,
+        paused: hasInteraction(element) || correctionPendingRef.current,
+        motion: endMotionRef.current,
+      }),
     };
   }, [indices, itemIndices, placed, placement, containerRef, listRef]);
 
@@ -465,6 +502,77 @@ export function useViewportAnchor({
 
     return checkFollow();
   };
+
+  /** {@link canFollow} as a question: it neither moves the view nor takes up the end. */
+  const followsEnd = (element: HTMLElement): boolean => {
+    const state = placementRef.current;
+    const anchor = anchorRef.current;
+
+    if (state?.placement !== placement || state.kind === "placing-at-target") return false;
+
+    if (state.kind === "placing-at-end") return state.follow;
+
+    if (state.kind === "settled" && state.messageId !== null && indices.has(state.messageId))
+      return false;
+
+    if (anchor?.placement === placement && anchor.kind === "end") {
+      const index = anchor.row ? indices.get(anchor.row.id) : undefined;
+
+      return readEnd(element, anchor, {
+        offset: index !== undefined ? listRef.current?.getItemOffset(index) : undefined,
+        paused: interacting() || correctionPendingRef.current,
+        motion: endMotionRef.current,
+      }).follows;
+    }
+
+    return (
+      endOffset(element) - element.scrollTop <= 1 && (state.kind !== "cancelled" || state.allowEnd)
+    );
+  };
+
+  /**
+   * The messages whose rows have to stay as they are for the reader's place not to move: every one
+   * down to the last the reader is on. That's the permalinked row, one holding focus, a popup or an
+   * editor, and whatever is in view unless they're following the end.
+   */
+  const heldMessages = useCommittedCallback((): ReadonlySet<number> => {
+    const element = viewport();
+    const state = placementRef.current;
+    let last = -1;
+
+    const hold = (index: number | undefined) => {
+      if (index !== undefined) last = Math.max(last, index);
+    };
+
+    if (retainedIdRef.current !== null) hold(indices.get(retainedIdRef.current));
+
+    if (state?.placement === placement) {
+      if (state.kind === "placing-at-target") hold(itemIndices.get(state.key));
+      else if (state.kind === "settled" && state.messageId !== null)
+        hold(indices.get(state.messageId));
+    }
+
+    if (placed && element && !followsEnd(element)) {
+      const bounds = element.getBoundingClientRect();
+
+      for (const row of element.querySelectorAll<HTMLElement>("[data-message-row]")) {
+        const rect = row.getBoundingClientRect();
+
+        if (
+          wrapperOf(row)?.style.visibility !== "hidden" &&
+          rect.bottom > bounds.top &&
+          rect.top < bounds.bottom
+        )
+          hold(indices.get(Number(row.dataset.messageId)));
+      }
+    }
+
+    const held = new Set<number>();
+
+    for (const [id, index] of indices) if (index <= last) held.add(id);
+
+    return held;
+  });
 
   const followEnd = () => {
     // Sending from a permalink explicitly takes the reader to the newest message.
@@ -834,13 +942,11 @@ export function useViewportAnchor({
       selector === null ||
       (wrapper !== null && Math.abs(wrapper.getBoundingClientRect().height - size) <= 1);
 
-    // Virtua hides unmeasured wrappers. Wait for their measurements and the native scroll
-    // event, then for the target geometry to agree across frames, including a no-scroll list.
-    const measured = Array.from(element.firstElementChild?.children ?? []).every(
-      (wrapper) => wrapper instanceof HTMLElement && wrapper.style.visibility !== "hidden",
-    );
-
-    return targetMeasured && measured && Math.abs(list.scrollOffset - element.scrollTop) <= 1
+    // Wait for every row's measurement and the native scroll event, then for the target
+    // geometry to agree across frames, including a no-scroll list.
+    return targetMeasured &&
+      rowsMeasured(element) &&
+      Math.abs(list.scrollOffset - element.scrollTop) <= 1
       ? { offset: element.scrollTop, size, total: list.scrollSize, viewport: list.viewportSize }
       : null;
   });
@@ -1244,6 +1350,20 @@ export function useViewportAnchor({
 
   const chunkLoaded = useEffectEvent(() => cardsLoaded);
 
+  // Content that shrinks to the reader's place leaves them at the end with no scroll to say so.
+  const meetEnd = useEffectEvent(() => {
+    const element = viewport();
+    const state = placementRef.current;
+
+    if (
+      element &&
+      state?.kind === "cancelled" &&
+      state.allowEnd &&
+      endOffset(element) - element.scrollTop <= 1
+    )
+      capture();
+  });
+
   const holdsPrepend = useCommittedCallback(() => {
     const anchor = anchorRef.current;
 
@@ -1350,6 +1470,8 @@ export function useViewportAnchor({
         const previous = heights.get(entry.target);
 
         heights.set(entry.target, entry.contentRect.height);
+
+        if (entry.target === content && (previous ?? 0) > entry.contentRect.height) meetEnd();
 
         // Remounting a cached row during reader scrolling is not a height change.
         // Only the cards reveal or a prepend hold can make a first delivery worth correcting.
@@ -1533,5 +1655,15 @@ export function useViewportAnchor({
   const retainedIndex = retainedId === null ? undefined : indices.get(retainedId);
   const keepMounted = retainedIndex === undefined ? [] : [retainedIndex];
 
-  return { capture, settle, place, isPlacing, canFollow, followEnd, takeControl, keepMounted };
+  return {
+    capture,
+    settle,
+    place,
+    isPlacing,
+    canFollow,
+    followEnd,
+    takeControl,
+    keepMounted,
+    heldMessages,
+  };
 }

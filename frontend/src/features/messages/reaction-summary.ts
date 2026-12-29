@@ -2,7 +2,7 @@
 export const NAMED_REACTORS = 6;
 
 /** "A", "A and B", "A, B and C". */
-function joinNames(names: readonly string[]): string {
+export function joinNames(names: readonly string[]): string {
   if (names.length <= 1) {
     return names[0] ?? "";
   }

@@ -27,6 +27,7 @@
 
   .agent-badge {
     background: var(--agent-soft);
+    box-shadow: inset 0 0 0 1px color-mix(in oklch, currentcolor, transparent 72%);
     color: var(--agent-text);
   }
 

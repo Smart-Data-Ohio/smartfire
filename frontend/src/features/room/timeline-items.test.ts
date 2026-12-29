@@ -306,6 +306,28 @@ describe("prepended", () => {
     expect(prepended(layout(older, { before: 2 }), edges(shown))).toBe(false);
   });
 
+  it("follows a message folded behind a line, whether the fold opens or older replies join it", () => {
+    const run = [...older, ...today];
+
+    const fold = (messages: readonly MessageDTO[], revealed: boolean): TimelineItem => ({
+      kind: "agents",
+      key: `agents-${messages[0]?.clientMessageId}`,
+      messages,
+      revealed,
+    });
+
+    const [intro, day, ...replies] = layout(run);
+
+    if (intro === undefined || day === undefined) throw new Error("the layout has no top");
+
+    const folded = [day, fold(today, false), ...replies.slice(-1)];
+
+    expect(prepended([day, fold(today, true), ...replies.slice(-2)], edges(folded))).toBe(false);
+    expect(prepended([intro, day, fold(run, false), ...replies.slice(-1)], edges(folded))).toBe(
+      true,
+    );
+  });
+
   it("keeps an intro that leads first above a window short of the start", () => {
     const list = [message(1, 7, local(6, 9, 0))];
 

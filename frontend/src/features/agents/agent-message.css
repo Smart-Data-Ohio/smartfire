@@ -70,7 +70,7 @@
     gap: var(--space-1-5);
     margin: var(--space-1-5) 0 0;
     padding: var(--space-1-5) var(--space-3);
-    border-left: 2px solid var(--agent-soft);
+    border-left: 2px solid color-mix(in oklch, var(--agent), transparent 55%);
     list-style: none;
   }
 
