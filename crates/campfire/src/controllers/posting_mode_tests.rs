@@ -438,6 +438,55 @@ async fn github_discussions_can_reopen_an_existing_thread_but_cannot_start_one()
 }
 
 #[tokio::test]
+async fn incoming_channel_webhooks_follow_posting_mode() {
+    let a = app().await;
+    let mut david = a.sign_in(DAVID).await;
+    let created = david
+        .write(
+            Req::new(Method::POST, &format!("/api/v1/rooms/{DESIGNERS}/webhooks"))
+                .json_body(&json!({"name":"Deploys"})),
+        )
+        .await;
+    assert_eq!(created.status.as_u16(), 201, "{}", created.text());
+    let hook = created.json();
+    let id = hook["webhook"]["id"].as_i64().unwrap();
+    let token = hook["token"].as_str().unwrap();
+    let execute = format!("/api/webhooks/{id}/{token}?wait=true");
+    let test_path = format!("/api/v1/rooms/{DESIGNERS}/webhooks/{id}/test");
+
+    set_mode(&mut david, "agent_only").await;
+    let posted = a
+        .anonymous()
+        .send(Req::new(Method::POST, &execute).json_body(&json!({"content":"Build green"})))
+        .await;
+    allowed(&posted, true, "webhook in agent_only");
+    let tested = david.write(Req::new(Method::POST, &test_path)).await;
+    allowed(&tested, true, "webhook test in agent_only");
+
+    set_mode(&mut david, "human_only").await;
+    let refused = a
+        .anonymous()
+        .send(Req::new(Method::POST, &execute).json_body(&json!({"content":"Blocked"})))
+        .await;
+    allowed(&refused, false, "webhook in human_only");
+    assert!(refused.text().contains("Only people can post"), "{}", refused.text());
+    let refused_test = david.write(Req::new(Method::POST, &test_path)).await;
+    allowed(&refused_test, false, "webhook test in human_only");
+
+    set_mode(&mut david, "admin_only").await;
+    let refused_admin = a
+        .anonymous()
+        .send(Req::new(Method::POST, &execute).json_body(&json!({"content":"Blocked"})))
+        .await;
+    allowed(&refused_admin, false, "webhook in admin_only");
+    assert!(
+        refused_admin.text().contains("Only administrators can post"),
+        "{}",
+        refused_admin.text()
+    );
+}
+
+#[tokio::test]
 async fn a_direct_message_takes_no_posting_mode() {
     let a = app().await;
     let mut david = a.sign_in(DAVID).await;

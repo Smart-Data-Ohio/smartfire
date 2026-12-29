@@ -1458,4 +1458,12 @@ describe("group mention confirmation", () => {
     await screen.findByRole("alertdialog", { name: "Notify people?" });
     expect(send).not.toHaveBeenCalled();
   });
+  it("names agents when the check fails on an agent-only mention", async () => {
+    vi.spyOn(composerActions, "checkGroupMentions").mockRejectedValue(new Error("offline"));
+    const { input, send } = compose();
+    fireEvent.change(input, { target: { value: "Heads up @agents now" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByRole("alertdialog", { name: "Notify agents?" });
+    expect(send).not.toHaveBeenCalled();
+  });
 });

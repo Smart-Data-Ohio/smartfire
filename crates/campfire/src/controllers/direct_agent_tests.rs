@@ -396,3 +396,33 @@ async fn either_person_removes_it_and_its_access_ends_at_once() {
     assert_eq!(removed, 204);
     assert_eq!(shape(&a, room).await.2, Vec::<i64>::new());
 }
+
+#[tokio::test]
+async fn preview_renders_unjoined_personal_agent_only_for_its_owner_without_joining() {
+    let (a, room) = pair().await;
+    let mut david = a.sign_in(DAVID).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+    let path = format!("/api/v1/rooms/{room}/messages/preview");
+    let body = json!({"markdownSource": format!("Check <@{BENDER}>")});
+
+    let owner = david
+        .write(Req::new(Method::POST, &path).json_body(&body))
+        .await;
+    assert_eq!(owner.status.as_u16(), 200, "{}", owner.text());
+    let owner_html = owner.json()["bodyHtml"].as_str().unwrap().to_owned();
+    assert!(
+        owner_html.contains(&format!("data-user-id=\"{BENDER}\"")),
+        "{owner_html}"
+    );
+    assert!(shape(&a, room).await.2.is_empty());
+
+    let other = kevin
+        .write(Req::new(Method::POST, &path).json_body(&body))
+        .await;
+    assert_eq!(other.status.as_u16(), 200, "{}", other.text());
+    let other_html = other.json()["bodyHtml"].as_str().unwrap().to_owned();
+    assert!(
+        !other_html.contains(&format!("data-user-id=\"{BENDER}\"")),
+        "{other_html}"
+    );
+}

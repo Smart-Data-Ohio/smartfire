@@ -920,11 +920,17 @@ impl Room {
         if self.direct() || self.posting_mode == PostingMode::Normal {
             return true;
         }
+        if bot {
+            // Channel webhook authors are stored deactivated so they stay out of user lists.
+            let active = if user.role == crate::Role::WebhookAuthor {
+                !user.is_banned()
+            } else {
+                user.status == crate::Status::Active
+            };
+            return active && self.allows_active_bot();
+        }
         if !user.is_active() {
             return false;
-        }
-        if bot {
-            return self.allows_active_bot();
         }
         self.posting_mode == PostingMode::HumanOnly
             || (self.posting_mode == PostingMode::AdminOnly && user.is_administrator())

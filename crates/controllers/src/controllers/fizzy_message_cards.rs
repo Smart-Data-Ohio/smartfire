@@ -247,7 +247,6 @@ impl CardCreation {
                     reply,
                 });
             }
-            Ok(Err(failure @ Failure::PostingRestricted(_))) => return Err(failure),
             Ok(Err(Failure::ReplyFailed { details, .. })) => details,
             Ok(Err(failure)) => failure.message(),
             Err(error) => return Err(Failure::reply_failed(self.number, self.url, error)),
@@ -391,10 +390,11 @@ async fn post_reply(c: &Ctx, source: &Source, number: &str, url: &str) -> Outcom
     let reply = match posted {
         Ok(reply) => reply,
         Err(campfire_db::Error::PostingRestricted(mode)) => {
-            return Ok(Err(Failure::PostingRestricted(format!(
-                "Fizzy card #{number} created. {}. {url}",
-                mode.refusal()
-            ))));
+            return Ok(Err(Failure::ReplyFailed {
+                number: number.into(),
+                url: url.into(),
+                details: mode.refusal().into(),
+            }));
         }
         Err(campfire_db::Error::RecordInvalid(errors)) => {
             return Ok(Err(Failure::ReplyFailed {

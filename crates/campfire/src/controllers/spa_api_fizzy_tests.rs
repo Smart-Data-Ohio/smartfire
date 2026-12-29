@@ -409,7 +409,7 @@ async fn run(case: &str, api_mode: bool) -> (serde_json::Value, Vec<(String, Str
             | "wrong_room_thread"
             | "wrong_room_thread_post" => StatusCode::NOT_FOUND,
             "locked" => StatusCode::CONFLICT,
-            "restricted" | "restricted_after_create" => StatusCode::FORBIDDEN,
+            "restricted" => StatusCode::FORBIDDEN,
             "new_failure" | "probe_failure" | "create_unreachable" | "invalid_unreachable" => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
@@ -490,8 +490,9 @@ async fn run(case: &str, api_mode: bool) -> (serde_json::Value, Vec<(String, Str
             "readonly" => "FizzyReadOnly",
             "no_connection" => "FizzyNotConnected",
             "locked" => "FizzyThreadLocked",
-            "restricted" | "restricted_after_create" => "Forbidden",
-            "long_reply" | "enqueue_rollback" | "locked_after_create" => "FizzyReplyFailed",
+            "restricted" => "Forbidden",
+            "long_reply" | "enqueue_rollback" | "locked_after_create"
+            | "restricted_after_create" => "FizzyReplyFailed",
             "refused" | "create_failure" => "FizzyRefused",
             _ => panic!("unexpected case: {case}"),
         };
@@ -516,13 +517,10 @@ async fn run(case: &str, api_mode: bool) -> (serde_json::Value, Vec<(String, Str
             ),
             "no_connection" => assert_eq!(message, "Connect Fizzy on your profile first."),
             "locked" => assert_eq!(message, "This thread is locked"),
-            "restricted" | "restricted_after_create" => {
+            "restricted" => {
                 assert!(message.contains("Only agents can post"));
                 let received = server.as_ref().unwrap().received.lock().unwrap();
-                assert_eq!(
-                    received.len(),
-                    usize::from(case == "restricted_after_create")
-                );
+                assert_eq!(received.len(), 0);
             }
             "refused" => assert_eq!(
                 message,
@@ -534,7 +532,10 @@ async fn run(case: &str, api_mode: bool) -> (serde_json::Value, Vec<(String, Str
             "create_unreachable" => {
                 assert!(message.starts_with("Fizzy refused the new card (Could not reach Fizzy ("))
             }
-            "long_reply" | "enqueue_rollback" | "locked_after_create" => {
+            "long_reply"
+            | "enqueue_rollback"
+            | "locked_after_create"
+            | "restricted_after_create" => {
                 assert!(
                     message.starts_with(
                         "Fizzy card #580 created, but the reply could not be posted ("
@@ -543,10 +544,10 @@ async fn run(case: &str, api_mode: bool) -> (serde_json::Value, Vec<(String, Str
                 assert_eq!(json["number"], "580");
                 assert_eq!(json["url"], url);
                 if case != "long_reply" {
-                    let details = if case == "locked_after_create" {
-                        "This thread is locked"
-                    } else {
-                        "A local error prevented posting the reply"
+                    let details = match case {
+                        "locked_after_create" => "This thread is locked",
+                        "restricted_after_create" => "Only agents can post in this channel",
+                        _ => "A local error prevented posting the reply",
                     };
                     assert_eq!(
                         message,

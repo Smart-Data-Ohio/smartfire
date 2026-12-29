@@ -40,6 +40,19 @@ const GROUP_WORD = /(?<![\w\\@])@(channel|here|everyone|agents|humans|myagents)\
 /** A reminder's text can start right after its time (`tomorrow@here`), so any one may count. */
 const REMINDER_GROUP_WORD = /@(channel|here|everyone|agents|humans|myagents)\b/;
 
+function fallbackTitle(source: string, command: string | null | undefined): string {
+  const pattern = command === "remind" ? REMINDER_GROUP_WORD : GROUP_WORD;
+  const kinds: Array<string> = [];
+
+  for (const match of source.matchAll(new RegExp(pattern.source, "g"))) {
+    if (match[1] !== undefined) kinds.push(match[1]);
+  }
+
+  return kinds.length === 0
+    ? "Notify recipients?"
+    : confirmationTitle({ kinds, count: null, confirm: true });
+}
+
 /** Only a lexical prefilter: the server owns Markdown parsing and the notification threshold. */
 export const hasGroupMention = (source: string): boolean => GROUP_WORD.test(source);
 
@@ -140,7 +153,7 @@ export function useGroupMentionConfirmation({
 
     busy.current = true;
     setChecking(true);
-    let title = "Notify people?";
+    let title = fallbackTitle(source, target.command);
     let confirm = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -209,7 +222,7 @@ export function useGroupMentionConfirmation({
       open={pending !== null}
       role="alertdialog"
       size="sm"
-      title={pending?.title ?? "Notify people?"}
+      title={pending?.title ?? "Notify recipients?"}
       description={
         pending?.mode === "Schedule" ? "The recipient count may change before sending." : undefined
       }

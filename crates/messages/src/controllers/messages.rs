@@ -69,6 +69,10 @@ pub async fn set_root_room(c: &mut Ctx) -> Result<Room> {
 /// `messages#preview`'s rendering: `source` as a message in `room_id` would present it.
 pub async fn render_preview(c: &Ctx, room_id: i64, source: String) -> Result<String> {
     let (app, request_host) = (c.app().clone(), Some(c.request.host()));
+    let joining_author_id = require_current_user(c)
+        .ok()
+        .filter(|user| !user.is_bot())
+        .map(|user| user.id);
     c.app()
         .db
         .read(move |conn| {
@@ -76,7 +80,7 @@ pub async fn render_preview(c: &Ctx, room_id: i64, source: String) -> Result<Str
                 .db
                 .env()
                 .rich_text
-                .render_markdown(conn, &source, room_id, None)
+                .render_markdown(conn, &source, room_id, joining_author_id)
                 .map_err(campfire_db::Error::Other)?;
             let resolver = DbResolver::new(conn, &app.secrets, app.clock.now());
             crate::rich_text::markdown_presentation(

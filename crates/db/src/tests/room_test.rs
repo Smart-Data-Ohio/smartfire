@@ -14,7 +14,7 @@ fn room(t: &TestDb, label: &str) -> Room {
 
 #[test]
 fn restricted_posting_modes_require_an_active_poster() {
-    use crate::{PostingMode, Status};
+    use crate::{PostingMode, Role, Status};
     let t = TestDb::new();
     let mut channel = room(&t, "designers");
     for (mode, name, bot) in [
@@ -28,6 +28,19 @@ fn restricted_posting_modes_require_an_active_poster() {
         user.status = Status::Deactivated;
         assert!(!channel.can_post(&user, bot));
     }
+
+    let mut webhook_author = t.read(|conn| User::find(conn, id("bender")));
+    webhook_author.role = Role::WebhookAuthor;
+    webhook_author.status = Status::Deactivated;
+    channel.posting_mode = PostingMode::AgentOnly;
+    assert!(channel.can_post(&webhook_author, webhook_author.is_bot()));
+    for mode in [PostingMode::HumanOnly, PostingMode::AdminOnly] {
+        channel.posting_mode = mode;
+        assert!(!channel.can_post(&webhook_author, webhook_author.is_bot()));
+    }
+    channel.posting_mode = PostingMode::AgentOnly;
+    webhook_author.status = Status::Banned;
+    assert!(!channel.can_post(&webhook_author, webhook_author.is_bot()));
 }
 
 #[test]
