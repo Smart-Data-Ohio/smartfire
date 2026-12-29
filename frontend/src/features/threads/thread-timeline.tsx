@@ -11,7 +11,7 @@ import { Icon } from "../../ui/icons/icon.tsx";
 import { Skeleton, SkeletonReveal } from "../../ui/skeleton.tsx";
 import { useCardsChunkLoaded } from "../cards/card-slot.tsx";
 import { useListEdges } from "../messages/list-edges.ts";
-import { IgnoredGate, IgnoredNotice, useIgnoredReveal } from "../messages/message-content.tsx";
+import { IgnoredGate, IgnoredNotice, useRunReveal } from "../messages/message-content.tsx";
 import { mentionsViewer } from "../messages/message-mentions.ts";
 import { useToday } from "../messages/use-today.ts";
 import { useViewportAnchor } from "../messages/viewport-anchor.ts";
@@ -26,6 +26,8 @@ import {
   type TimelineItem,
   timelineItems,
 } from "../room/timeline-items.ts";
+import { AgentFold } from "./agent-fold.tsx";
+import { foldAgentReplies, useAgentAuthors } from "./agent-folds.ts";
 import { replyCountLabel } from "./thread-format.ts";
 
 export const REPLIES_FAILED = "These replies couldn't be loaded.";
@@ -195,20 +197,25 @@ export function ThreadTimeline({
     select: (location) => location.state.__TSR_key ?? location.href,
   });
 
-  const reveal = useIgnoredReveal(focusMessageId, navigation);
+  const reveal = useRunReveal(focusMessageId, navigation);
+  const folds = useRunReveal(focusMessageId, navigation);
+  const agents = useAgentAuthors(messages);
   const ignores = useStore((state) => state.ignores);
 
   const items = loaded
-    ? timelineItems({
-        timeline,
-        messages,
-        pending,
-        now: today,
-        introFirst,
-        revealed: reveal.revealed,
-        focusId: reveal.focusId,
-        ignores,
-      })
+    ? foldAgentReplies(
+        timelineItems({
+          timeline,
+          messages,
+          pending,
+          now: today,
+          introFirst,
+          revealed: reveal.revealed,
+          focusId: reveal.focusId,
+          ignores,
+        }),
+        { agents, viewerId, ignores, revealed: folds.revealed, focusId: folds.focusId },
+      )
     : [];
 
   useListEdges(containerRef, listRef, items);
@@ -310,6 +317,30 @@ export function ThreadTimeline({
     // oxlint-disable-next-line react/exhaustive-deps -- when the window's end moves, not on every render
   }, [loaded, timeline.after]);
 
+  const folded = items.filter((item) => item.kind === "agents" && !item.revealed).length;
+
+  // A folded window can be shorter than the view, where no scroll asks for the replies before it.
+  // Asked once per window, so a failed load doesn't ask again as its spinner goes.
+  useEffect(() => {
+    const viewport = containerRef.current?.querySelector<HTMLElement>('[role="log"]');
+    const content = viewport?.firstElementChild;
+
+    if (folded === 0 || introFirst || timeline.before === null || !viewport || !content) {
+      return;
+    }
+
+    const measured = new ResizeObserver(() => {
+      if (viewport.scrollHeight <= viewport.clientHeight) {
+        measured.disconnect();
+        void actions.threads.loadOlder(threadId);
+      }
+    });
+
+    measured.observe(content);
+
+    return () => measured.disconnect();
+  }, [folded, introFirst, threadId, timeline.before]);
+
   const onScroll = (offset: number) => {
     const list = listRef.current;
 
@@ -369,6 +400,21 @@ export function ThreadTimeline({
             count={item.ids.length}
             revealed={item.revealed}
             onToggle={() => reveal.toggle(item.ids, !item.revealed)}
+          />
+        );
+      case "agents":
+        return (
+          <AgentFold
+            key={item.key}
+            messages={item.messages}
+            revealed={item.revealed}
+            onToggle={() => {
+              takeControl();
+              folds.toggle(
+                item.messages.map((message) => message.id),
+                !item.revealed,
+              );
+            }}
           />
         );
       case "pending":

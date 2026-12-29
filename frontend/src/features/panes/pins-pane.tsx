@@ -72,7 +72,7 @@ function PinCard({ entry, now, onJump, onUnpin }: PinCardProps) {
     <li className="pin-card enter-fade">
       <header className="pin-card-header">
         <AuthorCardTrigger userId={message.creatorId} duplicate>
-          <UserAvatar userId={message.creatorId} size={24} decorative />
+          <UserAvatar userId={message.creatorId} size={24} decorative roundPeople />
         </AuthorCardTrigger>
         <AuthorCardTrigger userId={message.creatorId}>
           <span className="pin-card-author">{author?.name ?? UNKNOWN_NAME}</span>

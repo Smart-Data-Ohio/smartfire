@@ -74,7 +74,7 @@ export function AvatarGroup({ userIds, size = 20, max = 3 }: AvatarGroupProps) {
     >
       {userIds.slice(0, max).map((id, index) => (
         <span key={id} className="t-avatar" onPointerEnter={() => setShifts(index)}>
-          <UserAvatar userId={id} size={size} decorative />
+          <UserAvatar userId={id} size={size} decorative roundPeople />
         </span>
       ))}
     </span>

@@ -283,7 +283,7 @@ function Message({
         ) : agent ? (
           <AgentAvatar seed={author} name={author} size={36} decorative />
         ) : (
-          <Avatar name={author} userId={USER_IDS.get(author)} size={36} decorative />
+          <Avatar name={author} userId={USER_IDS.get(author)} size={36} decorative round />
         )}
       </div>
       <div className="mock-message-main">

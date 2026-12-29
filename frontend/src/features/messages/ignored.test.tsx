@@ -6,7 +6,7 @@ import { emptyTimeline } from "../../store/state.ts";
 import { mutations, store, useStore } from "../../store/store.ts";
 import { timelineItems } from "../room/timeline-items.ts";
 import { threadDetailFixture } from "../work/test-fixtures.ts";
-import { IgnoredGate, IgnoredNotice, ignoredLabel, useIgnoredReveal } from "./message-content.tsx";
+import { IgnoredGate, IgnoredNotice, ignoredLabel, useRunReveal } from "./message-content.tsx";
 
 const ROOM = 4;
 
@@ -26,7 +26,7 @@ function Rows({
 }) {
   const messages = useStore((state) => state.messages);
   const ignores = useStore((state) => state.ignores);
-  const reveal = useIgnoredReveal(focus, navigation);
+  const reveal = useRunReveal(focus, navigation);
 
   const items = timelineItems({
     timeline: { ...emptyTimeline, status: "ready", ids },

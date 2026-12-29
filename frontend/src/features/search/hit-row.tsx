@@ -173,7 +173,7 @@ export function HitRow({ hit, conversation, terms, now }: HitRowProps) {
   return (
     <article className="search-hit" data-search-hit>
       <AuthorCardTrigger userId={message.creatorId} placement="right-start" duplicate>
-        <UserAvatar userId={message.creatorId} size={36} decorative />
+        <UserAvatar userId={message.creatorId} size={36} decorative roundPeople />
       </AuthorCardTrigger>
       <div className="search-hit-main">
         <div className="search-hit-head">

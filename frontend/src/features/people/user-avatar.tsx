@@ -12,6 +12,8 @@ interface UserAvatarProps {
   readonly decorative?: boolean;
   /** Draw a picked bot avatar live (panes and profiles); lists leave it still. */
   readonly live?: boolean;
+  /** Draw a person as a circle; an agent stays a rounded square (message and thread authors). */
+  readonly roundPeople?: boolean;
 }
 
 /**
@@ -26,6 +28,7 @@ export function UserAvatar({
   presence = false,
   decorative = false,
   live = false,
+  roundPeople = false,
 }: UserAvatarProps) {
   const user = useUser(userId);
   const status = usePresenceStatus(presence ? userId : undefined);
@@ -55,6 +58,7 @@ export function UserAvatar({
       userId={userId}
       size={size}
       decorative={decorative}
+      round={roundPeople}
       {...(user === undefined ? {} : { src: user.avatarUrl })}
       {...(status === undefined ? {} : { presence: status })}
     />

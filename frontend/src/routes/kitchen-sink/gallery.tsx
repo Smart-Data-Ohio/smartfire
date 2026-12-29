@@ -302,6 +302,11 @@ function Avatars() {
           <Avatar key={size} name="Grace Hopper" userId={2} size={size} />
         ))}
       </Row>
+      <Row label="round (message and thread authors)">
+        {[20, 24, 36].map((size) => (
+          <Avatar key={size} name="Grace Hopper" userId={2} size={size} round />
+        ))}
+      </Row>
       <Row label="presence">
         {PRESENCES.map((presence, index) => (
           <Avatar

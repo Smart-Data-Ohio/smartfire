@@ -105,7 +105,7 @@ function Gutter({
         />
       ) : groupStart ? (
         <AuthorCardTrigger userId={creatorId} placement="right-start" duplicate>
-          <UserAvatar userId={creatorId} size={36} decorative />
+          <UserAvatar userId={creatorId} size={36} decorative roundPeople />
         </AuthorCardTrigger>
       ) : (
         <time className="message-hover-time tabular" dateTime={createdAt}>

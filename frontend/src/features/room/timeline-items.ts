@@ -33,6 +33,17 @@ export type TimelineItem =
       readonly ids: readonly number[];
       readonly revealed: boolean;
     }
+  /**
+   * In a thread, the earlier replies of a run agents posted back to back, folded into one line
+   * (`foldAgentReplies`); while `revealed`, their rows follow the line.
+   */
+  | {
+      readonly kind: "agents";
+      /** `agents-<clientMessageId>` of the run's first message. */
+      readonly key: string;
+      readonly messages: readonly MessageDTO[];
+      readonly revealed: boolean;
+    }
   | {
       readonly kind: "pending";
       readonly key: string;
@@ -286,9 +297,29 @@ export interface CommittedEdges {
   readonly firstMessage: string | null;
 }
 
-/** The key of the first message row, or `null`. */
+/** The keys of the messages a row stands for: its own, or those folded behind it. */
+function messageKeys(item: TimelineItem): readonly string[] {
+  switch (item.kind) {
+    case "message":
+      return [item.key];
+    case "agents":
+      return item.messages.map((message) => messageKey(message.clientMessageId));
+    default:
+      return [];
+  }
+}
+
+/** The key of the first message, folded or not, or `null`: opening a fold doesn't change it. */
 export function firstMessageKey(items: readonly TimelineItem[]): string | null {
-  return items.find((item) => item.kind === "message")?.key ?? null;
+  for (const item of items) {
+    const [key] = messageKeys(item);
+
+    if (key !== undefined) {
+      return key;
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -299,7 +330,9 @@ export function firstMessageKey(items: readonly TimelineItem[]): string | null {
  */
 export function prepended(items: readonly TimelineItem[], previous: CommittedEdges): boolean {
   const movedDown = (key: string | null, now: string | null) =>
-    key !== null && now !== key && items.findIndex((item) => item.key === key) > 0;
+    key !== null &&
+    now !== key &&
+    items.findIndex((item) => item.key === key || messageKeys(item).includes(key)) > 0;
 
   return (
     movedDown(previous.first, items[0]?.key ?? null) ||
