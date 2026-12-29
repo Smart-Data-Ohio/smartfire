@@ -29,10 +29,11 @@ test("summarizes a thread live and spins off a message with rename", async ({ pa
 
   await firstRow.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Spin off thread" }).click();
-  await expect(page.locator("[data-spin-off-origin]")).toBeVisible();
+  const origin = page.locator("[data-spin-off-origin]");
 
-  await page.getByRole("button", { name: "Rename spin-off" }).click();
-  await page.getByRole("textbox", { name: "Spin-off title" }).fill("Release follow-up");
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Release follow-up")).toBeVisible();
+  await expect(origin).toBeVisible();
+  await origin.getByRole("button", { name: "Rename spin-off" }).click();
+  await origin.getByRole("textbox", { name: "Spin-off title" }).fill("Release follow-up");
+  await origin.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(origin.getByText("Release follow-up")).toBeVisible();
 });
