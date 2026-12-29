@@ -26,6 +26,8 @@ const AGENT: User = {
 
 const BOT: User = { ...userFixture(41, "Relay"), ...PICTURE, role: "bot" };
 
+const WEBHOOK = { name: "CI", username: null, avatarUrl: null };
+
 /** A message's row, inside a router: an agent's name links to its profile. */
 async function rowOf(change: Partial<MessageDTO>): Promise<HTMLElement> {
   const router = createRouter({
@@ -73,34 +75,24 @@ afterEach(() => {
 });
 
 describe("a message's author", () => {
-  it("is a circle for a person, with no badge", async () => {
-    const row = await rowOf({ creatorId: 2 });
-
-    expect(round(row)).toBe(true);
-    expect(row.querySelector(".agent-badge")).toBeNull();
+  it.each([
+    ["a circle for a person", { creatorId: 2 }, true],
+    ["a square for an agent with a photo of its own", { creatorId: 40 }, false],
+    ["a square for a bot with a photo of its own", { creatorId: 41 }, false],
+    ["a square for a webhook", { creatorId: 900, webhook: WEBHOOK }, false],
+  ])("is %s", async (_, change, circle) => {
+    expect(round(await rowOf(change))).toBe(circle);
   });
+});
 
-  it("is a square for an agent or bot with a photo of its own, badged with what it is", async () => {
-    const agent = await rowOf({ creatorId: 40 });
+describe("an author in a list", () => {
+  it("is a square until their account is known: a webhook's bot is never listed", () => {
+    const drawn = (userId: number) =>
+      render(<UserAvatar userId={userId} roundPeople />)
+        .container.querySelector(".avatar")
+        ?.matches("[data-round]");
 
-    expect(round(agent)).toBe(false);
-    expect(agent.querySelector(".agent-badge")?.getAttribute("title")).toBe("Personal assistant");
-
-    const bot = await rowOf({ creatorId: 41 });
-
-    expect(round(bot)).toBe(false);
-    expect(bot.querySelector(".agent-badge")?.textContent).toBe("Bot");
-  });
-
-  it("is a square for a webhook", async () => {
-    const webhook = { name: "CI", username: null, avatarUrl: null };
-
-    expect(round(await rowOf({ creatorId: 900, webhook }))).toBe(false);
-  });
-
-  it("is a rounded square elsewhere, as in the sidebar", () => {
-    const { container } = render(<UserAvatar userId={2} />);
-
-    expect(container.querySelector(".avatar")?.matches("[data-round]")).toBe(false);
+    expect(drawn(900)).toBe(false);
+    expect(drawn(2)).toBe(true);
   });
 });

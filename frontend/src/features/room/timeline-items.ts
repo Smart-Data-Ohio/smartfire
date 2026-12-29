@@ -9,7 +9,7 @@ export const GROUP_WINDOW_MS = 5 * 60_000;
 /** A row in the virtualized timeline. Keys are stable across reconciliation. */
 export type TimelineItem =
   | { readonly kind: "intro"; readonly key: "intro" }
-  /** Under an intro that stays first (a board post's work): loads the replies before the window. */
+  /** Loads the replies before the window, where scrolling doesn't. */
   | { readonly kind: "earlier"; readonly key: "earlier" }
   | { readonly kind: "loading"; readonly key: "loading-older" | "loading-newer" }
   | { readonly kind: "day"; readonly key: string; readonly label: string }
@@ -97,6 +97,8 @@ interface TimelineInput {
    * remain (a board post: its work belongs above the discussion, however long that is).
    */
   readonly introFirst?: boolean;
+  /** Older replies load on request, from an "earlier" row on top of the window. */
+  readonly offerEarlier?: boolean;
   /**
    * Messages from ignored people the reader chose to show. A run opens when it holds any of these
    * (or the focused message), so it stays open as the run grows at either end.
@@ -126,6 +128,7 @@ export function timelineItems({
   pending,
   now,
   introFirst = false,
+  offerEarlier = introFirst,
   revealed = NOTHING_REVEALED,
   focusId = null,
   ignores = emptyIgnores,
@@ -191,7 +194,7 @@ export function timelineItems({
 
   if (timeline.before !== null && timeline.loadingOlder) {
     items.push({ kind: "loading", key: "loading-older" });
-  } else if (timeline.before !== null && introFirst) {
+  } else if (timeline.before !== null && offerEarlier) {
     items.push({ kind: "earlier", key: "earlier" });
   }
 

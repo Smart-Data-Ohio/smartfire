@@ -8,6 +8,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { meFixture, messageFixture, userFixture } from "../../api/testing.ts";
+import type { Poll } from "../../gen/Poll.ts";
 import type { MessageDTO, Timeline, User } from "../../store/model.ts";
 import { emptyTimeline, initialState } from "../../store/state.ts";
 import { store } from "../../store/store.ts";
@@ -47,6 +48,19 @@ const USERS: readonly User[] = [
 function reply(id: number, creatorId: number, change: Partial<MessageDTO> = {}): MessageDTO {
   return messageFixture(id, ROOM, { creatorId, threadId: THREAD, ...change });
 }
+
+const POLL: Poll = {
+  id: 1,
+  messageId: 4,
+  asOf: "2026-10-06T00:00:00.000Z",
+  multiple: false,
+  anonymous: false,
+  closesAt: null,
+  closedAt: null,
+  closed: false,
+  totalVotes: 0,
+  options: [],
+};
 
 /** Replies 1, 2, 3… by each of `authors` in turn. */
 function repliesBy(...authors: readonly number[]): MessageDTO[] {
@@ -119,8 +133,21 @@ const show = (count: number) => `Show ${count} earlier agent replies`;
 
 const hide = (count: number) => `Hide ${count} earlier agent replies`;
 
+/** A fold's button; its accessible name goes on to say who wrote the replies. */
 function toggle(name: string): HTMLElement {
-  return screen.getByRole("button", { name });
+  return screen.getByRole("button", { name: new RegExp(`^${name} from `) });
+}
+
+/** Gives the thread's list a height, and its content another. */
+function layOut({ view, content }: { readonly view: number; readonly content: number }): void {
+  const isLog = (element: Element) => element.getAttribute("role") === "log";
+
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+    return isLog(this) ? view : 0;
+  });
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+    return isLog(this) ? content : 0;
+  });
 }
 
 beforeEach(() => {
@@ -130,6 +157,7 @@ beforeEach(() => {
     "ResizeObserver",
     class implements ResizeObserver {
       private readonly callback: ResizeObserverCallback;
+      private readonly targets = new Set<Element>();
 
       constructor(callback: ResizeObserverCallback) {
         this.callback = callback;
@@ -138,7 +166,10 @@ beforeEach(() => {
       observe(target: Element) {
         const height = target.getAttribute("role") === "log" ? 4000 : 40;
 
-        queueMicrotask(() =>
+        this.targets.add(target);
+        queueMicrotask(() => {
+          if (!this.targets.has(target)) return;
+
           act(() =>
             this.callback(
               [
@@ -152,13 +183,17 @@ beforeEach(() => {
               ],
               this,
             ),
-          ),
-        );
+          );
+        });
       }
 
-      unobserve() {}
+      unobserve(target: Element) {
+        this.targets.delete(target);
+      }
 
-      disconnect() {}
+      disconnect() {
+        this.targets.clear();
+      }
     },
   );
   vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockImplementation(function (
@@ -210,6 +245,14 @@ describe("agent replies in a thread", () => {
     expect(toggle(show(5)).querySelectorAll(".agent-avatar")).toHaveLength(3);
   });
 
+  it("name the agents behind the line, once each", async () => {
+    await open(repliesBy(EMBER, SCOUT, EMBER, RELAY, SCOUT));
+
+    expect(
+      screen.getByRole("button", { name: `${show(4)} from Ember, Scout and Relay` }),
+    ).toBeTruthy();
+  });
+
   it("name the latest reply's author, though the same agent wrote the ones behind it", async () => {
     await open(repliesBy(EMBER, EMBER, EMBER, EMBER));
 
@@ -225,6 +268,7 @@ describe("agent replies in a thread", () => {
     ],
     ["a reply still streaming", reply(4, EMBER, { streaming: true })],
     ["a system note", reply(4, EMBER, { systemNote: true })],
+    ["a poll", reply(4, EMBER, { poll: POLL })],
   ])("are split by %s, which stays in view", async (_, between) => {
     const [first, second, third] = repliesBy(EMBER, SCOUT, EMBER);
     const after = [5, 6, 7].map((id) => reply(id, SCOUT));
@@ -315,11 +359,13 @@ describe("agent replies in a thread", () => {
     act(() => hold([reply(9, SCOUT), reply(10, SCOUT), ...run, reply(15, EMBER)]));
     expect(rows()).toEqual(["day", hide(6), "9", "10", "11", "12", "13", "14", "15"]);
 
-    await user.click(await screen.findByRole("button", { name: hide(6) }));
+    await waitFor(() => toggle(hide(6)));
+    await user.click(toggle(hide(6)));
     expect(rows()).toEqual(["day", show(6), "15"]);
   });
 
   it("ask once for the replies before a window they fold shorter than the view", async () => {
+    layOut({ view: 600, content: 600 });
     const loadOlder = vi.spyOn(actions.threads, "loadOlder").mockResolvedValue(undefined);
     const run = repliesBy(EMBER, EMBER, EMBER, EMBER);
 
@@ -330,5 +376,38 @@ describe("agent replies in a thread", () => {
     act(() => hold(run, { before: 1, loadingOlder: true }));
     act(() => hold(run, { before: 1 }));
     expect(loadOlder).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["taller than the view", { view: 600, content: 900 }],
+    ["in a pane that isn't laid out", { view: 0, content: 0 }],
+  ])("ask for nothing before a window %s", async (_, layout) => {
+    layOut(layout);
+    const loadOlder = vi.spyOn(actions.threads, "loadOlder").mockResolvedValue(undefined);
+
+    await open(repliesBy(EMBER, EMBER, EMBER, EMBER), { timeline: { before: 1 } });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    expect(loadOlder).not.toHaveBeenCalled();
+  });
+
+  it("ask for two pages by themselves, then leave the rest to a button", async () => {
+    layOut({ view: 600, content: 600 });
+    const loadOlder = vi.spyOn(actions.threads, "loadOlder").mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    const from = (first: number) => [first, 31, 32, 33].map((id) => reply(id, EMBER));
+
+    await open(from(30), { timeline: { before: 30 } });
+    await waitFor(() => expect(loadOlder).toHaveBeenCalledTimes(1));
+
+    act(() => hold(from(20), { before: 20 }));
+    await waitFor(() => expect(loadOlder).toHaveBeenCalledTimes(2));
+
+    act(() => hold(from(10), { before: 10 }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(loadOlder).toHaveBeenCalledTimes(2);
+
+    await user.click(screen.getByRole("button", { name: "Show earlier replies" }));
+    expect(loadOlder).toHaveBeenCalledTimes(3);
   });
 });

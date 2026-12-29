@@ -46,7 +46,7 @@
     padding: var(--space-2) var(--space-4) var(--space-1);
   }
 
-  /* Earlier agent replies behind one line, its button's faces in line with the replies' text. */
+  /* Earlier agent replies behind one line, its button's edge in line with the replies' text. */
   .agent-fold {
     margin-top: var(--message-group-gap);
     padding: var(--space-1) var(--space-4) var(--space-1)
@@ -57,11 +57,19 @@
     max-width: 100%;
     height: auto;
     min-height: var(--button-height);
+    padding-block: var(--space-1);
     border: 1px solid var(--border);
-    color: var(--text-muted);
     font-size: var(--text-meta);
     text-align: left;
     white-space: normal;
+  }
+
+  .agent-fold-toggle:hover .avatar-group .avatar {
+    box-shadow: 0 0 0 2px var(--bg-hover);
+  }
+
+  .agent-fold-toggle:active .avatar-group .avatar {
+    box-shadow: 0 0 0 2px var(--bg-active);
   }
 
   .agent-fold-chevron {
