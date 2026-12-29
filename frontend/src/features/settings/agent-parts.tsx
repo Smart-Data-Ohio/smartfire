@@ -180,14 +180,9 @@ export function WakeField({
           />
           <span className="agents-client-text">
             <span className="agents-client-label">{choice.label}</span>
-            <span className="text-faint">{choice.hint}</span>
           </span>
         </label>
       ))}
-      <p className="settings-hint text-faint">
-        Either way it can read its rooms if it can read messages. This only decides whose messages
-        wake it.
-      </p>
     </fieldset>
   );
 }

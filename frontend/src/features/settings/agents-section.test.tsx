@@ -73,6 +73,7 @@ const AGENT: PersonalAgent = {
   dailyMessageCap: 200,
   suspended: false,
   wakePolicy: "owner",
+  listenToEveryone: false,
   pausedAt: null,
   pausedBy: null,
   roomIds: [2],
@@ -1150,14 +1151,14 @@ describe("who can wake it, and pausing", () => {
       "checked",
       true,
     );
-    fireEvent.click(within(editDialog()).getByRole("radio", { name: /Anyone in its rooms/ }));
+    fireEvent.click(within(editDialog()).getByRole("radio", { name: /Use ping trust/ }));
     fireEvent.click(button("Save"));
 
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith(7, { name: null, iconName: null, wakePolicy: "anyone" }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(within(card).getByText("Anyone in its rooms")).toBeTruthy();
+    expect(within(card).getByText("Use ping trust")).toBeTruthy();
   });
 
   it("sends nothing when the choice goes back to what it was", async () => {
@@ -1166,7 +1167,7 @@ describe("who can wake it, and pausing", () => {
     const update = vi.spyOn(meAgents, "update");
 
     fireEvent.click(await screen.findByRole("button", { name: "Edit Helper" }));
-    fireEvent.click(within(editDialog()).getByRole("radio", { name: /Anyone in its rooms/ }));
+    fireEvent.click(within(editDialog()).getByRole("radio", { name: /Use ping trust/ }));
     fireEvent.click(within(editDialog()).getByRole("radio", { name: /Only me/ }));
     fireEvent.click(button("Save"));
 
@@ -1250,7 +1251,7 @@ it("keeps a pause that answers after a later-sent edit", async () => {
   vi.spyOn(meAgents, "update").mockReturnValue(edit.promise);
   fireEvent.click(await screen.findByRole("button", { name: "Pause Helper" }));
   fireEvent.click(screen.getByRole("button", { name: "Edit Helper" }));
-  fireEvent.click(within(editDialog()).getByRole("radio", { name: /Anyone in its rooms/ }));
+  fireEvent.click(within(editDialog()).getByRole("radio", { name: /Use ping trust/ }));
   fireEvent.click(button("Save"));
   await act(async () => edit.settle.resolve({ ...AGENT, wakePolicy: "anyone" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -1400,4 +1401,101 @@ it("shows a pause that answers after the person left and came back", async () =>
     pause.settle.resolve({ ...AGENT, pausedAt: "2026-11-09T12:00:00Z", pausedBy: "Riel" }),
   );
   expect(screen.getByRole("button", { name: "Resume Helper" })).toBeTruthy();
+});
+
+describe("personal agent trust and invites", () => {
+  it("chooses trusted people and removes them without touching other settings", async () => {
+    const person = { id: 9, name: "Alex", trusted: false };
+
+    const settings = {
+      mode: "inherit" as const,
+      workspaceDefault: "everyone" as const,
+      people: [person],
+    };
+
+    vi.spyOn(meAgents, "trust").mockResolvedValue(settings);
+    const mode = vi.spyOn(meAgents, "setMode").mockResolvedValue({ ...settings, mode: "trusted" });
+
+    const change = vi.spyOn(meAgents, "trustPerson").mockImplementation(async (_id, trusted) => ({
+      ...settings,
+      mode: "trusted",
+      people: [{ ...person, trusted }],
+    }));
+
+    await mount(list());
+    fireEvent.click(await screen.findByRole("button", { name: "Ping trust" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Ping trust" }));
+    fireEvent.change(dialog.getByLabelText("Who can wake my agents"), {
+      target: { value: "trusted" },
+    });
+    await waitFor(() => expect(mode).toHaveBeenCalledWith("trusted"));
+    const box = dialog.getByRole("checkbox", { name: "Alex" });
+    await waitFor(() => expect(box).toHaveProperty("disabled", false));
+    fireEvent.click(box);
+    await waitFor(() => expect(change).toHaveBeenCalledWith(9, true));
+    await waitFor(() => expect(box).toHaveProperty("checked", true));
+    fireEvent.click(box);
+    await waitFor(() => expect(change).toHaveBeenCalledWith(9, false));
+  });
+
+  it("shows a newly issued code and curl command once and can revoke the invite", async () => {
+    const invite = {
+      id: 3,
+      label: "My client",
+      roomIds: [1],
+      capabilities: ["read_messages"],
+      wakePolicy: "anyone" as const,
+      listenToEveryone: false,
+      maxUses: 1,
+      usesCount: 0,
+      expiresAt: null,
+      revokedAt: null,
+      createdAt: "2026-12-29T12:00:00Z",
+    };
+
+    vi.spyOn(meAgents, "invites")
+      .mockResolvedValueOnce({ invites: [] })
+      .mockResolvedValue({ invites: [{ ...invite, revokedAt: "2026-12-29T12:00:01Z" }] });
+    const issue = vi.spyOn(meAgents, "invite").mockResolvedValue({ invite, code: "the-new-code" });
+    const revoke = vi.spyOn(meAgents, "revokeInvite").mockResolvedValue(undefined);
+    await mount(list());
+    fireEvent.click(await screen.findByRole("button", { name: "Agent invites" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Agent invites" }));
+    fireEvent.change(dialog.getByLabelText("Label"), { target: { value: "My client" } });
+    fireEvent.click(dialog.getByRole("checkbox", { name: "General" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Create invite" }));
+    await dialog.findByText("the-new-code");
+    expect(issue).toHaveBeenCalledWith(
+      expect.objectContaining({ label: "My client", roomIds: [1], maxUses: 1 }),
+    );
+    expect(dialog.getByText(/curl -fsS/).textContent).toContain(
+      "https://chat.example.com/agents/join",
+    );
+    expect(dialog.getAllByRole("button", { name: "Copy" })).toHaveLength(2);
+    fireEvent.click(dialog.getByRole("button", { name: "Done" }));
+    expect(dialog.queryByText(/the-new-code/)).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Revoke" }));
+    await dialog.findByText("Revoked");
+    expect(revoke).toHaveBeenCalledWith(3);
+  });
+
+  it("saves the listen override independently of the wake policy", async () => {
+    const agent = { ...AGENT, wakePolicy: "anyone" as const };
+    await mount(list({ agents: [agent] }));
+
+    const update = vi
+      .spyOn(meAgents, "update")
+      .mockResolvedValue({ ...agent, listenToEveryone: true });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Helper" }));
+    fireEvent.click(within(editDialog()).getByLabelText("Listen to everyone"));
+    fireEvent.click(button("Save"));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(7, {
+        name: null,
+        iconName: null,
+        listenToEveryone: true,
+      }),
+    );
+  });
 });

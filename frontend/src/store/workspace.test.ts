@@ -53,6 +53,7 @@ function workspace(extra: Partial<Workspace> = {}): Workspace {
     stageAudienceBudget: 300,
     memberAgentsEnabled: true,
     memberAgentLimit: 3,
+    agentPingTrustDefault: "everyone",
     version: "2.0.0",
     description: "",
     agentGuidelines: "",

@@ -295,6 +295,10 @@ async fn reply_workspace(c: &mut Ctx) -> Result {
         stage_audience_budget: account.settings().stage_audience_budget(),
         member_agents_enabled: account.settings().member_agents_enabled(),
         member_agent_limit: account.settings().member_agent_limit(),
+        agent_ping_trust_default: match account.settings().agent_ping_trust_default() {
+            "trusted" => api::PingTrustDefault::Trusted,
+            _ => api::PingTrustDefault::Everyone,
+        },
         version: c.app().config.app_version.clone(),
         description: account.settings().description().to_string(),
         agent_guidelines: account.settings().agent_guidelines().to_string(),
@@ -364,6 +368,15 @@ async fn save_workspace(c: &mut Ctx) -> Result {
                 restrict.to_string(),
             )]
         });
+    if let Some(mode) = update.agent_ping_trust_default {
+        let value = match mode {
+            api::PingTrustDefault::Trusted => "trusted",
+            api::PingTrustDefault::Everyone => "everyone",
+        };
+        settings
+            .get_or_insert_with(Vec::new)
+            .push(("agent_ping_trust_default".into(), value.into()));
+    }
     if let Some(enabled) = update.member_agents_enabled {
         settings
             .get_or_insert_with(Vec::new)

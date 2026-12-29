@@ -25,6 +25,7 @@ pub fn poll(
         now,
         access,
         &BasicRichText,
+        None,
         presenter,
     )
 }
@@ -38,11 +39,13 @@ pub fn poll_with_rich_text(
     now: Timestamp,
     access: &RepositoryAccess,
     rich_text: &dyn RichText,
+    rooms: Option<&[i64]>,
     mut presenter: impl FnMut(&Message) -> Result<Value>,
 ) -> Result<Value> {
     let since = since.map_or(0, ruby_i64);
     let limit = limit.filter(|v| !blank(v)).map(ruby_i64);
-    let events = super::agent_event_access::readable_page(conn, agent_id, since, limit)?;
+    let events =
+        super::agent_event_access::readable_page_in_rooms(conn, agent_id, since, limit, rooms)?;
     let next_since = events.last().map_or(since, |e| e.id);
     let context = PollContext::load(conn, agent_id, now, access, rich_text, &events)?;
     let mut payloads = vec![];
@@ -60,6 +63,7 @@ pub fn poll_with_rich_text(
             now,
             &RepositoryAccess::default(),
             rich_text,
+            rooms,
             presenter,
         );
     }
@@ -331,7 +335,9 @@ pub(super) fn suggested_responder(
     let Some(agent) = Agent::find(conn, agent_id)? else {
         return Ok(false);
     };
-    if !super::agent_access::may_post(conn, &agent, message.room_id, Some(thread_id))? {
+    if !agent.message_can_wake(conn, author.id)?
+        || !super::agent_access::may_post(conn, &agent, message.room_id, Some(thread_id))?
+    {
         return Ok(false);
     }
     let explicit = message.parent_room_mentionees(conn, rich_text)?;
@@ -365,6 +371,7 @@ pub(super) fn suggested_responder(
     )?;
     for other_id in candidate_ids {
         if let Some(other) = Agent::find(conn, other_id)?
+            && other.message_can_wake(conn, author.id)?
             && super::agent_access::may_post(conn, &other, message.room_id, Some(thread_id))?
         {
             return Ok(other.id == agent.id);

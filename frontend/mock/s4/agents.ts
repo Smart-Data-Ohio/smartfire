@@ -590,6 +590,7 @@ export function createAgents(
         seed: each,
         row: {
           agentId: each.id,
+          presence: null,
           userId: each.id,
           kind: each.kind,
           ownerId: each.ownerId,
@@ -700,6 +701,8 @@ export function createAgents(
 
     return {
       agent: record.row,
+      presence: record.row.presence,
+      listenToEveryone: bot.agent?.listenToEveryone ?? false,
       provider: bot.agent?.provider ?? null,
       runtime: bot.agent?.runtime ?? null,
       description: bot.agent?.description ?? null,
@@ -936,6 +939,7 @@ export function createAgents(
       const previous = records.get(agent.id);
 
       const row: AgentDirectoryRow = previous?.row ?? {
+        presence: null,
         agentId: agent.id,
         userId: bot.id,
         kind: bot.kind,

@@ -2,6 +2,8 @@
 use crate::{Agent, AgentKind, NewAgent, NewUser, Result, Tx, User};
 use std::collections::{BTreeSet, HashSet};
 
+pub const LIMIT_REACHED: &str = "MemberAgentLimitReached";
+
 /// The most rooms one agent can be given.
 pub const ACCESS_ROOM_LIMIT: usize = 1000;
 

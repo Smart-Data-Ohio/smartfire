@@ -58,6 +58,7 @@ pub struct PersonalAgent {
     pub daily_message_cap: Option<i64>,
     pub suspended: bool,
     pub wake_policy: WakePolicy,
+    pub listen_to_everyone: bool,
     pub paused_at: Option<Timestamp>,
     pub paused_by: Option<String>,
     pub room_ids: Vec<i64>,
@@ -148,6 +149,10 @@ pub struct PersonalCredentialCreated {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CreatePersonalAgent {
+    #[ts(optional)]
+    pub listen_to_everyone: Option<bool>,
+    #[ts(optional)]
+    pub wake_policy: Option<WakePolicy>,
     pub name: String,
     pub icon_name: Option<String>,
     /// A blob uploaded with `POST /api/v1/uploads`: the picture, or `botAvatar`'s still render.
@@ -166,6 +171,8 @@ pub struct CreatePersonalAgent {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct UpdatePersonalAgent {
+    #[ts(optional)]
+    pub listen_to_everyone: Option<bool>,
     pub wake_policy: Option<WakePolicy>,
     pub name: Option<String>,
     pub icon_name: Option<String>,
@@ -212,4 +219,88 @@ pub struct IssuePersonalCredential {
 pub struct RotatePersonalCredential {
     pub name: Option<String>,
     pub expires_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum PingTrustDefault {
+    Everyone,
+    Trusted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum PingTrustMode {
+    Inherit,
+    Everyone,
+    Trusted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PingTrustPerson {
+    pub id: i64,
+    pub name: String,
+    pub trusted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AgentPingTrust {
+    pub mode: PingTrustMode,
+    pub workspace_default: PingTrustDefault,
+    pub people: Vec<PingTrustPerson>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CreateAgentInvite {
+    pub label: Option<String>,
+    #[serde(default, alias = "room_ids")]
+    pub room_ids: Vec<i64>,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    #[serde(alias = "wake_policy")]
+    pub wake_policy: Option<WakePolicy>,
+    #[serde(default, alias = "listen_to_everyone")]
+    pub listen_to_everyone: bool,
+    #[serde(alias = "max_uses")]
+    pub max_uses: Option<i64>,
+    #[serde(alias = "expires_at")]
+    pub expires_at: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AgentInvite {
+    pub id: i64,
+    pub label: Option<String>,
+    pub wake_policy: WakePolicy,
+    pub listen_to_everyone: bool,
+    pub room_ids: Vec<i64>,
+    pub capabilities: Vec<String>,
+    pub max_uses: Option<i64>,
+    pub uses_count: i64,
+    pub expires_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AgentInviteCreated {
+    pub invite: AgentInvite,
+    pub code: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AgentInviteList {
+    pub invites: Vec<AgentInvite>,
 }

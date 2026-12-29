@@ -58,6 +58,7 @@ interface State {
   stageAudienceBudget: number;
   memberAgentsEnabled: boolean;
   memberAgentLimit: number;
+  agentPingTrustDefault: Workspace["agentPingTrustDefault"];
   css: string | null;
   icons: WorkspaceIcon[];
   /** The signed id of each uploaded icon's file, by name (the seeded icon has none). */
@@ -153,6 +154,7 @@ function initialState(world: World, now: number): State {
     stageAudienceBudget: 300,
     memberAgentsEnabled: true,
     memberAgentLimit: 3,
+    agentPingTrustDefault: "everyone",
     css: null,
     icons: [
       {
@@ -408,6 +410,7 @@ export function createAdmin(
       stageAudienceBudget: held.stageAudienceBudget,
       memberAgentsEnabled: held.memberAgentsEnabled,
       memberAgentLimit: held.memberAgentLimit,
+      agentPingTrustDefault: held.agentPingTrustDefault,
       version: "2.0.0-mock",
       description: held.description,
       agentGuidelines: held.agentGuidelines,
@@ -588,6 +591,14 @@ export function createAdmin(
       (limit === null || limit < 0 || !Number.isSafeInteger(limit))
     )
       throw validation("memberAgentLimit", "must be a non-negative safe integer");
+
+    const trust = stringField(body, "agentPingTrustDefault");
+
+    if (trust !== null) {
+      if (trust !== "everyone" && trust !== "trusted")
+        throw validation("agentPingTrustDefault", "must be everyone or trusted");
+      held.agentPingTrustDefault = trust;
+    }
 
     if (enabled !== null) held.memberAgentsEnabled = enabled;
 

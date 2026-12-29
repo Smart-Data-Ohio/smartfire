@@ -31,7 +31,7 @@ pub async fn event_stream(c: &mut Ctx) -> Result {
         .request
         .header("last-event-id")
         .map(|value| ruby_i64(&json!(value)))
-        .unwrap_or_else(|| field(c, "since").as_ref().map_or(0, ruby_i64));
+        .or_else(|| field(c, "since").as_ref().map(ruby_i64));
     let timing = c.app().config.agent_event_stream;
     let deadline = c
         .current::<campfire_kit::front::WriteDeadline>()
@@ -89,7 +89,7 @@ pub async fn event_stream(c: &mut Ctx) -> Result {
 struct EventStream {
     polling: EventPolling,
     agent_id: i64,
-    cursor: i64,
+    cursor: Option<i64>,
     limit: Option<Value>,
     timing: Timing,
     deadline: Instant,
@@ -133,7 +133,7 @@ impl EventStream {
                 );
                 self.pending = Some(Box::pin(async move {
                     sleep_until(next_poll).await;
-                    polling.page(agent_id, Some(json!(cursor)), limit).await
+                    polling.page(agent_id, cursor.map(Value::from), limit).await
                 }));
             }
             tokio::select! {
@@ -152,10 +152,12 @@ impl EventStream {
                     let page = page?;
                     let invalid_page = || campfire_kit::Error::internal(anyhow::anyhow!("Invalid agent polling page"));
                     let next = page["next_since"].as_i64().ok_or_else(invalid_page)?;
-                    self.next_poll = if next == self.cursor {
+                    self.next_poll = if next == self.cursor.unwrap_or(0) {
                         Instant::now() + self.timing.recheck
-                    } else { Instant::now() };
-                    self.cursor = next;
+                    } else {
+                        self.cursor = Some(next);
+                        Instant::now()
+                    };
                     if Instant::now() >= self.expires_at() { return Ok(None); }
                     let mut bytes = String::new();
                     for event in page["events"].as_array().ok_or_else(invalid_page)? {

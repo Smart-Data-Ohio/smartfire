@@ -19,18 +19,41 @@ mod pins;
 mod polls;
 mod reactions;
 mod reads;
+pub mod runtime;
+
+use campfire_api_types::{AgentListens, ListenMode};
+use campfire_app::state::agent_presence::{self, Poll};
+
+pub async fn presence(c: &mut Ctx) -> Result {
+    agent_api::no_store(c);
+    let agent = agent_api::require_token(c, false).await?;
+    let viewer = concerns::require_current_user(c)?.id;
+    let state = c.app().agent_presence.clone();
+    let now = c.app().db.env().now();
+    let presence = c
+        .app()
+        .db
+        .read(move |conn| state.for_viewer(conn, agent.agent_id, viewer, now))
+        .await
+        .map_err(db_error)?;
+    c.json(
+        StatusCode::OK,
+        &json!({"agents":[{"id":agent.agent_id,"presence":agent_presence::agent_json(&presence)}]}),
+    )
+}
 
 pub async fn me(c: &mut Ctx) -> Result {
     concerns::before_actions(c, concerns::Before::default().allow_agent_access()).await?;
     agent_api::no_store(c);
     let user_id = concerns::require_current_user(c)?.id;
     let now = campfire_db::Timestamp::from_jiff(c.now());
+    let state = c.app().agent_presence.clone();
     let payload = c
         .app()
         .db
         .read(move |conn| {
             campfire_db::Agent::for_user(conn, user_id)?
-                .map(|agent| profile_payload(conn, &agent, now))
+                .map(|agent| profile_payload(conn, &agent, now, &state))
                 .transpose()
         })
         .await
@@ -55,6 +78,11 @@ pub async fn update_me(c: &mut Ctx) -> Result {
             json!({"error":"Forbidden: Bearer agent token required"}).to_string(),
         ));
     };
+    let state = c.app().agent_presence.clone();
+    let runtime = match field(c, "runtime").map(runtime::validate).transpose() {
+        Ok(runtime) => runtime,
+        Err(message) => return c.json(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error":message})),
+    };
     let status = field(c, "status");
     let note = field(c, "status_note");
     let presence = field(c, "working_presence");
@@ -64,6 +92,9 @@ pub async fn update_me(c: &mut Ctx) -> Result {
         .write(move |tx| {
             let mut agent = campfire_db::Agent::find(tx.conn(), identity.agent_id)?
                 .ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
+            if let Some(runtime) = runtime {
+                agent.runtime_json = runtime;
+            }
             if let Some(status) = status {
                 agent.status = attribute_string(Some(&status)).unwrap_or_default();
             }
@@ -76,7 +107,7 @@ pub async fn update_me(c: &mut Ctx) -> Result {
             }
             match agent.save(tx) {
                 Ok(()) => Ok(ServiceResult::ok(
-                    profile_payload(tx.conn(), &agent, tx.now())?,
+                    profile_payload(tx.conn(), &agent, tx.now(), &state)?,
                     200,
                 )),
                 Err(campfire_db::Error::RecordInvalid(errors)) => Ok(ServiceResult::fail(
@@ -95,6 +126,7 @@ fn profile_payload(
     conn: &campfire_db::Connection,
     agent: &campfire_db::Agent,
     now: campfire_db::Timestamp,
+    state: &agent_presence::State,
 ) -> campfire_db::Result<Value> {
     let name = campfire_db::User::find_by_id(conn, agent.user_id)?
         .ok_or(campfire_db::Error::RecordNotFound("User"))?
@@ -106,11 +138,16 @@ fn profile_payload(
         .transpose()?
         .flatten()
         .map(|user| json!({"id":user.id,"name":user.display_name()}));
-    let mut payload = json!({"id":agent.id,"kind":agent.kind.name(),"name":name,"user_id":agent.user_id,"owner":owner,"provider":agent.provider,"runtime":agent.runtime,"description":agent.description,"status":agent.status,"status_note":agent.status_note,"status_changed_at":agent.status_changed_at.map(json_time),"last_seen_at":agent.last_seen_at.map(json_time),"working_presence":agent.working_presence_text(now)});
+    let mut payload = json!({"id":agent.id,"kind":agent.kind.name(),"name":name,"user_id":agent.user_id,"owner":owner,"provider":agent.provider,"runtime":runtime::read(agent),"description":agent.description,"status":agent.status,"status_note":agent.status_note,"status_changed_at":agent.status_changed_at.map(json_time),"last_seen_at":agent.last_seen_at.map(json_time),"working_presence":agent.working_presence_text(now)});
     payload
         .as_object_mut()
         .unwrap()
         .retain(|_, value| !value.is_null());
+    let presence = state.for_viewer(conn, agent.id, agent.user_id, now)?;
+    if let Some(last_seen) = &presence.last_seen_at {
+        payload["last_seen_at"] = json!(last_seen);
+    }
+    payload["presence"] = agent_presence::agent_json(&presence);
     Ok(payload)
 }
 fn json_time(time: campfire_db::Timestamp) -> String {
@@ -151,16 +188,55 @@ pub async fn poll(
 
 #[derive(Clone)]
 struct EventPolling {
+    filter: AgentListens,
     app: crate::app::App,
     presentation: super::messages::Presentation,
 }
 
 impl EventPolling {
     fn for_request(c: &Ctx) -> Result<Self> {
+        let channel_ids = match field(c, "channel_ids") {
+            Some(Value::Array(ids)) => ids.iter().map(ruby_i64).collect::<Vec<_>>(),
+            Some(Value::String(ids)) => ids
+                .split(',')
+                .filter_map(|s| s.trim().parse().ok())
+                .collect(),
+            _ => vec![],
+        };
+        let mode = match c.param_str("mode") {
+            Some("joined") => ListenMode::Joined,
+            Some("channels") => ListenMode::Channels,
+            _ if !channel_ids.is_empty() => ListenMode::Channels,
+            _ => ListenMode::Addressed,
+        };
         Ok(Self {
+            filter: AgentListens { mode, channel_ids },
             app: c.app().clone(),
             presentation: super::messages::Presentation::for_request(c)?,
         })
+    }
+
+    fn resolve_filter(
+        conn: &campfire_db::Connection,
+        agent_id: i64,
+        mut listens: AgentListens,
+    ) -> campfire_db::Result<AgentListens> {
+        if listens.mode == ListenMode::Addressed {
+            return Ok(listens);
+        }
+        let readable =
+            campfire_db::agent_access::capability_sql("a.id", "m.room_id", "'read_messages'");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT m.room_id FROM memberships m JOIN agents a ON a.user_id=m.user_id
+             WHERE a.id=?1 AND (?2 OR m.room_id IN (SELECT value FROM json_each(?3)))
+             AND ({readable}) ORDER BY m.room_id"
+        ))?;
+        let joined = listens.mode == ListenMode::Joined;
+        let requested = json!(listens.channel_ids).to_string();
+        listens.channel_ids = stmt
+            .query_map(rusqlite::params![agent_id, joined, requested], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(listens)
     }
 
     async fn page(
@@ -170,18 +246,25 @@ impl EventPolling {
         limit: Option<Value>,
     ) -> Result<Value> {
         let now = campfire_db::Timestamp::from_jiff(self.app.clock.now());
-        let since_id = since.as_ref().map_or(0, ruby_i64);
+        let poll = Poll::start(now);
+        let cursor = since.as_ref().filter(|v| !v.is_null()).map(ruby_i64);
+        let since_id = cursor.unwrap_or(0);
+        let filter = self.filter.clone();
         let page_limit = limit.as_ref().filter(|v| !mcp::blank(v)).map(ruby_i64);
-        let events = self
+        let (events, listens) = self
             .app
             .db
             .read(move |conn| {
-                Ok(campfire_db::models::agent_event_access::readable_page(
-                    conn, agent_id, since_id, page_limit,
+                let listens = Self::resolve_filter(conn, agent_id, filter)?;
+                let rooms = (listens.mode != ListenMode::Addressed)
+                    .then_some(listens.channel_ids.as_slice());
+                let events = agent_event_access::readable_page_in_rooms(
+                    conn, agent_id, since_id, page_limit, rooms,
                 )?
                 .into_iter()
                 .map(|event| event.id)
-                .collect())
+                .collect();
+                Ok((events, listens))
             })
             .await
             .map_err(db_error)?;
@@ -192,7 +275,9 @@ impl EventPolling {
             .await
             .map_err(db_error)?;
         let rich_text = self.app.db.env().rich_text.clone();
-        self.presentation
+        let rooms = (listens.mode != ListenMode::Addressed).then(|| listens.channel_ids.clone());
+        let page = self
+            .presentation
             .run(move |presenter| {
                 let _snapshot = campfire_db::Snapshot::begin(presenter.conn)?;
                 agent_event_polling::poll_with_rich_text(
@@ -203,10 +288,21 @@ impl EventPolling {
                     now,
                     &access,
                     rich_text.as_ref(),
+                    rooms.as_deref(),
                     |message| presenter.agent_message_payload(message),
                 )
             })
-            .await
+            .await?;
+        self.app.agent_presence.polled(
+            agent_id,
+            poll,
+            listens,
+            cursor,
+            page["events"]
+                .as_array()
+                .is_some_and(|events| !events.is_empty()),
+        );
+        Ok(page)
     }
 }
 

@@ -14,6 +14,7 @@ import { UserAvatar } from "../people/user-avatar.tsx";
 import { useNow } from "../threads/use-now.ts";
 import { foldText, kindDescription, lastSeenText, sinceText } from "./agent-format.ts";
 import { useAgentDirectory } from "./agent-hooks.ts";
+import { ListenerBadge } from "./listener-badge.tsx";
 import { useWorkingPresence } from "./working.ts";
 import "../panes/panes.css";
 import "./agents.css";
@@ -102,6 +103,7 @@ function DirectoryRow({ row, now }: { readonly row: AgentDirectoryRow; readonly 
             <span className="agent-row-faint"> · {lastSeenText(row.lastSeenAt, now)}</span>
           </span>
           <StatusLine row={row} now={now} />
+          <ListenerBadge presence={row.presence} now={now} />
         </span>
       </Link>
     </li>

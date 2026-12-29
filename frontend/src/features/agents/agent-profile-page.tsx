@@ -8,7 +8,7 @@ import { profileOf } from "../../store/agents.ts";
 import { useStore } from "../../store/store.ts";
 import { bots } from "../../sync/admin.ts";
 import { directs } from "../../sync/directs.ts";
-import { actions } from "../../sync/runtime.ts";
+import { actions, profileRuntime } from "../../sync/runtime.ts";
 import { meAgents } from "../../sync/settings.ts";
 import { Button } from "../../ui/button.tsx";
 import { Skeleton, SkeletonReveal } from "../../ui/skeleton.tsx";
@@ -33,6 +33,7 @@ import {
   sinceText,
 } from "./agent-format.ts";
 import { useAgentProfile } from "./agent-hooks.ts";
+import { ListenerBadge } from "./listener-badge.tsx";
 import { useWorkingPresence } from "./working.ts";
 import "../panes/panes.css";
 import "./agents.css";
@@ -151,7 +152,21 @@ function Hero({ profile, now }: { readonly profile: AgentProfile; readonly now: 
     agent.ownerId === null ? null : (state.users[agent.ownerId]?.name ?? UNKNOWN_NAME),
   );
 
-  const provider = providerLine(profile.provider, profile.runtime);
+  const { label, metadata } = profileRuntime(profile.runtime);
+  const provider = providerLine(profile.provider, label);
+
+  const runtime =
+    metadata === null
+      ? []
+      : [
+          metadata.harness,
+          metadata.version,
+          metadata.model,
+          metadata.models?.join(", "),
+          metadata.host,
+          metadata.tools?.join(", "),
+          metadata.notes,
+        ].filter(Boolean);
 
   return (
     <section className="agent-hero" aria-label={name}>
@@ -163,6 +178,10 @@ function Hero({ profile, now }: { readonly profile: AgentProfile; readonly now: 
         </div>
         <p className="agent-hero-kind">{kindDescription(agent.kind, owner)}</p>
         <StatusLine profile={profile} now={now} />
+        <ListenerBadge presence={profile.presence} now={now} />
+        {runtime.length === 0 ? null : (
+          <p className="agent-hero-description">{runtime.join(" · ")}</p>
+        )}
         {profile.description === null ? null : (
           <p className="agent-hero-description">{profile.description}</p>
         )}

@@ -2,7 +2,9 @@
 import type { AgentDirectoryRow } from "./AgentDirectoryRow";
 import type { AgentGrants } from "./AgentGrants";
 import type { AgentManagement } from "./AgentManagement";
+import type { AgentPresence } from "./AgentPresence";
 import type { AgentProfileRoom } from "./AgentProfileRoom";
+import type { AgentRuntime } from "./AgentRuntime";
 import type { User } from "./User";
 
 /**
@@ -10,11 +12,11 @@ import type { User } from "./User";
  * `presenters::agents::profile`). Any human may read it; an unknown agent is a 404. `grants`
  * and `management` are only for administrators and the agent's owner.
  */
-export type AgentProfile = { agent: AgentDirectoryRow,
+export type AgentProfile = { presence: AgentPresence | null, listenToEveryone: boolean, agent: AgentDirectoryRow,
 /**
  * `null` when blank. The classic page joins these with " · ".
  */
-provider: string | null, runtime: string | null,
+provider: string | null, runtime: AgentRuntime | null,
 /**
  * Up to 500 characters; `null` when blank.
  */

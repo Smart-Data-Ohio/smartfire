@@ -203,12 +203,13 @@ matrix(
     const dialog = page.getByRole("dialog");
 
     await expect(dialog.getByRole("radio", { name: /Only me/ })).toBeChecked();
-    await dialog.getByRole("radio", { name: /Anyone in its rooms/ }).check();
+    await dialog.getByRole("radio", { name: /Use ping trust/ }).check();
+    await expect(dialog.getByRole("switch", { name: "Listen to everyone" })).not.toBeChecked();
     await expectNoHorizontalOverflow(page);
     await shot(page, "settings-agents-wake", theme);
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog).toBeHidden();
-    await expect(card.getByText("Anyone in its rooms", { exact: true })).toBeVisible();
+    await expect(card.getByText("Use ping trust", { exact: true })).toBeVisible();
 
     await card.getByRole("button", { name: "Pause Helper" }).click();
     await expect(card.getByText("Paused", { exact: true })).toBeVisible();

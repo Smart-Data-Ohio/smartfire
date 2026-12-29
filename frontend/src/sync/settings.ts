@@ -19,6 +19,12 @@ import {
   createMeAgent,
   issueMeAgentToken,
   meAgents as listMeAgents,
+  agentTrust,
+  setAgentTrust,
+  trustPerson,
+  agentInvites,
+  inviteAgent,
+  revokeAgentInvite,
   removeMeAgent,
   revokeMeAgentToken,
   rotateMeAgentToken,
@@ -797,6 +803,12 @@ const bounded = <A, E extends { readonly _tag: string; readonly message: string 
  * so they aren't kept). A refused change rejects with `Validation` and its `fields`.
  */
 export const meAgents = {
+  trust: () => runAction(agentTrust()),
+  setMode: (mode: Parameters<typeof setAgentTrust>[0]) => runAction(setAgentTrust(mode)),
+  trustPerson: (userId: number, trusted: boolean) => runAction(trustPerson(userId, trusted)),
+  invites: () => runAction(agentInvites()),
+  invite: (input: Parameters<typeof inviteAgent>[0]) => runAction(inviteAgent(input)),
+  revokeInvite: (id: number) => runAction(revokeAgentInvite(id)),
   list: (): Promise<PersonalAgentList> => runAction(listMeAgents()),
 
   create: (body: CreatePersonalAgent): Promise<PersonalAgentCreated> =>

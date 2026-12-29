@@ -26,6 +26,7 @@ pub mod agent_direct_messages;
 pub mod agent_event_access;
 pub mod agent_event_polling;
 pub mod agent_grant;
+pub mod agent_invite;
 pub mod agent_lifecycle;
 pub mod agent_payloads;
 pub mod agent_polls;

@@ -5,7 +5,14 @@ import type { PersonalAgentConnection } from "../../src/gen/PersonalAgentConnect
 import type { PersonalAgentCredential } from "../../src/gen/PersonalAgentCredential.ts";
 import type { PersonalAgentList } from "../../src/gen/PersonalAgentList.ts";
 import { forbidden, notFound, ok, validation } from "../http.ts";
-import { field, isNumber, type Json, stringArrayField, stringField } from "../json.ts";
+import {
+  booleanField,
+  field,
+  isNumber,
+  type Json,
+  stringArrayField,
+  stringField,
+} from "../json.ts";
 import type { Agents } from "../s4/agents.ts";
 import { timestamp, VIEWER_ID, type World } from "../seed.ts";
 import type { AdminModule } from "./admin.ts";
@@ -23,6 +30,20 @@ import type { Uploads } from "./uploads.ts";
 const CAPABILITIES = PERSONAL_CAPABILITIES;
 
 const DAY = 86_400_000;
+
+function updateWakePolicy(agent: PersonalBotRecord, body: Json | undefined) {
+  const wakePolicy = stringField(body, "wakePolicy");
+
+  if (wakePolicy !== null) {
+    if (wakePolicy !== "owner" && wakePolicy !== "anyone")
+      throw validation("wakePolicy", "must be owner or anyone");
+    agent.agent.wakePolicy = wakePolicy;
+  }
+
+  const listen = booleanField(body, "listenToEveryone");
+
+  if (listen !== null) agent.agent.listenToEveryone = listen;
+}
 
 const DISABLED = "Personal agents are turned off for this workspace.";
 
@@ -198,6 +219,7 @@ export function createMeAgents(
       description: agent.description,
       dailyMessageCap: agent.caps[0],
       wakePolicy: agent.wakePolicy,
+      listenToEveryone: agent.listenToEveryone,
       pausedAt: agent.suspended ? null : agent.pausedAt,
       pausedBy: agent.suspended ? null : agent.pausedBy,
       suspended: agent.suspended,
@@ -478,6 +500,7 @@ export function createMeAgents(
         if (name === null || name.trim() === "") throw validation("name", "can't be blank");
         const granted = access(body);
         const agent = create(name, stringField(body, "iconName"), body);
+        updateWakePolicy(agent, body);
         agent.agent.provider = stringField(body, "provider");
         agent.agent.runtime = stringField(body, "runtime");
         replaceAccess(agent, granted);
@@ -516,13 +539,7 @@ export function createMeAgents(
 
         repicture(agent, pictureOf(body));
 
-        const wakePolicy = stringField(body, "wakePolicy");
-
-        if (wakePolicy !== null) {
-          if (wakePolicy !== "owner" && wakePolicy !== "anyone")
-            throw validation("wakePolicy", "must be owner or anyone");
-          agent.agent.wakePolicy = wakePolicy;
-        }
+        updateWakePolicy(agent, body);
 
         for (const key of ["name", "iconName", "provider", "runtime", "description"] as const) {
           const value = stringField(body, key);

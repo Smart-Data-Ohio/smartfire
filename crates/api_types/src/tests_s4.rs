@@ -42,6 +42,7 @@ pub(crate) fn agent_user() -> User {
 
 fn directory_row() -> AgentDirectoryRow {
     AgentDirectoryRow {
+        presence: None,
         agent_id: 3,
         user_id: 40,
         kind: AgentKind::Personal,
@@ -69,7 +70,7 @@ fn directory_row_wire() -> serde_json::Value {
         "paused": false,
         "createdAt": "2026-09-01T10:00:00.000Z",
         "statusChangedAt": "2026-10-06T09:00:00.000Z",
-        "lastSeenAt": null,
+        "lastSeenAt": null, "presence": null,
         "updatedAt": "2026-10-06T09:00:00.000000Z",
     })
 }
@@ -234,6 +235,8 @@ fn directory_and_profile_round_trip() {
         json!({"agents": [directory_row_wire()], "users": []}),
     );
     let profile = AgentProfile {
+        presence: None,
+        listen_to_everyone: false,
         agent: directory_row(),
         provider: Some("Anthropic".into()),
         runtime: None,
@@ -278,6 +281,7 @@ fn directory_and_profile_round_trip() {
         json!({
             "agent": directory_row_wire(),
             "provider": "Anthropic",
+            "presence": null, "listenToEveryone": false,
             "runtime": null,
             "description": "Keeps the queue tidy.",
             "rooms": [{"roomId": 12, "name": "general"}],

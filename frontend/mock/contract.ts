@@ -91,6 +91,7 @@ export const isWorkspace = fieldsOf<Workspace>({
   stageAudienceBudget: isInt,
   memberAgentsEnabled: isBoolean,
   memberAgentLimit: isInt,
+  agentPingTrustDefault: literal(["everyone", "trusted"]),
   version: isString,
   description: isString,
   agentGuidelines: isString,

@@ -14,6 +14,7 @@ export interface AgentRecord {
   suspended: boolean;
   /** Who can wake it; new personal agents start owner-only. */
   wakePolicy: WakePolicy;
+  listenToEveryone: boolean;
   /** When it was paused and by whom; both `null` while it runs. */
   pausedAt: string | null;
   pausedBy: string | null;
@@ -71,6 +72,7 @@ export function agentRecord(id: number, ownerId: number | null = VIEWER_ID): Age
     caps: [null, null],
     suspended: false,
     wakePolicy: "owner",
+    listenToEveryone: false,
     pausedAt: null,
     pausedBy: null,
     credentials: [],

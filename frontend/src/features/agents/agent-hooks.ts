@@ -22,6 +22,16 @@ import { mutations, useStore } from "../../store/store.ts";
 import { actions } from "../../sync/runtime.ts";
 import type { PagedState } from "../destinations/paged-list.tsx";
 
+function useListenerRefresh(reload: () => void) {
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden) reload();
+    }, 30000);
+
+    return () => window.clearInterval(timer);
+  }, [reload]);
+}
+
 /** The directory as a page reads it. */
 export interface AgentDirectoryView {
   /** `idle`/`loading` (skeleton), `ready`, or `error` (nothing shown). */
@@ -40,6 +50,7 @@ export function useAgentDirectory(): AgentDirectoryView {
   const reload = useCallback(() => void actions.agents.loadDirectory(), []);
 
   useListReload(snapshotReloadSignal(directory.status), reload, true);
+  useListenerRefresh(reload);
 
   return useMemo(
     () => ({
@@ -58,6 +69,7 @@ export function useAgentProfile(agentId: number): AgentProfileEntry & { reload: 
   const reload = useCallback(() => void actions.agents.loadProfile(agentId), [agentId]);
 
   useEffect(reload, [reload]);
+  useListenerRefresh(reload);
 
   return useMemo(() => ({ ...entry, reload }), [entry, reload]);
 }

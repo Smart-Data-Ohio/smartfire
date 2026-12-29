@@ -75,8 +75,12 @@ fn agent_id(c: &Ctx, key: &str) -> Result<i64> {
         .ok_or(Error::NotFound)
 }
 
-fn directory_row(record: &DirectoryRecord) -> api::AgentDirectoryRow {
+fn directory_row(
+    record: &DirectoryRecord,
+    presence: Option<api::AgentPresence>,
+) -> api::AgentDirectoryRow {
     api::AgentDirectoryRow {
+        presence,
         agent_id: record.id,
         user_id: record.user.id,
         kind: dto::agent_kind(&record.kind),
@@ -93,7 +97,11 @@ fn directory_row(record: &DirectoryRecord) -> api::AgentDirectoryRow {
 }
 
 /// The directory row of one agent, whatever its user's state (as `directory_agent` reads it).
-fn agent_row(conn: &Connection, agent: &Agent) -> campfire_db::Result<api::AgentDirectoryRow> {
+fn agent_row(
+    conn: &Connection,
+    agent: &Agent,
+    presence: Option<api::AgentPresence>,
+) -> campfire_db::Result<api::AgentDirectoryRow> {
     let owner_id = agent
         .owner_id
         .map(|id| User::find_by_id(conn, id))
@@ -101,6 +109,7 @@ fn agent_row(conn: &Connection, agent: &Agent) -> campfire_db::Result<api::Agent
         .flatten()
         .map(|owner| owner.id);
     Ok(api::AgentDirectoryRow {
+        presence,
         agent_id: agent.id,
         user_id: agent.user_id,
         kind: dto::agent_kind(agent.kind.name()),
@@ -118,14 +127,15 @@ fn agent_row(conn: &Connection, agent: &Agent) -> campfire_db::Result<api::Agent
 
 async fn list_agents(c: &mut Ctx) -> Result {
     before_actions(c).await?;
-    if human(c)?.is_none() {
+    let Some(viewer) = human(c)? else {
         return Err(fail(
             c,
             api::ApiError::Forbidden {
                 message: "Forbidden".into(),
             },
         ));
-    }
+    };
+    let state = c.app().agent_presence.clone();
     let (secrets, now) = (c.app().secrets.clone(), now(c));
     let directory = c
         .app()
@@ -139,7 +149,20 @@ async fn list_agents(c: &mut Ctx) -> Result {
                 })
                 .collect::<BTreeSet<_>>();
             Ok(api::AgentDirectory {
-                agents: records.iter().map(directory_row).collect(),
+                agents: records
+                    .iter()
+                    .map(|record| {
+                        let manages = viewer.is_administrator()
+                            || record
+                                .owner
+                                .as_ref()
+                                .is_some_and(|user| user.id == viewer.id);
+                        let presence = manages
+                            .then(|| state.for_viewer(conn, record.id, viewer.id, now))
+                            .transpose()?;
+                        Ok(directory_row(record, presence))
+                    })
+                    .collect::<campfire_db::Result<_>>()?,
                 users: dto::users(conn, &secrets, people, now)?,
             })
         })
@@ -241,6 +264,7 @@ async fn show_agent(c: &mut Ctx) -> Result {
     let id = agent_id(c, "agent_id")?;
     let zone = campfire_runtime::presenters::current::time_zone(c).await?;
     let (secrets, now) = (c.app().secrets.clone(), now(c));
+    let state = c.app().agent_presence.clone();
     let profile = c
         .app()
         .db
@@ -250,10 +274,15 @@ async fn show_agent(c: &mut Ctx) -> Result {
             };
             let manages = viewer.is_administrator() || agent.owner_id == Some(viewer.id);
             let (rooms, hidden_room_count) = profile_rooms(conn, &agent, &viewer)?;
+            let presence = manages
+                .then(|| state.for_viewer(conn, agent.id, viewer.id, now))
+                .transpose()?;
             Ok(Some(api::AgentProfile {
-                agent: agent_row(conn, &agent)?,
+                listen_to_everyone: agent.listen_to_everyone,
+                agent: agent_row(conn, &agent, presence.clone())?,
+                presence,
                 provider: present(agent.provider.as_deref()),
-                runtime: present(agent.runtime.as_deref()),
+                runtime: campfire_controllers::controllers::agents::runtime::read(&agent),
                 description: present(agent.description.as_deref()),
                 rooms,
                 hidden_room_count,
@@ -848,4 +877,40 @@ async fn list_events(c: &mut Ctx) -> Result {
         .await
         .map_err(db_error)?;
     c.json(StatusCode::OK, &page)
+}
+
+endpoint!(presence => list_presence);
+
+async fn list_presence(c: &mut Ctx) -> Result {
+    let viewer = crate::me_agents::member(c).await?;
+    let now = now(c);
+    let state = c.app().agent_presence.clone();
+    let agents = c
+        .app()
+        .db
+        .read_snapshot(move |conn| {
+            let sql = format!(
+                "SELECT a.id,u.name FROM agents a JOIN users u ON a.user_id=u.id
+             WHERE (?1 OR (a.kind='personal' AND a.owner_id=?2)) AND ({}) ORDER BY a.id",
+                campfire_db::agent_access::agent_live("a")
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(
+                rusqlite::params![viewer.is_administrator(), viewer.id],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )?;
+            let mut result = Vec::new();
+            for row in rows {
+                let (id, name) = row?;
+                let presence = state.for_viewer(conn, id, viewer.id, now)?;
+                result.push((id, name, presence));
+            }
+            result.sort_by(|a, b| b.2.last_poll_at.cmp(&a.2.last_poll_at));
+            Ok(result.into_iter().map(|(id, name, presence)| {
+            serde_json::json!({"id": id, "name": name, "presence": presence})
+        }).collect::<Vec<_>>())
+        })
+        .await
+        .map_err(db_error)?;
+    c.json(StatusCode::OK, &serde_json::json!({"agents":agents}))
 }

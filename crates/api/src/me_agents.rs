@@ -99,7 +99,7 @@ async fn owned(c: &Ctx, owner_id: i64) -> Result<Agent> {
 }
 pub(crate) const DISABLED: &str = "MemberAgentsDisabled";
 pub(crate) const DISABLED_MESSAGE: &str = "Personal agents are turned off for this workspace.";
-pub(crate) const LIMIT: &str = "MemberAgentLimitReached";
+pub(crate) const LIMIT: &str = personal_agents::LIMIT_REACHED;
 const LIMIT_MESSAGE: &str = "personal agent limit reached";
 pub(crate) fn enabled(conn: &Connection) -> campfire_db::Result<()> {
     if !campfire_db::Account::first(conn)?
@@ -164,7 +164,10 @@ fn connections(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 /// Whether credential `id` belongs to an OAuth connection rather than a token.
-fn connection_for(conn: &Connection, id: i64) -> campfire_db::Result<Option<OAuthConnection>> {
+pub(crate) fn connection_for(
+    conn: &Connection,
+    id: i64,
+) -> campfire_db::Result<Option<OAuthConnection>> {
     let connection_id: Option<i64> = conn
         .query_row(
             "SELECT id FROM oauth_connections WHERE agent_credential_id=?",
@@ -265,6 +268,7 @@ pub(crate) fn present(
         description: agent.description,
         daily_message_cap: agent.daily_message_cap,
         suspended: agent.suspended_at.is_some(),
+        listen_to_everyone: agent.listen_to_everyone,
         wake_policy: match agent.wake_policy {
             campfire_db::WakePolicy::Owner => api::WakePolicy::Owner,
             campfire_db::WakePolicy::Anyone => api::WakePolicy::Anyone,
@@ -404,6 +408,13 @@ async fn reply_agent(c: &mut Ctx, id: i64, owner_id: i64) -> Result {
         .map_err(saved_error)?;
     c.json(StatusCode::OK, &agent)
 }
+pub(crate) fn wake_policy(policy: api::WakePolicy) -> campfire_db::WakePolicy {
+    match policy {
+        api::WakePolicy::Owner => campfire_db::WakePolicy::Owner,
+        api::WakePolicy::Anyone => campfire_db::WakePolicy::Anyone,
+    }
+}
+
 async fn create_agent(c: &mut Ctx) -> Result {
     let owner = member(c).await?;
     require_sudo(c).await?;
@@ -440,6 +451,8 @@ async fn create_agent(c: &mut Ctx) -> Result {
             agent.update(
                 tx,
                 AgentChanges {
+                    wake_policy: input.wake_policy.map(wake_policy),
+                    listen_to_everyone: input.listen_to_everyone,
                     provider: input.provider.map(Some),
                     runtime: input.runtime.map(Some),
                     ..Default::default()
@@ -511,10 +524,8 @@ async fn update_agent(c: &mut Ctx) -> Result {
             agent.update(
                 tx,
                 AgentChanges {
-                    wake_policy: input.wake_policy.map(|policy| match policy {
-                        api::WakePolicy::Owner => campfire_db::WakePolicy::Owner,
-                        api::WakePolicy::Anyone => campfire_db::WakePolicy::Anyone,
-                    }),
+                    wake_policy: input.wake_policy.map(wake_policy),
+                    listen_to_everyone: input.listen_to_everyone,
                     provider: input.provider.map(Some),
                     runtime: input.runtime.map(Some),
                     description: input.description.map(Some),
@@ -528,6 +539,11 @@ async fn update_agent(c: &mut Ctx) -> Result {
                     "wake_policy",
                     json!(before_agent.wake_policy),
                     json!(agent.wake_policy),
+                ),
+                (
+                    "listen_to_everyone",
+                    json!(before_agent.listen_to_everyone),
+                    json!(agent.listen_to_everyone),
                 ),
                 ("name", json!(before_bot.name), json!(bot.name)),
                 (

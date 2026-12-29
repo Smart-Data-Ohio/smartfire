@@ -862,10 +862,12 @@ pub async fn agent_authentication(c: &mut Ctx) -> Result<bool> {
     if identity.oauth && c.request.path() != "/agents/mcp" {
         return halt(head(StatusCode::UNAUTHORIZED));
     }
+    let presence = c.app().agent_presence.clone();
     // Only a credential that works needs the writer, which records its use.
     let identity = db
         .write(move |tx| {
             agent_access::record_identity_use(tx, &identity, &ip)?;
+            presence.seen(tx.conn(), identity.agent_id, now)?;
             Ok(identity)
         })
         .await

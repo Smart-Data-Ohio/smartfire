@@ -69,8 +69,13 @@ async fn check(case: &Value) {
         "{name}: {}",
         reply.text()
     );
+    let raw = if case["path"] == "/agents/me" && reply.status.is_success() {
+        super::agent_http_tests::check_initial_presence(&mut reply.json(), reply.text())
+    } else {
+        reply.text()
+    };
     assert_eq!(
-        reply.text(),
+        raw,
         case["response_body"].as_str().unwrap(),
         "{name}: raw JSON bytes"
     );

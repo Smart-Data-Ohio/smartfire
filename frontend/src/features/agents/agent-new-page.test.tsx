@@ -117,6 +117,7 @@ it("returns a member who reached the limit during confirmation to the available 
         dailyMessageCap: null,
         suspended: false,
         wakePolicy: "owner",
+        listenToEveryone: false,
         pausedAt: null,
         pausedBy: null,
         roomIds: [],

@@ -1563,3 +1563,118 @@ async fn agent_badge_includes_owner_name_only_for_personal_agents() {
     );
     assert_eq!(workspace_user.agent.as_ref().unwrap().owner_name, None);
 }
+
+#[tokio::test]
+async fn agent_ping_trust_gates_message_events_and_suggested_responder_by_sender_identity() {
+    let app = setup().await.without_job_runner().await;
+    app.db()
+        .write(|tx| Room::find(tx.conn(), ALL_TALK)?.grant_to(tx, &[KEVIN, JASON]))
+        .await
+        .unwrap();
+    let kind = campfire_db::AgentKind::Personal;
+    let caps = ["read_messages", "post_messages"];
+    let (id, bot) = make_agent(
+        &app,
+        "Listener",
+        kind,
+        Some(KEVIN),
+        ALL_TALK,
+        &caps,
+        "listener",
+    )
+    .await;
+    let (_, sibling) = make_agent(
+        &app,
+        "Sibling",
+        kind,
+        Some(KEVIN),
+        ALL_TALK,
+        &caps,
+        "sibling",
+    )
+    .await;
+    let (_, other) = make_agent(
+        &app,
+        "Other",
+        kind,
+        Some(JASON),
+        ALL_TALK,
+        &caps,
+        "other-agent",
+    )
+    .await;
+    let (blocked, allowed) = app
+        .db()
+        .write(move |tx| {
+            tx.conn().execute(
+                "UPDATE users SET agent_ping_trust_mode='trusted' WHERE id=?",
+                [KEVIN],
+            )?;
+            tx.conn().execute(
+                "INSERT INTO user_agent_ping_trust VALUES (?,?,?)",
+                params![KEVIN, JASON, tx.now()],
+            )?;
+            let legacy = User::create_bot(tx, "Classic", None)?;
+            let mut listener = Agent::find(tx.conn(), id)?.unwrap();
+            listener.listen_to_everyone = true;
+            assert!(!listener.message_can_wake(tx.conn(), sibling)?);
+            assert!(listener.message_can_wake(tx.conn(), KEVIN)?);
+            listener.wake_policy = campfire_db::WakePolicy::Anyone;
+            assert!(listener.message_can_wake(tx.conn(), legacy.id)?);
+            listener.listen_to_everyone = false;
+            listener.save(tx)?;
+            for sender in [KEVIN, sibling, JASON, other] {
+                assert!(listener.message_can_wake(tx.conn(), sender)?, "{sender}");
+            }
+            for sender in [DAVID, legacy.id, BENDER] {
+                assert!(!listener.message_can_wake(tx.conn(), sender)?, "{sender}");
+            }
+            let mention = format!("<@{bot}> help");
+            let thread = ChannelThread::create(
+                tx,
+                NewChannelThread {
+                    room_id: ALL_TALK,
+                    creator_id: DAVID,
+                    name: Some("Trust".into()),
+                    ..Default::default()
+                },
+            )?;
+            let root = say(tx, Some(thread.id), bot, "Start", None)?;
+            let blocked = say(tx, Some(thread.id), DAVID, &mention, None)?;
+            say(tx, Some(thread.id), DAVID, "Again?", Some(root))?;
+            let dm = Room::find_or_create_direct_for(tx, &[KEVIN, DAVID], DAVID)?;
+            let owner = User::find(tx.conn(), KEVIN)?;
+            assert_eq!(
+                campfire_db::direct_room_agent::add(tx, &dm, id, &owner)?,
+                Ok(true)
+            );
+            Message::create(
+                tx,
+                NewMessage {
+                    room_id: dm.id,
+                    creator_id: DAVID,
+                    markdown_source: Some(mention.clone()),
+                    ..Default::default()
+                },
+            )?;
+            let count: i64 = tx.conn().query_row(
+                "SELECT count(*) FROM agent_events WHERE agent_id=?
+                 AND event_type IN ('mention','reply','direct_message')",
+                [id],
+                |r| r.get(0),
+            )?;
+            assert_eq!(count, 0);
+            let allowed = say(tx, Some(thread.id), JASON, &mention, None)?;
+            let delivered: i64 = tx.conn().query_row(
+                "SELECT count(*) FROM agent_events WHERE message_id=? AND agent_id=?",
+                params![allowed, id],
+                |r| r.get(0),
+            )?;
+            assert_eq!(delivered, 1);
+            Ok((blocked, allowed))
+        })
+        .await
+        .unwrap();
+    assert!(!check(&app, id, blocked, ALL_TALK, "mention").await);
+    assert!(check(&app, id, allowed, ALL_TALK, "mention").await);
+}

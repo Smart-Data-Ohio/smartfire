@@ -14,13 +14,28 @@ pub fn readable_page(
     since: i64,
     limit: Option<i64>,
 ) -> Result<Vec<AgentEvent>> {
+    readable_page_in_rooms(conn, agent_id, since, limit, None)
+}
+
+pub fn readable_page_in_rooms(
+    conn: &Connection,
+    agent_id: i64,
+    since: i64,
+    limit: Option<i64>,
+    rooms: Option<&[i64]>,
+) -> Result<Vec<AgentEvent>> {
     query_all(
         conn,
         &format!(
-            "SELECT e.* FROM agent_events e LEFT JOIN messages m ON m.id=e.message_id WHERE e.agent_id=?1 AND e.id>?2 AND e.outcome IN ('pending','delivered','acknowledged') AND ({}) ORDER BY e.id LIMIT ?3",
+            "SELECT e.* FROM agent_events e LEFT JOIN messages m ON m.id=e.message_id WHERE e.agent_id=?1 AND e.id>?2 AND e.outcome IN ('pending','delivered','acknowledged') AND (?4 IS NULL OR COALESCE(m.room_id,e.room_id) IN (SELECT value FROM json_each(?4))) AND ({}) ORDER BY e.id LIMIT ?3",
             authorized_sql("e", "m")
         ),
-        params![agent_id, since, limit.unwrap_or(50).clamp(1, 100)],
+        params![
+            agent_id,
+            since,
+            limit.unwrap_or(50).clamp(1, 100),
+            rooms.map(|ids| serde_json::json!(ids).to_string())
+        ],
         AgentEvent::from_row,
     )
 }

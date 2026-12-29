@@ -857,3 +857,30 @@
     }
   }
 }
+
+@layer app {
+  .agent-listener {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+  }
+
+  .agent-listener [data-health] {
+    padding: 1px var(--space-2);
+    border-radius: var(--radius-md);
+    background: var(--bg-hover);
+  }
+
+  .agent-listener [data-health="active"] {
+    background: color-mix(in oklch, var(--success) 14%, transparent);
+    color: var(--success-text);
+  }
+
+  .agent-listener [data-health="stuck"] {
+    background: color-mix(in oklch, var(--warning) 16%, transparent);
+    color: var(--warning-text);
+  }
+}

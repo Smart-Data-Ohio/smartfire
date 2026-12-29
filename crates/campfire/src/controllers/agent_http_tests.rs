@@ -52,6 +52,29 @@ async fn request(app: &TestApp, case: &Value) -> Reply {
     app.anonymous().send(req).await
 }
 
+/// Verify the additive listener fields separately so the original profile bytes stay pinned.
+pub(super) fn check_initial_presence(body: &mut Value, raw: String) -> String {
+    let presence = body
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("presence")
+        .unwrap();
+    assert_eq!(
+        presence,
+        json!({
+            "last_seen_at": body["last_seen_at"],
+            "last_poll_at": null,
+            "listens": null,
+            "cursor": null,
+            "cursor_since": null,
+            "waiting": null,
+            "waiting_since": null,
+            "health": "offline"
+        })
+    );
+    raw.replacen(&format!(r#","presence":{presence}"#), "", 1)
+}
+
 async fn check(name: &str) {
     let app = setup().await;
     let vectors: Value =
@@ -115,6 +138,9 @@ async fn check(name: &str) {
         reply.json()
     };
     let mut raw_body = reply.text();
+    if name.starts_with("profile_") && reply.status.is_success() {
+        raw_body = check_initial_presence(&mut body, raw_body);
+    }
     if name == "event_envelope" || name == "event_array" {
         let events = if name == "event_envelope" {
             body["events"].as_array_mut()

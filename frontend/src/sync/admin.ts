@@ -172,6 +172,7 @@ export const admin = {
           stageAudienceBudget: null,
           memberAgentsEnabled: null,
           memberAgentLimit: null,
+          agentPingTrustDefault: null,
           description: null,
           agentGuidelines: null,
           vanitySlug: null,

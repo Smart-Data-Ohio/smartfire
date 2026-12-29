@@ -24,6 +24,7 @@ const HELPER: PersonalAgent = {
   dailyMessageCap: 200,
   suspended: false,
   wakePolicy: "owner",
+  listenToEveryone: false,
   pausedAt: null,
   pausedBy: null,
   roomIds: [2],

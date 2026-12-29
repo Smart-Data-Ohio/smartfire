@@ -131,7 +131,11 @@ fn dump(conn: &Connection, table: &str) -> Vec<String> {
                 !(table == "users"
                     && matches!(
                         name.as_str(),
-                        "activity_revision" | "appearance_preferences" | "pronouns" | "nickname"
+                        "activity_revision"
+                            | "appearance_preferences"
+                            | "pronouns"
+                            | "nickname"
+                            | "agent_ping_trust_mode"
                     ))
             })
             .filter(|(_, name)| {
@@ -159,7 +163,18 @@ fn dump(conn: &Connection, table: &str) -> Vec<String> {
                 !(table == "agents"
                     && matches!(
                         name.as_str(),
-                        "chosen_capabilities" | "wake_policy" | "paused_at" | "paused_by_id"
+                        "chosen_capabilities"
+                            | "wake_policy"
+                            | "paused_at"
+                            | "paused_by_id"
+                            | "listen_to_everyone"
+                            | "last_poll_at"
+                            | "presence_listens_json"
+                            | "presence_cursor"
+                            | "presence_cursor_since"
+                            | "presence_waiting"
+                            | "presence_waiting_since"
+                            | "runtime_json"
                     ))
             })
             .map(|(i, name)| {
@@ -185,7 +200,7 @@ fn tables(conn: &Connection) -> Vec<String> {
     // These port-only tables have no table in the frozen Rails schema.
     crate::sql::query_all(
         conn,
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('ar_internal_metadata', 'message_group_mentions', 'user_blocks', 'workspace_categories', 'workspace_invites', 'channel_webhooks', 'channel_webhook_messages', 'announcement_follows', 'announcement_publications', 'announcement_deliveries', 'soundboard_sounds', 'notification_sounds', 'stickers', 'thread_access_memberships', 'oauth_clients', 'oauth_connections', 'oauth_authorizations', 'oauth_tokens', 'oauth_assertion_jtis', 'bot_avatars', 'mcp_event_subscriptions', 'mcp_event_deliveries', 'user_email_addresses', 'email_address_deactivations', 'slack_workspace_users', 'slack_catalog_scans', 'slack_import_coverages', 'direct_agent_requests', 'direct_agent_approvals', 'direct_room_agents') ORDER BY name",
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('ar_internal_metadata', 'message_group_mentions', 'user_blocks', 'workspace_categories', 'workspace_invites', 'channel_webhooks', 'channel_webhook_messages', 'announcement_follows', 'announcement_publications', 'announcement_deliveries', 'soundboard_sounds', 'notification_sounds', 'stickers', 'thread_access_memberships', 'oauth_clients', 'oauth_connections', 'oauth_authorizations', 'oauth_tokens', 'oauth_assertion_jtis', 'bot_avatars', 'mcp_event_subscriptions', 'mcp_event_deliveries', 'user_email_addresses', 'email_address_deactivations', 'slack_workspace_users', 'slack_catalog_scans', 'slack_import_coverages', 'direct_agent_requests', 'direct_agent_approvals', 'direct_room_agents', 'user_agent_ping_trust', 'agent_invites', 'agent_invite_redemptions') ORDER BY name",
         [],
         |r| r.get(0),
     )
@@ -264,6 +279,9 @@ fn fixtures_match_frozen_rails_rows() {
             "direct_agent_requests",
             "direct_agent_approvals",
             "direct_room_agents",
+            "user_agent_ping_trust",
+            "agent_invites",
+            "agent_invite_redemptions",
         ] {
             let count: i64 =
                 conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
