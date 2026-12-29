@@ -46,6 +46,10 @@ version: string,
  */
 description: string,
 /**
+ * Markdown guidelines for agents, empty when unset.
+ */
+agentGuidelines: string,
+/**
  * The optional single-instance invite alias.
  */
 vanitySlug: string | null, vanityUrl: string | null, };

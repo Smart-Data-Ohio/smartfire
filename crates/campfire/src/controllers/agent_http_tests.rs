@@ -109,14 +109,37 @@ async fn check(name: &str) {
         "{name}: {}",
         reply.text()
     );
-    let body = if reply.body.is_empty() {
+    let mut body = if reply.body.is_empty() {
         Value::Null
     } else {
         reply.json()
     };
+    let mut raw_body = reply.text();
+    if name == "event_envelope" || name == "event_array" {
+        let events = if name == "event_envelope" {
+            body["events"].as_array_mut()
+        } else {
+            body.as_array_mut()
+        };
+        if let Some(events) = events {
+            for event in events {
+                if matches!(
+                    event["event_type"].as_str(),
+                    Some("mention" | "reply" | "direct_message")
+                ) {
+                    assert_eq!(
+                        event.as_object_mut().unwrap().remove("suggested_responder"),
+                        Some(json!(false)),
+                        "{name}: expected suggested_responder=false"
+                    );
+                }
+            }
+        }
+        raw_body = raw_body.replace(r#","suggested_responder":false"#, "");
+    }
     assert_eq!(body, case["response"], "{name}");
     assert_eq!(
-        reply.text(),
+        raw_body,
         case["response_body"].as_str().unwrap(),
         "{name}: raw body"
     );

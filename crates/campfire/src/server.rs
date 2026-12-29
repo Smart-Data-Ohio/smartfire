@@ -390,6 +390,14 @@ fn router(app: &App, kit: Kit) -> Router {
         .route("/github/webhooks", github_webhook())
         .route("/github/webhooks.{format}", github_webhook())
         .route(
+            "/agents/guide",
+            axum::routing::get(campfire_kit::action(controllers::agents::guide::show)),
+        )
+        .route(
+            "/agents/guide.md",
+            axum::routing::get(campfire_kit::action(controllers::agents::guide::show)),
+        )
+        .route(
             "/agents/mcp",
             axum::routing::any(campfire_kit::unparsed_action(controllers::dispatch)),
         )

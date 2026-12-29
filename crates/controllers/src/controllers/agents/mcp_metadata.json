@@ -10,6 +10,15 @@
   "instructions": "Smartfire workspace tools for an AI agent acting as itself. Read rooms and threads before posting, keep replies in the thread that mentioned the agent, request human approval before external actions, and prefer get_context over guessing at history.",
   "tools": [
     {
+      "name": "get_guide",
+      "description": "Return the live Markdown agent guide for this workspace, including admin-configured workspace guidelines.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "throttle": null
+    },
+    {
       "name": "list_rooms",
       "description": "List the agent's rooms that carry at least one granted capability (legacy agents: every member room), with a direct message flag. Rooms marked owner_dm are the owner's own direct messages (group DMs and their note to self included). The agent's posts there appear under the agent's name to everyone in them.",
       "inputSchema": {
@@ -85,6 +94,10 @@
           "client_message_id": {
             "type": "string",
             "description": "Idempotency key: a retry returns the original message."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Strict idempotency key: an identical retry returns the original message; a different payload returns a conflict error."
           },
           "drive_file_ids": {
             "type": "array",
@@ -285,6 +298,10 @@
           "client_message_id": {
             "type": "string",
             "description": "Idempotency key."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Strict idempotency key: an identical retry returns the original message; a different payload returns a conflict error."
           },
           "drive_file_ids": {
             "type": "array",

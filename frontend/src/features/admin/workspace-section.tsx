@@ -10,7 +10,7 @@ import { SettingsGroup, SettingsPage, useBusy } from "../settings/settings-parts
 import { adminFailure, useAdmin } from "./admin-parts.tsx";
 import { AfkPolicyForm } from "./afk-policy-form.tsx";
 import { WelcomeEditor } from "./welcome-editor.tsx";
-import { descriptionError, vanitySlugError } from "./workspace-identity.ts";
+import { agentGuidelinesError, descriptionError, vanitySlugError } from "./workspace-identity.ts";
 import { WorkspaceProfile } from "./workspace-profile.tsx";
 
 /** The name, saved on submit as the classic form saves it. */
@@ -144,6 +144,64 @@ function DescriptionForm({ workspace }: { readonly workspace: Workspace }) {
         disabled={busy("description") || error !== undefined}
       >
         Save description
+      </Button>
+    </form>
+  );
+}
+
+function AgentGuidelinesForm({ workspace }: { readonly workspace: Workspace }) {
+  const { replace } = useAdmin();
+  const [guidelines, setGuidelines] = useState(workspace.agentGuidelines);
+  const { busy, track } = useBusy();
+  const id = useId();
+  const error = agentGuidelinesError(guidelines);
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+
+    if (error !== undefined) return;
+
+    void track(
+      "agent-guidelines",
+      admin.updateWorkspace({ agentGuidelines: guidelines.trim() }).then(
+        (next) => {
+          replace(next);
+          setGuidelines(next.agentGuidelines);
+          toast({ title: "Agent guidelines saved", tone: "success" });
+        },
+        (error: Error) => adminFailure("Couldn't save agent guidelines", error),
+      ),
+    );
+  };
+
+  return (
+    <form className="settings-form" onSubmit={submit}>
+      <div className="field">
+        <label className="field-label" htmlFor={id}>
+          Agent guidelines
+        </label>
+        <textarea
+          id={id}
+          className="input settings-textarea"
+          rows={6}
+          value={guidelines}
+          aria-invalid={error !== undefined || undefined}
+          aria-describedby={error === undefined ? undefined : `${id}-error`}
+          onChange={(event) => setGuidelines(event.target.value)}
+        />
+        {error === undefined ? null : (
+          <p id={`${id}-error`} className="field-error" aria-live="polite">
+            {error}
+          </p>
+        )}
+      </div>
+      <Button
+        type="submit"
+        variant="primary"
+        loading={busy("agent-guidelines")}
+        disabled={busy("agent-guidelines") || error !== undefined}
+      >
+        Save guidelines
       </Button>
     </form>
   );
@@ -406,6 +464,11 @@ export function WorkspaceSection() {
       {workspace.canAdminister ? (
         <SettingsGroup title="Personal agents">
           <MemberAgentsForm key={workspace.memberAgentLimit} workspace={workspace} />
+        </SettingsGroup>
+      ) : null}
+      {workspace.canAdminister ? (
+        <SettingsGroup title="Agent guidelines">
+          <AgentGuidelinesForm key={workspace.agentGuidelines} workspace={workspace} />
         </SettingsGroup>
       ) : null}
       {workspace.canAdminister ? (

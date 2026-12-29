@@ -15,7 +15,9 @@ use axum::routing::{delete, get, patch, post, put};
 use campfire_api_types as api;
 use campfire_app::account_security;
 use campfire_app::app::AppCtx;
-use campfire_db::models::account::{validate_description, validate_vanity_slug_for};
+use campfire_db::models::account::{
+    validate_agent_guidelines, validate_description, validate_vanity_slug_for,
+};
 use campfire_db::models::audit_log::{self, AuditLog, Context, NewAuditLog, Target};
 use campfire_db::models::google_identity::GoogleIdentity;
 use campfire_db::models::workspace_icon::{NewIcon, WorkspaceIcon};
@@ -295,6 +297,7 @@ async fn reply_workspace(c: &mut Ctx) -> Result {
         member_agent_limit: account.settings().member_agent_limit(),
         version: c.app().config.app_version.clone(),
         description: account.settings().description().to_string(),
+        agent_guidelines: account.settings().agent_guidelines().to_string(),
         vanity_slug: account.settings().vanity_slug().map(str::to_string),
         vanity_url: account
             .settings()
@@ -339,6 +342,13 @@ async fn save_workspace(c: &mut Ctx) -> Result {
         .transpose()
         .map_err(|error| fail(c, validation("description", &error.to_string())))?
         .map(str::to_string);
+    let agent_guidelines = update
+        .agent_guidelines
+        .as_deref()
+        .map(validate_agent_guidelines)
+        .transpose()
+        .map_err(|error| fail(c, validation("agentGuidelines", &error.to_string())))?
+        .map(str::to_string);
     let vanity_slug = update
         .vanity_slug
         .as_deref()
@@ -380,7 +390,11 @@ async fn save_workspace(c: &mut Ctx) -> Result {
             .get_or_insert_with(Vec::new)
             .push(("stage_audience_budget".into(), budget.to_string()));
     }
-    for (key, value) in [("description", description), ("vanity_slug", vanity_slug)] {
+    for (key, value) in [
+        ("description", description),
+        ("agent_guidelines", agent_guidelines),
+        ("vanity_slug", vanity_slug),
+    ] {
         if let Some(value) = value {
             settings
                 .get_or_insert_with(Vec::new)

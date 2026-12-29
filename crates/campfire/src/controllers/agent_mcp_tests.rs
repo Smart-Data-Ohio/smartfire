@@ -119,11 +119,33 @@ async fn check(names: &[&str]) {
             reply.json()
         };
         let mut raw_body = reply.text();
+        if let Some(instructions) = body
+            .get_mut("result")
+            .and_then(|result| result.get_mut("instructions"))
+        {
+            strip_instructions(
+                instructions,
+                " Call get_guide (or GET /agents/guide) for the full agent guide.",
+            );
+            raw_body = raw_body.replace(
+                " Call get_guide (or GET /agents/guide) for the full agent guide.",
+                "",
+            );
+        }
         if let Some(tools) = body
             .get_mut("result")
             .and_then(|result| result.get_mut("tools"))
             .and_then(Value::as_array_mut)
         {
+            let guide_index = tools
+                .iter()
+                .position(|tool| tool["name"] == "get_guide")
+                .expect("tools/list advertises get_guide");
+            let guide = tools.remove(guide_index);
+            assert_eq!(
+                guide["inputSchema"],
+                json!({"type":"object","properties":{}})
+            );
             let rooms = tools
                 .iter_mut()
                 .find(|tool| tool["name"] == "list_rooms")
@@ -145,6 +167,18 @@ async fn check(names: &[&str]) {
                         " Use the same mention syntax as markdown_source.",
                     );
                 }
+            }
+            for tool_name in ["post_message", "open_dm"] {
+                let tool = tools
+                    .iter_mut()
+                    .find(|tool| tool["name"] == tool_name)
+                    .unwrap();
+                let idempotency = tool["inputSchema"]["properties"]
+                    .as_object_mut()
+                    .unwrap()
+                    .shift_remove("idempotency_key")
+                    .expect("tool advertises idempotency_key");
+                assert_eq!(idempotency["type"], "string");
             }
             let post = tools
                 .iter_mut()

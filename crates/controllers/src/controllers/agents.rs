@@ -9,6 +9,7 @@ use super::presenters::page::db_error;
 pub mod approvals;
 pub mod conversations;
 mod event_stream;
+pub mod guide;
 mod id_args;
 pub use event_stream::event_stream;
 pub mod integrations;
@@ -190,16 +191,18 @@ impl EventPolling {
             .resolve_events(&self.app.db, agent_id, events)
             .await
             .map_err(db_error)?;
+        let rich_text = self.app.db.env().rich_text.clone();
         self.presentation
             .run(move |presenter| {
                 let _snapshot = campfire_db::Snapshot::begin(presenter.conn)?;
-                agent_event_polling::poll(
+                agent_event_polling::poll_with_rich_text(
                     presenter.conn,
                     agent_id,
                     since.as_ref(),
                     limit.as_ref(),
                     now,
                     &access,
+                    rich_text.as_ref(),
                     |message| presenter.agent_message_payload(message),
                 )
             })
@@ -412,6 +415,9 @@ pub fn render_result(c: &mut Ctx, result: ServiceResult) -> Result {
     let status = StatusCode::from_u16(result.status).map_err(campfire_kit::Error::internal)?;
     if result.status == 404 {
         return Ok(c.head(status));
+    }
+    if result.is_ok() && result.replayed {
+        c.set_header("idempotent-replayed", "true");
     }
     let body = if result.is_ok() {
         result.payload.unwrap_or(Value::Null)

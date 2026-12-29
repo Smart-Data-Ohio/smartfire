@@ -4,7 +4,11 @@
  * the world's users (bots and deactivated people left out, banned people shown, as administrators
  * see them); the admin-only facts (email, two-step sign-in, Google) live here.
  */
-import { descriptionError, vanitySlugError } from "../../src/features/admin/workspace-identity.ts";
+import {
+  agentGuidelinesError,
+  descriptionError,
+  vanitySlugError,
+} from "../../src/features/admin/workspace-identity.ts";
 import type { AfkPolicy } from "../../src/gen/AfkPolicy.ts";
 import type { ApiError } from "../../src/gen/ApiError.ts";
 import type { AuditLogEntry } from "../../src/gen/AuditLogEntry.ts";
@@ -47,6 +51,7 @@ interface State {
   invite_splash: Image | null;
   joinCode: string;
   description: string;
+  agentGuidelines: string;
   vanitySlug: string | null;
   restrict: boolean;
   uploadLimitBytes: number;
@@ -141,6 +146,7 @@ function initialState(world: World, now: number): State {
     invite_splash: null,
     joinCode: "mock-join-code",
     description: "",
+    agentGuidelines: "",
     vanitySlug: null,
     restrict: false,
     uploadLimitBytes: 100 * 1024 * 1024,
@@ -404,6 +410,7 @@ export function createAdmin(
       memberAgentLimit: held.memberAgentLimit,
       version: "2.0.0-mock",
       description: held.description,
+      agentGuidelines: held.agentGuidelines,
       vanitySlug: held.vanitySlug,
       vanityUrl: held.vanitySlug === null ? null : `http://127.0.0.1/join/${held.vanitySlug}`,
     };
@@ -540,12 +547,19 @@ export function createAdmin(
     }
 
     const description = stringField(body, "description");
+    const agentGuidelines = stringField(body, "agentGuidelines");
     const vanitySlug = stringField(body, "vanitySlug");
 
     if (description !== null) {
       const error = descriptionError(description);
 
       if (error !== undefined) throw validation("description", error);
+    }
+
+    if (agentGuidelines !== null) {
+      const error = agentGuidelinesError(agentGuidelines);
+
+      if (error !== undefined) throw validation("agentGuidelines", error);
     }
 
     if (vanitySlug !== null) {
@@ -604,6 +618,20 @@ export function createAdmin(
     }
 
     if (description !== null) held.description = description.trim();
+
+    if (agentGuidelines !== null) {
+      const next = agentGuidelines.trim();
+
+      if (next !== held.agentGuidelines) {
+        audit(
+          "account.settings.change",
+          held.name,
+          "Account",
+          `agent_guidelines: ${held.agentGuidelines.length} → ${next.length} chars`,
+        );
+        held.agentGuidelines = next;
+      }
+    }
 
     if (vanitySlug !== null) held.vanitySlug = vanitySlug.trim() === "" ? null : vanitySlug.trim();
 

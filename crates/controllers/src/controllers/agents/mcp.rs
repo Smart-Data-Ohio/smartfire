@@ -14,7 +14,8 @@ use crate::concerns::agent_api;
 static METADATA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("mcp_metadata.json")).expect("vendored MCP metadata")
 });
-pub const PERSONAL_TOOLS: [&str; 18] = [
+pub const PERSONAL_TOOLS: [&str; 19] = [
+    "get_guide",
     "list_rooms",
     "read_messages",
     "post_message",
@@ -55,6 +56,18 @@ async fn personal(c: &Ctx, agent_id: i64) -> Result<bool> {
         .read(move |conn| {
             Ok(campfire_db::Agent::find(conn, agent_id)?
                 .is_some_and(|agent| agent.kind == campfire_db::AgentKind::Personal))
+        })
+        .await
+        .map_err(super::super::presenters::page::db_error)
+}
+
+async fn load_guidelines(c: &Ctx) -> Result<String> {
+    c.app()
+        .db
+        .read(|conn| {
+            Ok(campfire_db::Account::first(conn)?
+                .map(|account| account.settings().agent_guidelines().to_string())
+                .unwrap_or_default())
         })
         .await
         .map_err(super::super::presenters::page::db_error)
@@ -163,19 +176,33 @@ pub async fn create(c: &mut Ctx) -> Result {
         ));
     }
     match method {
-        "initialize" => Ok(rpc_result(
-            c,
-            id,
-            json!({"protocolVersion":version,"capabilities":{"tools":{"listChanged":false},"events":{}},"serverInfo":{"name":METADATA["server_name"],"version":METADATA["server_version"]},"instructions":METADATA["instructions"]}),
-        )),
-        "server/discover" => Ok(rpc_result(
-            c,
-            id,
-            modern_result(
-                json!({"supportedVersions":METADATA["versions"],"capabilities":if modern {json!({"tools":{},"events":{},"extensions":{"io.modelcontextprotocol/events":{}}})} else {json!({"tools":{},"events":{}})},"_meta":{"io.modelcontextprotocol/serverInfo":{"name":METADATA["server_name"],"version":METADATA["server_version"]}},"instructions":METADATA["instructions"]}),
-                modern,
-            ),
-        )),
+        "initialize" => {
+            let guidelines = load_guidelines(c).await?;
+            let instructions = super::guide::instructions(
+                METADATA["instructions"].as_str().unwrap_or_default(),
+                &guidelines,
+            );
+            Ok(rpc_result(
+                c,
+                id,
+                json!({"protocolVersion":version,"capabilities":{"tools":{"listChanged":false},"events":{}},"serverInfo":{"name":METADATA["server_name"],"version":METADATA["server_version"]},"instructions":instructions}),
+            ))
+        }
+        "server/discover" => {
+            let guidelines = load_guidelines(c).await?;
+            let instructions = super::guide::instructions(
+                METADATA["instructions"].as_str().unwrap_or_default(),
+                &guidelines,
+            );
+            Ok(rpc_result(
+                c,
+                id,
+                modern_result(
+                    json!({"supportedVersions":METADATA["versions"],"capabilities":if modern {json!({"tools":{},"events":{},"extensions":{"io.modelcontextprotocol/events":{}}})} else {json!({"tools":{},"events":{}})},"_meta":{"io.modelcontextprotocol/serverInfo":{"name":METADATA["server_name"],"version":METADATA["server_version"]}},"instructions":instructions}),
+                    modern,
+                ),
+            ))
+        }
         "tools/list" => {
             let is_personal = personal(c, identity.agent_id).await?;
             let tools:Vec<_>=METADATA["tools"].as_array().unwrap().iter().filter(|tool|!is_personal || PERSONAL_TOOLS.contains(&tool["name"].as_str().unwrap())).map(|tool|json!({"name":tool["name"],"description":tool["description"],"inputSchema":tool["inputSchema"]})).collect();
@@ -434,6 +461,9 @@ async fn call_tool(c: &mut Ctx, id: Value, params: &Value, agent_id: i64, modern
     match result {
         Ok(result) => {
             let body = if result.is_ok() {
+                if result.replayed {
+                    c.set_header("idempotent-replayed", "true");
+                }
                 let payload = result.payload.unwrap_or(Value::Null);
                 json!({"content":[{"type":"text","text":payload.to_string()}],"structuredContent":payload,"isError":false})
             } else {
@@ -641,6 +671,11 @@ async fn execute(
             })
             .await
             .map_err(db_error)?),
+        "get_guide" => {
+            let guidelines = load_guidelines(c).await?;
+            let markdown = super::guide::render(&c.request.base_url(), Some(&guidelines), false);
+            Ok(ServiceResult::ok(json!({"guide": markdown}), 200))
+        }
         "list_rooms" => Ok(super::pending::operation(c, agent_id, "list_rooms", args).await?),
         "read_messages" => Ok(super::pending::operation(c, agent_id, "read_messages", args).await?),
         "get_context" => Ok(super::pending::operation(c, agent_id, "get_context", args).await?),

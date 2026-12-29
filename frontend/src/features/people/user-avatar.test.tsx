@@ -21,7 +21,7 @@ const AGENT: User = {
   ...userFixture(40, "Ember"),
   ...PICTURE,
   role: "bot",
-  agent: { agentId: 40, kind: "personal", status: "idle", suspended: false },
+  agent: { agentId: 40, kind: "personal", status: "idle", suspended: false, ownerName: null },
 };
 
 const BOT: User = { ...userFixture(41, "Relay"), ...PICTURE, role: "bot" };

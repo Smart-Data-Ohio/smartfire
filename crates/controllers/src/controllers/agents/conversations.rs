@@ -152,6 +152,53 @@ fn invalid_body(error: campfire_kit::Error) -> Result<ServiceResult> {
     }
 }
 
+fn resolve_idempotency(
+    c: &Ctx,
+    args: &Value,
+    rest: bool,
+    existing_client_id: Option<String>,
+) -> std::result::Result<(Option<String>, bool), ServiceResult> {
+    let (label, raw) = if rest {
+        let Some(raw) = c.request.header("idempotency-key") else {
+            return Ok((existing_client_id, false));
+        };
+        ("Idempotency-Key", raw.to_owned())
+    } else {
+        let Some(value) = args.get("idempotency_key").filter(|v| !v.is_null()) else {
+            return Ok((existing_client_id, false));
+        };
+        let Some(raw) = value.as_str() else {
+            return Err(ServiceResult::fail("idempotency_key must be a string", 422));
+        };
+        ("idempotency_key", raw.to_owned())
+    };
+    let key = raw.trim();
+    if key.is_empty() {
+        return Err(ServiceResult::fail(format!("{label} cannot be blank"), 422));
+    }
+    if key.chars().count() > campfire_db::message::CLIENT_MESSAGE_ID_LIMIT {
+        return Err(ServiceResult::fail(
+            format!(
+                "{label} is too long (maximum is {} characters)",
+                campfire_db::message::CLIENT_MESSAGE_ID_LIMIT
+            ),
+            422,
+        ));
+    }
+    if let Some(body_id) = existing_client_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        && body_id != key
+    {
+        return Err(ServiceResult::fail(
+            format!("{label} does not match client_message_id"),
+            422,
+        ));
+    }
+    Ok((Some(key.to_owned()), true))
+}
+
 pub async fn post(c: &Ctx, agent_id: i64, args: Value, rest: bool) -> Result<ServiceResult> {
     start(c, agent_id, args, false, rest).await
 }
@@ -178,6 +225,17 @@ async fn start(
             Err(result) => return Ok(result),
         }
     };
+    let strict_idempotency = if streaming {
+        false
+    } else {
+        match resolve_idempotency(c, &args, rest, a.client_message_id.take()) {
+            Ok((key, strict)) => {
+                a.client_message_id = key;
+                strict
+            }
+            Err(result) => return Ok(result),
+        }
+    };
     if !rest && !streaming {
         a.sticker_id = args.get("sticker_id").and_then(Value::as_i64);
     }
@@ -194,12 +252,20 @@ async fn start(
     } else {
         None
     };
+    let idempotency_mode = if strict_idempotency {
+        agent_posting::IdempotencyMode::Strict {
+            has_attachment: assignment.is_some(),
+        }
+    } else {
+        agent_posting::IdempotencyMode::Legacy
+    };
     // Rails checks replay/budget/Drive before assigning an attachment. Repeat the same
     // permission and service checks in the writer after staging, so a revoked grant wins.
     if assignment.is_some() {
         // Root message construction assigns the attachment before Drive validation;
         // thread posting validates Drive ids before constructing its message.
-        let early_drive = if a.thread_id.is_none() {
+        // Strict Idempotency-Key compares drive_file_ids immediately before staging.
+        let early_drive = if a.thread_id.is_none() && !strict_idempotency {
             agent_posting::DriveInput::Absent
         } else {
             drive.clone()
@@ -212,7 +278,13 @@ async fn start(
                 if let Some(result) = post_permission(tx, agent_id, attributes.room_id)? {
                     return Ok(Some(result));
                 }
-                match agent_posting::preflight_service(tx, agent_id, &attributes, &drive) {
+                match agent_posting::preflight_service_with_mode(
+                    tx,
+                    agent_id,
+                    &attributes,
+                    &drive,
+                    idempotency_mode,
+                ) {
                     Err(campfire_db::Error::RecordNotFound(_)) => Ok(Some(reply_not_found())),
                     result => result,
                 }
@@ -270,16 +342,33 @@ async fn start(
                     Ok(())
                 };
                 if deferred_delivery {
-                    agent_posting::save_service_with_preparation(tx, agent_id, a, drive, prepare)
+                    agent_posting::save_service_with_preparation_mode(
+                        tx,
+                        agent_id,
+                        a,
+                        drive,
+                        idempotency_mode,
+                        prepare,
+                    )
                 } else {
-                    agent_posting::post_service_with_preparation(tx, agent_id, a, drive, prepare)
+                    agent_posting::post_service_with_preparation_mode(
+                        tx,
+                        agent_id,
+                        a,
+                        drive,
+                        idempotency_mode,
+                        prepare,
+                    )
                 }
             };
             let mut result = match result {
                 Err(campfire_db::Error::RecordNotFound(_)) => reply_not_found(),
                 result => result?,
             };
-            if matches!(result, agent_posting::PostResult::Denied(_)) {
+            if matches!(
+                result,
+                agent_posting::PostResult::Denied(_) | agent_posting::PostResult::Replayed(_)
+            ) {
                 blob = None;
             }
             if in_thread && let Some(blob) = blob.take() {
@@ -369,12 +458,37 @@ async fn present_post(
             })
             .await
         }
+        agent_posting::PostResult::Replayed(message) => {
+            messages::present(c, move |p| {
+                let _snapshot = campfire_db::Snapshot::begin(p.conn)?;
+                let mut payload = p.agent_message_payload(&message)?;
+                payload["thread_id"] = json!(message.thread_id);
+                if streaming {
+                    payload["streaming"] = json!(message.streaming);
+                }
+                Ok(ServiceResult::replayed(payload))
+            })
+            .await
+        }
     }
 }
 
 pub async fn dm(c: &Ctx, agent_id: i64, args: Value, rest: bool) -> Result<ServiceResult> {
-    let a = match canonical(c, &args, rest, true).await? {
+    let mut a = match canonical(c, &args, rest, true).await? {
         Ok(a) => a,
+        Err(result) => return Ok(result),
+    };
+    let mode = match resolve_idempotency(c, &args, rest, a.client_message_id.take()) {
+        Ok((key, strict)) => {
+            a.client_message_id = key;
+            if strict {
+                agent_posting::IdempotencyMode::Strict {
+                    has_attachment: false,
+                }
+            } else {
+                agent_posting::IdempotencyMode::Legacy
+            }
+        }
         Err(result) => return Ok(result),
     };
     let drive = drive(&args, rest);
@@ -388,16 +502,30 @@ pub async fn dm(c: &Ctx, agent_id: i64, args: Value, rest: bool) -> Result<Servi
         .app()
         .db
         .write(move |tx| {
-            agent_direct_messages::open_and_post(tx, agent_id, target, a, drive, &audit)
+            agent_direct_messages::open_and_post_with_mode(
+                tx, agent_id, target, a, drive, mode, &audit,
+            )
         })
         .await
         .map_err(db_error)?;
     match outcome {
         agent_direct_messages::DirectMessageResult::Denied(result) => Ok(result),
-        agent_direct_messages::DirectMessageResult::Posted {room,message} => messages::present(c,move |p| {
-        let _snapshot = campfire_db::Snapshot::begin(p.conn)?;
-            Ok(ServiceResult::ok(json!({"room":{"id":room.id,"name":room.name,"direct":true},"message":p.agent_message_payload(&message)?,"thread_id":message.thread_id}),201))
-        }).await,
+        agent_direct_messages::DirectMessageResult::Posted {
+            room,
+            message,
+            replayed,
+        } => {
+            messages::present(c, move |p| {
+                let _snapshot = campfire_db::Snapshot::begin(p.conn)?;
+                let payload = json!({"room":{"id":room.id,"name":room.name,"direct":true},"message":p.agent_message_payload(&message)?,"thread_id":message.thread_id});
+                Ok(if replayed {
+                    ServiceResult::replayed(payload)
+                } else {
+                    ServiceResult::ok(payload, 201)
+                })
+            })
+            .await
+        }
     }
 }
 

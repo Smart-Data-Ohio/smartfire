@@ -50,6 +50,8 @@ pub struct AgentBadge {
     pub status: AgentStatus,
     /// `agents.suspended_at` is set: the badge reads "Suspended" whatever `status` says.
     pub suspended: bool,
+    /// Display name of the owner for personal agents; `null` for workspace agents or missing owner.
+    pub owner_name: Option<String>,
 }
 
 /// One agent in the directory (`agent_profile::DirectoryRecord`, `views::agents::DirectoryAgent`).
@@ -100,7 +102,7 @@ pub struct AgentDirectory {
     pub users: Vec<User>,
 }
 
-/// One of the seven grantable capabilities (`agent_access::CAPABILITIES`).
+/// One of the six grantable capabilities (`agent_access::CAPABILITIES`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]

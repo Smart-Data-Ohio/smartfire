@@ -63,7 +63,7 @@ fn capture(tx: &Tx<'_>, result: DirectMessageResult) -> Result<Value> {
         DirectMessageResult::Denied(r) => {
             json!({"status":r.status,"error":r.error,"payload":r.payload})
         }
-        DirectMessageResult::Posted { room, message } => {
+        DirectMessageResult::Posted { room, message, .. } => {
             let mut members = room.user_ids(tx.conn())?;
             members.sort();
             json!({"status":201,"error":null,"payload":{"message":{"source":message.markdown_source,"creator_id":message.creator_id,"client_message_id":message.client_message_id},"room":{"type":room.room_type.class_name(),"members":members}}})

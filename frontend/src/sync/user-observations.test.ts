@@ -14,7 +14,7 @@ function expired(): User {
     hasAvatar: true,
     customStatus: null,
     avatarIcon: null,
-    agent: { agentId: 9, kind: "workspace", status: "working", suspended: true },
+    agent: { agentId: 9, kind: "workspace", status: "working", suspended: true, ownerName: null },
   };
 }
 
@@ -33,7 +33,7 @@ function captured(): User {
       animated: false,
       stillUrl: null,
     },
-    agent: { agentId: 9, kind: "workspace", status: "idle", suspended: false },
+    agent: { agentId: 9, kind: "workspace", status: "idle", suspended: false, ownerName: null },
   };
 }
 

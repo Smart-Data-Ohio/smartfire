@@ -64,6 +64,16 @@ pub fn settings_changed(
             json!({"before":previous,"after":current}),
         );
     }
+    let before_settings = before.settings();
+    let after_settings = after.settings();
+    let previous = before_settings.agent_guidelines();
+    let current = after_settings.agent_guidelines();
+    if previous != current {
+        changes.insert(
+            "agent_guidelines".into(),
+            json!({"before":style_summary(Some(previous)),"after":style_summary(Some(current))}),
+        );
+    }
     if before_logo != after_logo {
         changes.insert(
             "logo".into(),

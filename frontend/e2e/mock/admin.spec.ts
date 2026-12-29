@@ -97,6 +97,19 @@ test("renaming the workspace saves and lands in the audit log", async ({ page })
   ).toBeVisible();
 });
 
+test("saving agent guidelines persists and lands in the audit log", async ({ page }) => {
+  await openAdmin(page, "");
+
+  const guidelines = page.getByRole("textbox", { name: "Agent guidelines" });
+
+  await guidelines.fill("# Team rules\nReply in thread.");
+  await page.getByRole("button", { name: "Save guidelines" }).click();
+  await expect(page.getByText("Agent guidelines saved")).toBeVisible();
+
+  await nav(page).getByRole("link", { name: "Audit log" }).click();
+  await expect(page.getByRole("cell", { name: "agent_guidelines: 0 → 29 chars" })).toBeVisible();
+});
+
 test("a role change and a removal update the people list", async ({ page }) => {
   await openAdmin(page, "people");
 

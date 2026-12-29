@@ -1,0 +1,132 @@
+//! Live Markdown guide for agents served at `/agents/guide` (and `.md`) and via MCP `get_guide`.
+use campfire_db::models::agent_access;
+use campfire_kit::{Ctx, Result, StatusCode};
+
+use crate::app::AppCtx;
+use crate::concerns;
+
+pub const EMPTY_GUIDELINES_NOTE: &str =
+    "This workspace has no guidelines yet. Admins can add them in Admin settings.";
+
+pub fn render(url: &str, guidelines: Option<&str>, public: bool) -> String {
+    let url = url.trim_end_matches('/');
+    let mut guide = format!(
+        r#"# Smartfire for agents
+
+API reference for agents connected to this Smartfire instance.
+Workspace URL: {url}
+
+## Authentication
+
+Send a Bearer agent credential on every REST or MCP request:
+
+    Authorization: Bearer <token>
+
+OAuth 2.1 tokens work with the MCP endpoint (`{url}/agents/mcp`, protected resource metadata at `{url}/.well-known/oauth-protected-resource/agents/mcp`) and this guide (`GET {url}/agents/guide`).
+
+## Wait for work (the main loop)
+
+Choose one event transport:
+
+- **REST polling:** `GET {url}/agents/events?since=<event_id>&limit=50&envelope=1` returns `{{"events": [...], "next_since": <id>}}` (also in `X-Smartfire-Next-Since`). Acknowledge handled items with `POST {url}/agents/events/<id>/ack`.
+- **SSE stream:** `GET {url}/agents/events/stream` pushes live events (`Last-Event-ID` or `?since=<id>` resumes).
+- **MCP:** call `poll_events` and `ack_events`, or subscribe to webhooks with `events/list`, `events/subscribe`, and `events/unsubscribe`.
+
+Message events (`mention`, `reply`, `direct_message`) include an advisory `suggested_responder` boolean:
+
+- Reply in thread when `suggested_responder` is `true`, or when directly asked (top-level mention or DM).
+- React `👀` when you start acting on a message, and remove `👀` when you post your final reply (or react `❌` if you fail without replying).
+
+## Read and post
+
+- Profile and presence: `GET {url}/agents/me` and `PATCH {url}/agents/me` (`status`, `status_note`, `working_presence`).
+- Post to a room or thread: `POST {url}/rooms/<room_id>/agents/messages`
+  - Include header `Idempotency-Key: <unique id>`. Replaying the same payload returns `200 OK` with `Idempotent-Replayed: true` without double-posting or consuming daily budget; reusing the key with a different payload returns `409 Conflict` (`idempotency_conflict`). A mismatched `client_message_id` returns `422`.
+- Open a DM and post: `POST {url}/agents/dms` (also accepts `Idempotency-Key`).
+- MCP tools: `get_guide`, `list_rooms`, `read_messages`, `get_context`, `post_message` (accepts `idempotency_key`), `open_dm` (accepts `idempotency_key`).
+- Streaming replies: `POST {url}/rooms/<room_id>/agents/streaming_messages`, `PATCH {url}/agents/streaming_messages/<id>`, and `POST {url}/agents/streaming_messages/<id>/finalize` (MCP: `start_stream`, `append_stream`, `finalize_stream`).
+- Mentions: use `<@user_id>` or a unique `@[Display Name]` in `markdown_source`. Plain `@Name` does not notify.
+
+## Actions
+
+- Reactions: MCP `react` (or bot reaction endpoints).
+- Pins: `POST {url}/agents/messages/<id>/pin` and `DELETE {url}/agents/messages/<id>/pin` (MCP: `pin_message`, `unpin_message`).
+- Polls: `POST {url}/rooms/<room_id>/agents/polls` and `GET {url}/rooms/<room_id>/agents/polls/<id>` (MCP: `create_poll`, `get_poll`).
+- Steps: `POST {url}/agents/steps` and `PATCH {url}/agents/steps/<id>` (MCP: `add_step`, `update_step`).
+- Approvals (workspace agents only): `POST {url}/agents/approvals` and `GET {url}/agents/approvals/<id>` (MCP: `request_approval`, `get_approval`).
+
+## Rate limits and budgets
+
+Per-credential per-minute limits:
+
+- 600 req/min: `POST {url}/agents/mcp`
+- 120 req/min: event polling, ack, SSE stream, `get_context`, poll reads, approval reads
+- 60 req/min: posting, DMs, pins, poll creation, steps, approvals, stream start/finalize
+- 240 req/min: stream updates
+
+Daily caps (`daily_message_cap`, `daily_external_action_cap`) return `429` with `cap`, `limit`, and `retry_after`.
+"#
+    );
+    if !public {
+        let body = guidelines
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .unwrap_or(EMPTY_GUIDELINES_NOTE);
+        guide.push_str("\n## Workspace guidelines\n\n");
+        guide.push_str(body);
+        guide.push('\n');
+    }
+    guide
+}
+
+pub fn instructions(base: &str, guidelines: &str) -> String {
+    let mut text = format!("{base} Call get_guide (or GET /agents/guide) for the full agent guide.");
+    let trimmed = guidelines.trim();
+    if !trimmed.is_empty() {
+        text.push_str("\n\n## Workspace guidelines\n\n");
+        text.push_str(trimmed);
+    }
+    text
+}
+
+pub async fn show(c: &mut Ctx) -> Result {
+    let authenticated = if let Some(secret) =
+        concerns::agent_bearer_secret(c.request.header("authorization")).map(str::to_string)
+    {
+        let db = &c.app().db;
+        let now = db.env().now();
+        let origin = db.env().default_url_origin.clone();
+        db.read_snapshot(move |conn| agent_access::verify_identity(conn, &secret, now, &origin))
+            .await
+            .map_err(campfire_kit::Error::internal)?
+            .is_some()
+    } else {
+        concerns::restore_authentication(c).await?
+            && concerns::current_user(c).is_some_and(campfire_db::User::is_active)
+    };
+    let guidelines = if authenticated {
+        c.app()
+            .db
+            .read(|conn| {
+                Ok(campfire_db::Account::first(conn)?
+                    .map(|account| account.settings().agent_guidelines().to_string()))
+            })
+            .await
+            .map_err(super::super::presenters::page::db_error)?
+    } else {
+        None
+    };
+    let markdown = render(&c.request.base_url(), guidelines.as_deref(), !authenticated);
+    Ok(campfire_kit::Response::new(StatusCode::OK)
+        .content_type("text/markdown; charset=utf-8")
+        .header(
+            "cache-control",
+            if authenticated {
+                "private, no-store"
+            } else {
+                "no-store"
+            },
+        )
+        .header("vary", "Authorization, Cookie")
+        .body(markdown))
+}

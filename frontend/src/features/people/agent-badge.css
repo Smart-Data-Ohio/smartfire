@@ -6,6 +6,7 @@
     align-items: center;
     align-self: center;
     gap: var(--space-1);
+    max-width: 100%;
     min-width: 0;
   }
 
@@ -26,9 +27,20 @@
   }
 
   .agent-badge {
+    max-width: 100%;
     background: var(--agent-soft);
     box-shadow: inset 0 0 0 1px color-mix(in oklch, currentcolor, transparent 72%);
     color: var(--agent-text);
+  }
+
+  .agent-badge > svg {
+    flex-shrink: 0;
+  }
+
+  .agent-badge-owner {
+    max-width: 14ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .agent-badge[data-tone="bot"] {
