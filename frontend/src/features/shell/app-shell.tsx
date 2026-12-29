@@ -107,13 +107,14 @@ export function useAppIndicators(roomId: number | null, page: Page): void {
 
 /**
  * Which column a phone shows: the conversation list, a tab's page beside the tab bar (the
- * activity inbox), or a pushed full screen (a conversation, Saved, Scheduled, Search, Work, the
+ * activity inbox), or a pushed full screen (a conversation, Tasks, Saved, Scheduled, Search, the
  * agent pages, an app's approval page).
  */
 function usePhoneView(roomId: number | null): "list" | "tab" | "room" {
   const matchRoute = useMatchRoute();
 
   const pushed =
+    matchRoute({ to: "/tasks" }) !== false ||
     matchRoute({ to: "/saved" }) !== false ||
     matchRoute({ to: "/scheduled" }) !== false ||
     matchRoute({ to: "/search" }) !== false ||

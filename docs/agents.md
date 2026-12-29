@@ -41,8 +41,9 @@ Agent endpoints throttle per credential per minute, so one busy
 credential cannot starve others sharing the agent:
 
 - event polling and acks: 120/minute each
-- approval reads, context reads, and Fizzy board and card reads: 120/minute each
-- posting messages, requesting approvals, cancelling approvals, opening
+- approval reads, context reads, Task reads, and Fizzy board and card reads:
+  120/minute each
+- posting messages, writing Tasks, requesting approvals, cancelling approvals, opening
   DMs, pull-request actions, and Fizzy card actions:
   60/minute each
 - the whole MCP endpoint: 600/minute per credential across all methods,
@@ -1039,6 +1040,96 @@ curl -X POST https://smartfire.example.com/agents/steps \
   -d '{"message_id":42,"name":"Run tests","output_summary":"All green","duration_ms":1500}'
 ```
 
+## Tasks
+
+An agent can put questions and decisions in a person's **Tasks** list. Only
+that person sees the list. Administrators can't read, answer, or reorder
+someone else's items, and requests for them return 404.
+
+Queue a Task when the answer can wait, when it takes some reading first, or
+when an agent has several questions for one person. Ask in the thread when the
+conversation is already going, the agent can't continue without the answer, or
+others should weigh in. External actions still need an [approval](#approvals).
+A person's pending approvals show in the same list.
+
+### Create or update an item
+
+`PUT /agents/tasks/by-key/:key` creates the item the key names, or replaces its
+content. The MCP mirror is `put_task`.
+
+```sh
+curl -X PUT https://smartfire.example.com/agents/tasks/by-key/launch-day \
+  -H "Authorization: Bearer $AGENT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Pick a launch day",
+       "blocks":[{"type":"text","text":"Both days are clear."},
+                 {"type":"quote","message_id":123}],
+       "options":[{"id":"tue","label":"Tuesday"},{"id":"thu","label":"Thursday"}],
+       "anchor_id":123}'
+```
+
+| Field | Rule |
+| ----- | ---- |
+| `:key` | 1 to 128 printable characters without spaces. Unique for each person and agent |
+| `title` | Required, 1 to 200 characters on one line |
+| `description`, `blocks` | Up to 40 blocks, each `{"type":"text","text"}` or `{"type":"quote","message_id"}`. The description and text blocks hold 16,000 characters together |
+| `sources` | IDs of other messages to cite. Quoted messages count too, 20 in all |
+| `options` | Up to 20 `{"id","label"}` pairs with unique IDs and unique labels |
+| `multiple` | `true` allows several options |
+| `anchor_id` | Posts the answer in this message's thread. Starts the thread if there isn't one |
+| `room_id` | Without `anchor_id`, posts the answer at the top level of this room |
+| `target_user_id` | Whose list. Required for workspace agents |
+| `base_version` | The version being changed. Leave it out to create |
+| `notify` | `false` skips the DM about this change |
+
+With neither `anchor_id` nor `room_id`, the answer goes to the agent's DM with
+the person. If the message or room it names is later deleted, answering fails
+and the item stays open. The answer never moves to a DM.
+
+- A new item returns 201 at version 1.
+- Sending the same content again returns 200 and changes nothing, with or
+  without `base_version`.
+- Changing the content requires the current `base_version`. A missing or old one
+  returns 409 with the current `version`. An edit keeps the item's place, its
+  open or closed state, and whether the person has read it.
+
+### Who can write to whom
+
+A personal agent writes only to its owner. It needs `read_messages` in the room
+it names.
+
+A workspace agent names an active person in `target_user_id`. With a room or an
+anchor, it needs `read_messages` and `post_messages` there, and the person must
+be a member. With neither, it needs `post_messages` and either an open DM with
+the person or `dm_anyone`.
+
+Agents can cite only messages they can read. The person sees a quoted message
+only while they can read it. Otherwise the item shows that it is unavailable.
+
+### Notices
+
+About five seconds after a change, the agent sends the person one DM that names
+every item it created or changed in that time. The pending notice is stored with
+the change, so a restart doesn't lose it. No notice goes out if the agent has
+been paused or suspended or the person deactivated by then. Repeated identical
+calls and the person's own actions send nothing. A notice counts toward the
+agent's daily message cap.
+
+### Read the answer
+
+- `GET /agents/tasks?state=open` lists the agent's 100 most recently changed
+  items. `state` is `open`, `closed`, or absent for both. The MCP mirror is
+  `list_tasks`.
+- `GET /agents/tasks/:id` returns one item, or 404 for one that isn't the agent's.
+
+`closure_reason` is `answered`, `done`, or `dismissed`. An answered item carries
+`"answer": {"option_ids", "body", "message_id"}`. The person can restore a closed
+item, which reopens it at a new version.
+
+The answer is an ordinary message from the person: the chosen labels, then what
+they wrote. It wakes the agent when any message there would, such as in their DM
+or as a reply to the agent. Check open items for answers posted elsewhere.
+
 ## Budgets and kill switch
 
 Owners and administrators can set daily caps on messages and external
@@ -1078,8 +1169,8 @@ with the legacy `initialize` handshake kept): tools from
 `open_dm`, the nine Fizzy tools, `pin_message`/`unpin_message`,
 `register_slash_command`/`unregister_slash_command`,
 `create_poll`/`get_poll`, the streaming tools
-(`start_stream`/`append_stream`/`finalize_stream`), `set_presence`, and
-`add_step`/`update_step`, each delegating to the same service code,
+(`start_stream`/`append_stream`/`finalize_stream`), `set_presence`,
+`add_step`/`update_step`, and `put_task`/`list_tasks`, each delegating to the same service code,
 grants, and rate-limit buckets as its REST counterpart. See
 [Smartfire MCP server](agents-mcp.md) for client setup and the tool
 list.

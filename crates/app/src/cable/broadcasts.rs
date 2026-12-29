@@ -156,6 +156,11 @@ impl Broadcasts {
         sync::approval_updated_later(&self.server, &self.sync, approval_id);
     }
 
+    /// `tasks.changed` for a change to a person's Tasks.
+    pub fn sync_tasks(&self, owner_id: i64) {
+        sync::tasks_changed(&self.server, owner_id);
+    }
+
     /// `sidebar.row.upserted`, `sidebar.category.upserted` and `sidebar.category.removed` for a
     /// change to a person's sidebar organisation.
     pub fn sync_organized(&self, change: campfire_db::models::room_category::SidebarOrganized) {

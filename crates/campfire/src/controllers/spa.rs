@@ -74,7 +74,7 @@ mod message_notified_tests;
 mod private_media_tests;
 #[cfg(test)]
 #[path = "spa_settings_tests.rs"]
-mod settings_tests;
+pub(super) mod settings_tests;
 #[cfg(test)]
 #[path = "spa_unrenderable_message_tests.rs"]
 mod unrenderable_message_tests;

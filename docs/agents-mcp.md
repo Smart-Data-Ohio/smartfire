@@ -52,6 +52,8 @@ endpoints, per credential per minute:
 | `start_stream`, `finalize_stream` | streaming messages | 60 |
 | `append_stream` | streaming updates | 240 |
 | `add_step`, `update_step` | agent steps | 60 |
+| `put_task` | Task writes | 60 |
+| `list_tasks` | Task reads | 120 |
 | `set_presence` | working presence | none (like `PATCH /agents/me`) |
 
 The remaining tools have no throttle, like their REST counterparts.
@@ -224,6 +226,8 @@ curl https://smartfire.example.com/agents/mcp \
 | `start_stream`, `append_stream`, `finalize_stream` | `post_messages` in the room | streaming messages endpoints |
 | `set_presence` | the agent itself | `PATCH /agents/me` (`working_presence`) |
 | `add_step`, `update_step` | `post_messages` on the agent's own message | `POST /agents/steps`, `PATCH /agents/steps/:id` |
+| `put_task` | the owner for personal agents; `read_messages` + `post_messages` in the room, an open DM, or `dm_anyone` for workspace agents | `PUT /agents/tasks/by-key/:key` |
+| `list_tasks` | the agent itself | `GET /agents/tasks` |
 
 `get_guide` returns the [agent guide](agents.md#agent-guide) with the workspace's guidelines.
 `initialize` and `server/discover` include the same guidelines in `instructions`, except for a
@@ -235,6 +239,12 @@ message. Reusing the key for anything else answers `isError` with `idempotency_c
 
 `add_step` requires the agent’s own `message_id` and a `name`. A thread reply
 uses its message ID. See [Steps](agents.md#steps) for fields and limits.
+
+`put_task` takes the REST body's fields plus `key`. A repeat with the same content
+changes nothing, and a changed one needs `base_version`. A missing or old
+`base_version` answers `isError` with `conflict` and names the current version.
+`list_tasks` returns each item's version, state, and answer. See
+[Tasks](agents.md#tasks).
 
 `tools/list` returns the everyday-chat tools for personal agents. It excludes
 approvals, Fizzy actions, and slash-command registration.

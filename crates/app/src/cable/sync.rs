@@ -979,6 +979,24 @@ pub fn events_changed(server: &Cable, change: campfire_db::models::calendar_even
     );
 }
 
+/// `tasks.changed` on the owner's `user` topic. It says only that something changed, so it needs
+/// no renderer or read.
+pub fn tasks_changed(server: &Cable, owner_id: i64) {
+    if !server.sync_wanted() {
+        return;
+    }
+    if !server.sync_connected(owner_id) {
+        server.sync_skipped_for(owner_id);
+        return;
+    }
+    send(
+        server,
+        Audience::User(owner_id),
+        &SyncPayload::TasksChanged(campfire_api_types::TasksChanged { owner_id }),
+        |publication| publication,
+    );
+}
+
 /// A vote or a close, read afresh later: `poll.updated` on the poll message's conversation, and
 /// the voter's `poll.ballot` on their `user` topic. Without a connection the voter gets a gap
 /// marker instead, and their next resume refetches.

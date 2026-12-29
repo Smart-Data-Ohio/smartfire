@@ -11,6 +11,8 @@ import { TextField } from "../../ui/text-field.tsx";
 import { Tooltip } from "../../ui/tooltip.tsx";
 import type { RowMotion } from "../destinations/list-motion.ts";
 import { focusSiblingRow, ListRow } from "../destinations/list-row.tsx";
+import { UNKNOWN_NAME, useUser } from "../people/people.ts";
+import { RowAuthorName } from "../people/user-card-trigger.tsx";
 import {
   actsAsText,
   adminOnlyText,
@@ -28,6 +30,8 @@ interface ApprovalCardProps {
   readonly approval: AgentApproval;
   readonly now: number;
   readonly motion: RowMotion;
+  /** Says which agent asks, where the page doesn't. */
+  readonly named?: boolean;
   /** This card holds the page's one beam (the newest pending request). */
   readonly beamed: boolean;
   readonly onDecide: (
@@ -60,6 +64,17 @@ function Where({ approval }: { readonly approval: AgentApproval }) {
           {approval.roomName}
         </Link>
       )}
+    </>
+  );
+}
+
+function AgentName({ userId }: { readonly userId: number }) {
+  const name = useUser(userId)?.name ?? UNKNOWN_NAME;
+
+  return (
+    <>
+      <RowAuthorName userId={userId}>{name}</RowAuthorName>
+      <span aria-hidden="true">·</span>
     </>
   );
 }
@@ -120,7 +135,14 @@ function Decide({
  * Approve and Deny (with an optional note) while it's pending, or who decided it and when. The
  * newest pending card carries the agent's beam; the other pending cards a still violet edge.
  */
-export function ApprovalCard({ approval, now, motion, beamed, onDecide }: ApprovalCardProps) {
+export function ApprovalCard({
+  approval,
+  now,
+  motion,
+  named = false,
+  beamed,
+  onDecide,
+}: ApprovalCardProps) {
   const status = shownStatus(approval, now);
   const pending = status === "pending";
 
@@ -203,6 +225,7 @@ export function ApprovalCard({ approval, now, motion, beamed, onDecide }: Approv
                   <RevealedText text={approval.summary} />
                 </h3>
                 <p className="approval-meta">
+                  {named ? <AgentName userId={approval.agentUserId} /> : null}
                   <code className="approval-action">{approval.action}</code>
                   <Where approval={approval} />
                 </p>

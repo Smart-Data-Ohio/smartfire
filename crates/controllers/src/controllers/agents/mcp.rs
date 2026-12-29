@@ -14,7 +14,7 @@ use crate::concerns::{CurrentAgent, agent_api};
 static METADATA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("mcp_metadata.json")).expect("vendored MCP metadata")
 });
-pub const PERSONAL_TOOLS: [&str; 19] = [
+pub const PERSONAL_TOOLS: [&str; 21] = [
     "get_guide",
     "list_rooms",
     "read_messages",
@@ -34,6 +34,8 @@ pub const PERSONAL_TOOLS: [&str; 19] = [
     "set_presence",
     "add_step",
     "update_step",
+    "put_task",
+    "list_tasks",
 ];
 pub const PERSONAL_DENIED_TOOLS: [&str; 13] = [
     "request_approval",
@@ -627,6 +629,18 @@ async fn execute(
                 .write(move |tx| update_step_service(tx, agent_id, id, &args))
                 .await
                 .map_err(db_error)?)
+        }
+        "put_task" => {
+            let key = text(Some(required(&args, "key")?)).unwrap_or_default();
+            let mut request = args;
+            if let Some(fields) = request.as_object_mut() {
+                fields.remove("key");
+            }
+            Ok(super::tasks::put_operation(c, agent_id, key, request).await?)
+        }
+        "list_tasks" => {
+            let state = text(args.get("state"));
+            Ok(super::tasks::list_operation(c, agent_id, state).await?)
         }
         "register_slash_command" | "unregister_slash_command" => {
             let room = ruby_i64(required(&args, "room_id")?);

@@ -9,8 +9,9 @@ use crate::{
     HuddlePresence, HuddleRing, HuddleRoleChanged, HuddleSoundboardPlayed, MessageCards,
     MessageDTO, MessageReactions, MessageRemoved, PinState, PollBallot, PollUpdated, RoomCategory,
     RoomCategoryRemoved, RoomFilesChanged, RoomRead, RoomUnread, SavedChanged, ScheduledMessage,
-    ScheduledMessageRemoved, SidebarRow, SidebarRowRemoved, StageState, StageStreamStopped, Thread,
-    ThreadIndicatorChanged, ThreadRead, ThreadRemoved, ThreadUnread, UserPresence,
+    ScheduledMessageRemoved, SidebarRow, SidebarRowRemoved, StageState, StageStreamStopped,
+    TasksChanged, Thread, ThreadIndicatorChanged, ThreadRead, ThreadRemoved, ThreadUnread,
+    UserPresence,
 };
 
 /// A frame the client sends.
@@ -272,6 +273,9 @@ pub enum SyncPayload {
     /// (see [`ApprovalUpdated`]). New.
     #[serde(rename = "approval.updated")]
     ApprovalUpdated(ApprovalUpdated),
+    /// On the owner's `user` topic: something in their Tasks changed (see [`TasksChanged`]).
+    #[serde(rename = "tasks.changed")]
+    TasksChanged(TasksChanged),
     /// On every member's `user` topic: who's in the room's call changed, or a stage stream
     /// started or stopped. Latest per room in a batch.
     #[serde(rename = "huddle.presence")]

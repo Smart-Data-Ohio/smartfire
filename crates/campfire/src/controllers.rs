@@ -238,6 +238,7 @@ fn handler(endpoint: &str) -> Arc<dyn Action> {
         | "saved_items#index"
         | "scheduled_messages#index"
         | "searches#index"
+        | "tasks#index"
         | "users#index"
         | "users#show"
         | "users/cards#show"
@@ -782,6 +783,9 @@ mod agent_polls_tests;
 
 #[cfg(test)]
 mod agent_reactions_tests;
+
+#[cfg(test)]
+mod agent_tasks_tests;
 
 #[cfg(test)]
 mod agent_guide_turn_taking_tests;

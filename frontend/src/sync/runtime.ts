@@ -16,6 +16,7 @@ import { welcome as readWelcome } from "../api/welcome-endpoints.ts";
 import type { ActivityItem } from "../gen/ActivityItem.ts";
 import type { ActivityState } from "../gen/ActivityState.ts";
 import type { ActivityTab } from "../gen/ActivityTab.ts";
+import type { ActOnTask } from "../gen/ActOnTask.ts";
 import type { AgentApproval } from "../gen/AgentApproval.ts";
 import type { AgentRuntime } from "../gen/AgentRuntime.ts";
 import type { AnnouncementFollows } from "../gen/AnnouncementFollows.ts";
@@ -71,6 +72,7 @@ import type { SavedStatus } from "../gen/SavedStatus.ts";
 import type { ScheduledMessage } from "../gen/ScheduledMessage.ts";
 import type { SubscribeGithubRepository } from "../gen/SubscribeGithubRepository.ts";
 import type { SudoSubmission } from "../gen/SudoSubmission.ts";
+import type { TaskActionResult } from "../gen/TaskActionResult.ts";
 import type { ThreadAccessMembers } from "../gen/ThreadAccessMembers.ts";
 import type { ThreadFilter } from "../gen/ThreadFilter.ts";
 import type { ThreadInvolvement } from "../gen/ThreadInvolvement.ts";
@@ -89,6 +91,7 @@ import type { LedgerFilter } from "../store/ledger.ts";
 import type { RoomSlot } from "../store/organize.ts";
 import type { ScheduledListKey } from "../store/scheduled.ts";
 import { store } from "../store/store.ts";
+import type { TaskQuery } from "../store/tasks.ts";
 import * as activityActions from "./activity-actions.ts";
 import * as agentActions from "./agent-actions.ts";
 import * as announcementActions from "./announcement-actions.ts";
@@ -118,6 +121,7 @@ import * as session from "./session.ts";
 import { reloadForNewSignIn } from "./sign-in-change.ts";
 import { onResync, onSyncEvents } from "./signals.ts";
 import { SyncSocket } from "./socket.ts";
+import * as taskActions from "./task-actions.ts";
 import * as threadActions from "./thread-actions.ts";
 import { prefetchMemberships } from "./thread-prefetch.ts";
 import { Typing } from "./typing.ts";
@@ -390,6 +394,26 @@ const approvals = {
   /** Approves or denies, with an optional note; answers the server's copy. */
   decide: (id: number, decision: ApprovalDecision, note: string | null): Promise<AgentApproval> =>
     runAction(approvalActions.decide(id, decision, note)),
+};
+
+/**
+ * The viewer's Tasks. Loads never reject; an action, a move and marking read reject when the
+ * server refuses them.
+ */
+const tasks = {
+  load: (query: TaskQuery): Promise<void> => runAction(taskActions.load(query)),
+  loadUnread: (): Promise<void> => runAction(taskActions.loadUnread()),
+  markRead: (ids: readonly number[]): Promise<void> => runAction(taskActions.markRead(ids)),
+  /** Answers, closes or reopens an item; sent again after a lost reply, it isn't done twice. */
+  act: (taskId: number, request: ActOnTask): Promise<TaskActionResult> =>
+    runAction(taskActions.act(taskId, request)),
+  /** Puts an item before or after another in the viewer's own order, at once. */
+  move: (
+    query: TaskQuery,
+    taskId: number,
+    place: "before" | "after",
+    otherId: number,
+  ): Promise<void> => runAction(taskActions.move(query, taskId, place, otherId)),
 };
 
 /** Agents' event ledgers (S4). Loads land in the store (a 403 too) and never reject. */
@@ -777,6 +801,7 @@ export const actions = {
   scheduled,
   agents,
   approvals,
+  tasks,
   ledger,
   search,
   organize,

@@ -250,6 +250,7 @@ pub const SCREENS: &[Screen] = &[
     ),
     // S3: workspace destinations (plan §4.7).
     screen("activity_items#index", "/activity", "/app/activity", true),
+    screen("tasks#index", "/tasks", "/app/tasks", true),
     screen("saved_items#index", "/saved", "/app/saved", true),
     screen(
         "scheduled_messages#index",

@@ -407,6 +407,20 @@ fn router(app: &App, kit: Kit) -> Router {
             axum::routing::get(campfire_kit::action(controllers::agents::presence)),
         )
         .route(
+            "/agents/tasks",
+            axum::routing::get(campfire_kit::action(controllers::agents::tasks::index)),
+        )
+        .route(
+            "/agents/tasks/{id}",
+            axum::routing::get(campfire_kit::action(controllers::agents::tasks::show)),
+        )
+        .route(
+            "/agents/tasks/by-key/{key}",
+            axum::routing::put(campfire_kit::unparsed_action(
+                controllers::agents::tasks::put,
+            )),
+        )
+        .route(
             "/agents/events/stream",
             axum::routing::get(campfire_kit::action(controllers::agents::event_stream)),
         )

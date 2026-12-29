@@ -1614,6 +1614,14 @@
     },
     {
       "verb": "GET",
+      "spec": "/tasks(.:format)",
+      "endpoint": "tasks#index",
+      "name": "tasks",
+      "defaults": {},
+      "action": "defined"
+    },
+    {
+      "verb": "GET",
       "spec": "/scheduled_messages(.:format)",
       "endpoint": "scheduled_messages#index",
       "name": "scheduled_messages",
@@ -9287,6 +9295,41 @@
             "gone": null
           },
           "path": "/saved?a=1&empty=&q=x+y%26z"
+        }
+      ]
+    },
+    {
+      "name": "tasks",
+      "verb": "GET",
+      "spec": "/tasks(.:format)",
+      "endpoint": "tasks#index",
+      "arguments": [],
+      "optional_parts": [
+        "format"
+      ],
+      "defaults": {},
+      "samples": [
+        {
+          "args": [],
+          "options": {},
+          "path": "/tasks"
+        },
+        {
+          "args": [],
+          "options": {
+            "format": "json"
+          },
+          "path": "/tasks.json"
+        },
+        {
+          "args": [],
+          "options": {
+            "q": "x y&z",
+            "a": "1",
+            "empty": "",
+            "gone": null
+          },
+          "path": "/tasks?a=1&empty=&q=x+y%26z"
         }
       ]
     },

@@ -4,6 +4,7 @@ use crate::integrations::webhook;
 use crate::net::Network;
 use crate::{app::App, queue::Registry};
 use campfire_db::models::agent_delivery::{self as domain, AgentEvent, AttemptOutcome};
+use campfire_db::models::task_item::notice::{self as task_notice, TaskNoticeJob};
 use campfire_db::{Message, Room, User, Webhook};
 use campfire_jobs::{Execution, JobKind, JobResult, Outcome, RetryPolicy};
 use serde::{Deserialize, Serialize};
@@ -31,10 +32,26 @@ impl JobKind for EventWebhook {
         RetryPolicy::application_job().retry_on(|_| true)
     }
 }
+/// Tells a person what an agent put in their Tasks, once the agent's burst is over.
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TaskNotice(pub TaskNoticeJob);
+impl campfire_db::Job for TaskNotice {
+    const CLASS: &'static str = TaskNoticeJob::CLASS;
+}
+impl JobKind for TaskNotice {}
 pub(super) fn register(r: &mut Registry) {
     super::mcp_events::register(r);
     r.register(deliver);
     r.register(post);
+    r.register(notify_tasks);
+}
+async fn notify_tasks(app: App, job: TaskNotice, _: Execution) -> JobResult {
+    let wait = app
+        .db
+        .write(move |tx| task_notice::deliver(tx, job.0.notice_id))
+        .await?;
+    Ok(wait.map_or(Outcome::Done, Outcome::Again))
 }
 pub async fn deliver(app: App, job: Delivery, _: Execution) -> JobResult {
     app.db

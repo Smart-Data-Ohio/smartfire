@@ -947,6 +947,134 @@
         "agents/steps",
         "update"
       ]
+    },
+    {
+      "name": "put_task",
+      "description": "Create or update an item in a person's private Tasks: a question or decision they can answer when they get to it. key names the item, so repeating a call changes nothing. Changing it takes base_version, the version last returned. The answer is posted to anchor_id's thread, else room_id, else your DM with the person. Personal agents write only to their owner; workspace agents name target_user_id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Your stable name for the item, 1-128 characters without spaces."
+          },
+          "title": {
+            "type": "string",
+            "description": "1-200 characters."
+          },
+          "description": {
+            "type": "string",
+            "description": "Plain text."
+          },
+          "blocks": {
+            "type": "array",
+            "description": "Up to 40 text and quoted-message blocks, in order. Description and text blocks together hold 16,000 characters.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "text",
+                    "quote"
+                  ]
+                },
+                "text": {
+                  "type": "string",
+                  "description": "For a text block."
+                },
+                "message_id": {
+                  "type": "integer",
+                  "description": "For a quote block."
+                }
+              },
+              "required": [
+                "type"
+              ]
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Message ids to cite besides the quoted ones, 20 in all."
+          },
+          "options": {
+            "type": "array",
+            "description": "Up to 20 choices.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label"
+              ]
+            }
+          },
+          "multiple": {
+            "type": "boolean",
+            "description": "Allow several options."
+          },
+          "room_id": {
+            "type": "integer",
+            "description": "Post the answer at the top level of this room."
+          },
+          "anchor_id": {
+            "type": "integer",
+            "description": "Post the answer in this message's thread."
+          },
+          "target_user_id": {
+            "type": "integer",
+            "description": "Whose Tasks. Required for workspace agents."
+          },
+          "base_version": {
+            "type": "integer",
+            "description": "The version you are changing. Leave out to create."
+          },
+          "notify": {
+            "type": "boolean",
+            "description": "false skips the DM about this change."
+          }
+        },
+        "required": [
+          "key",
+          "title"
+        ]
+      },
+      "throttle": [
+        60,
+        "agents/tasks",
+        "update"
+      ]
+    },
+    {
+      "name": "list_tasks",
+      "description": "List the Tasks items you created, newest change first, with each item's version, state and answer.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          }
+        }
+      },
+      "throttle": [
+        120,
+        "agents/tasks",
+        "index"
+      ]
     }
   ]
 }

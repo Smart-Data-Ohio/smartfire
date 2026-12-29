@@ -21,14 +21,10 @@ import {
   approvalsEmptyText,
   beamedApprovalId,
   decisionAnnouncement,
+  decisionFailure,
 } from "./approval-format.ts";
 import { useLiveDecisionAnnouncements } from "./approval-live.ts";
 import "./agents.css";
-
-/** What a refused decision's toast says. */
-function failureTitle(decision: ApprovalDecision): string {
-  return decision === "approved" ? "Couldn't approve it" : "Couldn't deny it";
-}
 
 interface AgentApprovalsProps {
   readonly agentId: number;
@@ -73,8 +69,8 @@ export function AgentApprovals({ agentId, filter, onFilterChange }: AgentApprova
     announce(decisionAnnouncement(decision, approval.summary));
     actions.approvals.decide(approval.id, decision, note).catch((error: Error) => {
       live.forgetLocal(approval.id);
-      announce(`${failureTitle(decision)}: ${approval.summary}`);
-      toast({ title: failureTitle(decision), description: error.message, tone: "danger" });
+      announce(`${decisionFailure(decision)}: ${approval.summary}`);
+      toast({ title: decisionFailure(decision), description: error.message, tone: "danger" });
     });
   };
 

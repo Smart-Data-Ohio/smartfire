@@ -33,6 +33,7 @@ import { noRowTouches, type RowTouches } from "./row-touches.ts";
 import { emptySavedList, type SavedListSlice } from "./saved-list.ts";
 import { emptyScheduled, type ScheduledSlice } from "./scheduled.ts";
 import type { ServerClock } from "./server-clock.ts";
+import { emptyTasks, type TasksSlice } from "./tasks.ts";
 
 /**
  * The whole live store. Normalized: every entity lives once, by id; views hold ids. The sync
@@ -145,6 +146,8 @@ export interface State {
   readonly agents: AgentsSlice;
   /** Agents' approval requests and their per-agent lists (S4). */
   readonly approvals: ApprovalsSlice;
+  /** The viewer's Tasks: lists as last read, and the badge's counts. */
+  readonly tasks: TasksSlice;
   /** Agents' event ledgers: entries and per-agent lists (S4). */
   readonly ledger: LedgerSlice;
   /** Ballots, votes on their way and per-viewer card previews (see `cards.ts`). */
@@ -233,6 +236,7 @@ export const initialState: State = {
   conversationNames: {},
   agents: emptyAgents,
   approvals: emptyApprovals,
+  tasks: emptyTasks,
   ledger: emptyLedger,
   cards: emptyCards,
 };

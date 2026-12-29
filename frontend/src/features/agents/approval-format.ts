@@ -136,6 +136,11 @@ export function decisionAnnouncement(decision: "approved" | "denied", summary: s
   return `${decision === "approved" ? "Approved" : "Denied"}: ${summary}`;
 }
 
+/** What a refused decision's toast says. */
+export function decisionFailure(decision: "approved" | "denied"): string {
+  return decision === "approved" ? "Couldn't approve it" : "Couldn't deny it";
+}
+
 /**
  * The one pending request that gets the beam: the newest still open. Only one surface owns the
  * beam at a time, so the other pending cards get a still violet edge.

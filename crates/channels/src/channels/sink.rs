@@ -261,6 +261,13 @@ fn broadcast(
                 }
             })
         }
+        campfire_db::models::task_item::TaskChange::KIND => {
+            decode::<campfire_db::models::task_item::TaskChange>(request).map(|change| {
+                if let Some(app) = app {
+                    app.broadcasts.sync_tasks(change.owner_id);
+                }
+            })
+        }
         kind => Err(anyhow::anyhow!("no handler for the {kind} broadcast")),
     };
     if let Err(error) = result {

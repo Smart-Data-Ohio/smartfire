@@ -6,7 +6,7 @@ import type { MessageDTO } from "../../src/gen/MessageDTO.ts";
 import type { RoomDetail } from "../../src/gen/RoomDetail.ts";
 import type { SidebarRow } from "../../src/gen/SidebarRow.ts";
 import type { User } from "../../src/gen/User.ts";
-import type { MockResponse } from "../http.ts";
+import type { MockHeaders, MockResponse } from "../http.ts";
 import type { Json } from "../json.ts";
 import type { Mentionable } from "../markdown.ts";
 import type { Scheduler } from "../scheduler.ts";
@@ -50,6 +50,7 @@ export interface RouteRequest {
   readonly path: string;
   readonly query: URLSearchParams;
   readonly body: Json | undefined;
+  readonly headers?: MockHeaders | undefined;
 }
 
 /** Answers a matched request. */
@@ -74,6 +75,7 @@ export function dispatch(
   path: string,
   query: URLSearchParams,
   body: Json | undefined,
+  headers?: MockHeaders,
 ): (() => MockResponse | Promise<MockResponse>) | null {
   for (const candidate of routes) {
     if (candidate.method !== method) continue;
@@ -84,7 +86,7 @@ export function dispatch(
 
     const ids = match.slice(1).map(Number);
 
-    return () => candidate.handle({ ids, path, query, body });
+    return () => candidate.handle({ ids, path, query, body, headers });
   }
 
   return null;

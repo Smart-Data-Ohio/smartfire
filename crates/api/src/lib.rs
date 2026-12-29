@@ -58,6 +58,7 @@ pub mod soundboard;
 pub mod stage;
 pub mod stickers;
 pub mod sync;
+pub mod tasks;
 pub mod templates;
 #[cfg(feature = "test-support")]
 pub mod test_hooks;
@@ -97,6 +98,7 @@ pub fn install(app: &Arc<AppState>) {
 pub fn routes(app: &AppState) -> Router<Kit> {
     Router::new()
         .merge(oauth::routes(app.config.oauth_issuer().is_some()))
+        .merge(tasks::routes())
         .route(
             "/api/v1/public_pages/{page}",
             get(action(public_pages::show_json)),

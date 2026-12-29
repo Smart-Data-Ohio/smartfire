@@ -28,6 +28,7 @@ import {
   RoutePending,
 } from "./features/shell/route-pending.tsx";
 import { parseRunSearch } from "./features/slack/slack-format.ts";
+import { parseTasksSearch } from "./features/tasks/tasks-search.ts";
 import { isModuleResourceLoadError, loadForUpdate } from "./service-worker/update-required.ts";
 
 /** A path segment that must be a positive integer id; anything else is a 404. */
@@ -777,6 +778,16 @@ const guideRoute = createRoute({
   ),
 });
 
+/** `/app/tasks?tab=&sort=&direction=`: what agents ask the viewer, and what they may approve. */
+const tasksRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "tasks",
+  validateSearch: parseTasksSearch,
+  ...chunked(() =>
+    import("./features/tasks/tasks-page.tsx").then((module) => ({ default: module.TasksRoute })),
+  ),
+});
+
 /** `/app/saved?status=`: saved messages (Slack's "Later"). */
 const savedRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -982,6 +993,7 @@ const routeTree = rootRoute.addChildren([
     sudoNewRoute,
     oauthConsentRoute,
     activityRoute,
+    tasksRoute,
     guideRoute,
     savedRoute,
     scheduledRoute,

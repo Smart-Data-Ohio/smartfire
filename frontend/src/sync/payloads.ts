@@ -94,6 +94,7 @@ import type { StageStream } from "../gen/StageStream.ts";
 import type { StageStreamStopped } from "../gen/StageStreamStopped.ts";
 import type { StatusSettings } from "../gen/StatusSettings.ts";
 import type { SyncEvent } from "../gen/SyncEvent.ts";
+import type { TasksChanged } from "../gen/TasksChanged.ts";
 import type { Thread } from "../gen/Thread.ts";
 import type { ThreadGithubUpdated } from "../gen/ThreadGithubUpdated.ts";
 import type { ThreadIndicator } from "../gen/ThreadIndicator.ts";
@@ -887,6 +888,7 @@ export const payloads = {
     members: arrayOf(stageMember),
     live: nullOr(stageStream),
   }),
+  "tasks.changed": fieldsOf<TasksChanged>({ ownerId: isInt }),
   "thread.created": thread,
   "thread.github.updated": fieldsOf<ThreadGithubUpdated>({
     roomId: isInt,

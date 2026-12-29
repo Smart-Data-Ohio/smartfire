@@ -9,6 +9,7 @@ import type { MessagePage } from "../gen/MessagePage.ts";
 import type { RoomDetail } from "../gen/RoomDetail.ts";
 import type { Sidebar } from "../gen/Sidebar.ts";
 import type { SidebarRow } from "../gen/SidebarRow.ts";
+import type { TaskItem } from "../gen/TaskItem.ts";
 import type { User } from "../gen/User.ts";
 import { ApiClient, type ApiRequest } from "./client.ts";
 import type { Json } from "./json.ts";
@@ -191,6 +192,40 @@ export function roomDetailFixture(roomId: number, unread: RoomDetail["unread"] =
     memberPreviewIds: [7],
     users: [userFixture(7, "Ada Lovelace")],
     unread,
+  };
+}
+
+/** An open item of agent 9's with two options, answered in a direct message. */
+export function taskFixture(id: number, change: Partial<TaskItem> = {}): TaskItem {
+  return {
+    id,
+    agentUserId: 9,
+    title: `Task ${id}`,
+    description: null,
+    blocks: [],
+    sources: [],
+    options: [
+      { id: "low", label: "100 a minute" },
+      { id: "high", label: "300 a minute" },
+    ],
+    multiple: false,
+    destination: {
+      kind: "dm",
+      available: true,
+      roomId: null,
+      roomName: null,
+      threadId: null,
+      messageId: null,
+    },
+    state: "open",
+    closureReason: null,
+    answer: null,
+    version: 1,
+    unread: true,
+    createdAt: "2026-10-06T16:00:00.000Z",
+    updatedAt: "2026-10-06T16:00:00.000Z",
+    closedAt: null,
+    ...change,
   };
 }
 

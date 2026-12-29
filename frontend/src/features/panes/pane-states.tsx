@@ -4,7 +4,7 @@ import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon, type IconName } from "../../ui/icons/icon.tsx";
 import { Skeleton } from "../../ui/skeleton.tsx";
 
-/** A quiet empty state: a glyph in a soft tile, a title and one short sentence. */
+/** A quiet empty state: a glyph in a soft tile, a title and, where it helps, one short sentence. */
 export function PaneEmpty({
   icon,
   title,
@@ -13,7 +13,7 @@ export function PaneEmpty({
 }: {
   readonly icon: IconName;
   readonly title: string;
-  readonly text: string;
+  readonly text?: string;
   readonly children?: ReactNode;
 }) {
   return (
@@ -22,7 +22,7 @@ export function PaneEmpty({
         <Icon name={icon} size={20} />
       </span>
       <p className="pane-empty-title">{title}</p>
-      <p className="pane-empty-text">{text}</p>
+      {text === undefined ? null : <p className="pane-empty-text">{text}</p>}
       {children}
     </div>
   );

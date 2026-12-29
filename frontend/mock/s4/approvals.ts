@@ -134,6 +134,8 @@ export interface Approvals {
    * recorded as its item.
    */
   requestFromInbox(draft: ActivityDraft): ActivityItem;
+  /** The pending requests the viewer may decide, newest first (they show in Tasks too). */
+  pending(): AgentApproval[];
   /** Someone else decides (or the agent cancels): publishes `approval.updated`. */
   settle(approvalId: number, status: AgentApprovalStatus, deciderId: number | null): AgentApproval;
   start(): void;
@@ -604,6 +606,11 @@ export function createApprovals(
     ],
     seed,
     request,
+    pending: () =>
+      [...records.values()]
+        .filter((record) => effectiveStatus(record) === "pending" && decides(record))
+        .sort((left, right) => right.id - left.id)
+        .map(present),
     requestFromInbox: (draft) =>
       ask(AGENT_IDS.ember, "messages.post", draft.source.body, ROOM_IDS.engineering).item,
     settle,
