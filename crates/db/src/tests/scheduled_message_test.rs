@@ -2,7 +2,8 @@
 use super::channel_thread_test::{create_thread, frozen, post_reply, post_root};
 use super::*;
 use crate::{
-    ActivityItem, ChannelThread, Error, Message, NewScheduledMessage, Room, ScheduledMessage, User,
+    ActivityItem, ChannelThread, Error, Message, NewScheduledMessage, PostingMode, Room,
+    ScheduledMessage, User,
 };
 
 fn schedule(
@@ -619,6 +620,23 @@ fn dispatch_now_sends_immediately_and_reports_drops() {
     lose_access(&t);
     assert!(!send(&t, &stranded, true));
     assert!(reload(&t, &stranded).dropped());
+}
+
+#[test]
+fn dispatch_drops_a_message_the_channel_no_longer_takes() {
+    let t = frozen();
+    let row = schedule(&t, None, None, "Morning!", 60);
+    let room = row.room_id;
+    t.write(move |tx| Room::find(tx.conn(), room)?.update_posting_mode(tx, PostingMode::AgentOnly));
+    let before = count(&t);
+    assert!(!send(&t, &row, true));
+    let row = reload(&t, &row);
+    assert!(row.dropped());
+    assert_eq!(
+        row.drop_reason.as_deref(),
+        Some(PostingMode::AgentOnly.refusal())
+    );
+    assert_eq!(count(&t), before);
 }
 
 #[test]

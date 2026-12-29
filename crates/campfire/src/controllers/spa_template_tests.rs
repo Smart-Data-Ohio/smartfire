@@ -72,6 +72,8 @@ async fn spa_template_export_round_trip_order_settings_defaults_and_no_secrets()
     let mut b = a.sign_in(DAVID).await;
     let mut file = document();
     file["rooms"][0]["iconName"] = json!(":SMILE:");
+    // The other rooms leave it out, as older files do.
+    file["rooms"][1]["postingMode"] = json!("admin_only");
     let before = dump(&a).await;
     let planned = preview(&mut b, &file).await;
     assert_eq!(dump(&a).await, before, "preview must write nothing");
@@ -177,6 +179,12 @@ async fn spa_template_export_round_trip_order_settings_defaults_and_no_secrets()
                     assert_eq!(members.len(), 1);
                     assert_eq!(members[0].user_id, DAVID);
                 }
+                let posting = if room.name.as_deref() == Some("Template private") {
+                    campfire_db::PostingMode::AdminOnly
+                } else {
+                    campfire_db::PostingMode::Normal
+                };
+                assert_eq!(room.posting_mode, posting);
                 if room.stage() {
                     assert_eq!(members[0].stage_role, Some(campfire_db::StageRole::Host));
                 }
