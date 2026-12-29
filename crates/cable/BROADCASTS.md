@@ -1,8 +1,6 @@
 # Broadcast contract
 
-Every broadcast our Rails app makes, with the workstream that owns it and where the port stands.
-Later waves port a domain by making its rows `ported`, without changing the frames: action, target,
-stream and partial must stay exactly as listed here.
+This reference lists the former Rails broadcasts for retained features and the workstream that owned each one.
 
 ## Current JSON publication
 
@@ -23,15 +21,13 @@ The census below records the former Rails producers for provenance, not current 
 - **dead**: never called in our Ruby.
 
 Owners: WS7 cable; WS8 core messaging (rooms, memberships, messages, threads, pins, polls, quotes);
-WS11 agents; WS12 boards and activity; WS13 huddles, voice and stage; WS14 calendar, events, Drive,
+WS11 agents; WS12 activity; WS13 huddles, voice and stage; WS14 calendar, events, Drive,
 meeting status and OOO; WS15 GitHub, Fizzy, X, LinkedIn and link embeds. WS6 owns the views that
 the partials below need.
 
 ## The calls
 
-There are 115 call sites in `app/`, `lib/` and `config/`, found with a search over `broadcast_{append,prepend,replace,update,remove,before,after,refresh,action,render}(_later)?_to`,
-`Turbo::StreamsChannel.broadcast_*`, `ActionCable.server.broadcast`, `*Channel.broadcast_to` and a
-bare `broadcast_to`. The lead and independent review confirmed 115 primitive call sites at reference pin `fec615be`; the brief's 140 figure was incorrect. None use `_later`.
+The numbers below come from the original 115 call sites at `fec615be`. Retired features leave gaps in the numbering.
 
 Notation: `append [room, :messages] → [room, :messages] (messages/message)` means
 `broadcast_append_to room, :messages, target: [room, :messages], partial: "messages/message"`. A
@@ -100,21 +96,6 @@ Notation: `append [room, :messages] → [room, :messages] (messages/message)` me
 | 36 | `…:1012` | cable → `user_<id>_unreads` `{roomId}` | WS8 | waiting on its domain |
 | 37 | `…:1330` | cable → `user_<id>_unread_threads` `{threadId, roomId}` | WS8 | waiting on its domain |
 
-### Boards (`ChannelThread` on board rooms, `Rooms::BoardsController`)
-
-| # | Site | Call | Owner | State |
-|---|---|---|---|---|
-| 38 | `app/models/channel_thread.rb:895` | replace `[room, :messages]` → `board_column_row_dom_id` (rooms/boards/row, `dom_suffix: :board_column_row`) | WS12 | waiting on its domain |
-| 39 | `…:1002` | prepend `[room, :messages]` → `board_posts` (rooms/boards/row) | WS12 | waiting on its domain |
-| 40 | `…:1024` | remove `[room, :messages]` → `board_column_row_dom_id` | WS12 | waiting on its domain |
-| 41 | `…:1032` | replace `[room, :messages]` → `board_list_row_dom_id` (rooms/boards/row) | WS12 | waiting on its domain |
-| 42 | `…:1038` | prepend `[room, :messages]` → `board_column_<work_status>` (rooms/boards/row, column suffix) | WS12 | waiting on its domain |
-| 43 | `…:1044` | remove `[room, :messages]` → `board_list_row_dom_id` | WS12 | waiting on its domain |
-| 44 | `…:1045` | remove `[room, :messages]` → `board_column_row_dom_id` | WS12 | waiting on its domain |
-| 45 | `app/controllers/rooms/boards_controller.rb:71` | prepend `[user, :rooms]` → `board_rooms` (pre-rendered html per user) | WS12 | waiting on its domain |
-| 46 | `…:77` | replace `[user, :rooms]` → `[room, :list]` (html) | WS12 | waiting on its domain |
-| 47 | `…:80` | replace `[user, :rooms]` → `[room, :header]` (html) | WS12 | waiting on its domain |
-
 ### Rooms and the sidebar
 
 | # | Site | Call | Owner | State |
@@ -131,10 +112,9 @@ Notation: `append [room, :messages] → [room, :messages] (messages/message)` me
 | 57 | `app/controllers/rooms/involvements_controller.rb:39` | remove `[user, :rooms]` → `[room, :list]` (became invisible) | WS8 | ported (`involvement_change`) |
 | 58 | `…:42` | prepend `[user, :rooms]` → `stage_rooms` (users/sidebars/rooms/stage) | WS8/WS13 | API ready (logic ported; `Partials::sidebar_row` for stage rooms waits on the partial) |
 | 59 | `…:44` | prepend `[user, :rooms]` → `voice_rooms` (users/sidebars/rooms/voice) | WS8/WS13 | API ready, as #58 |
-| 60 | `…:46` | prepend `[user, :rooms]` → `board_rooms` (users/sidebars/rooms/board) | WS8/WS12 | API ready, as #58 |
 | 61 | `…:48` | prepend `[user, :rooms]` → `shared_rooms` (users/sidebars/rooms/shared) | WS8/WS6 | API ready (non-empty real partial delivered; fork membership/unread locals and markup remain partial) |
 | 62 | `…:59` | replace `[user, :rooms]` → `[room, :list]` (users/sidebars/rooms/direct), direct room's muted transition | WS8/WS6 | API ready (review fix supplies the non-empty real direct partial; complete fork row markup/muted class remains partial) |
-| 63 | `…:62` | replace `[user, :rooms]` → `[room, :list]` (`row_partial_for(room)`, `unread:`), muted transition | WS8/WS6 | API ready (shared row delivered but membership/unread locals remain partial; stage/voice/board partials absent) |
+| 63 | `…:62` | replace `[user, :rooms]` → `[room, :list]` (`row_partial_for(room)`, `unread:`), muted transition | WS8/WS6 | API ready (shared row delivered but membership/unread locals remain partial; stage/voice partials absent) |
 | 64 | `app/controllers/rooms_controller.rb:87` join | prepend `[Current.user, :rooms]` → `shared_rooms` (users/sidebars/rooms/shared, `unread: false`) | WS8 | waiting on its domain (the join action isn't ported) |
 | 65 | `app/controllers/rooms_controller.rb:214` destroy | remove `:rooms` → `[room, :list]` | WS8 | ported (`room_remove`) |
 | 66 | `app/controllers/rooms/reads_controller.rb:9` | cable → `user_<id>_reads` `{room_id}` | WS8 | API ready (`broadcasts::read_room`; the controller isn't ported) |
@@ -225,7 +205,6 @@ signature-only, and the `user_<id>_*` names belong to their channels.
 
 ## Source index
 
-Checked by `python3 reference-tools/cable/broadcast_contract.py --check` from the repository root.
 Every primitive has a full source location here; call arguments and partials are in the tables above.
 
 | Source | Owner | State |
@@ -258,9 +237,6 @@ Every primitive has a full source location here; call arguments and partials are
 | `app/controllers/messages_controller.rb:101` | WS15 | API ready |
 | `app/controllers/messages_controller.rb:102` | WS15 | API ready |
 | `app/controllers/messages_controller.rb:104` | WS14 | API ready |
-| `app/controllers/rooms/boards_controller.rb:71` | WS12 | waiting on its domain |
-| `app/controllers/rooms/boards_controller.rb:77` | WS12 | waiting on its domain |
-| `app/controllers/rooms/boards_controller.rb:80` | WS12 | waiting on its domain |
 | `app/controllers/rooms/call_moderation_controller.rb:109` | WS13 | waiting on its domain |
 | `app/controllers/rooms/call_moderation_controller.rb:121` | WS13 | waiting on its domain |
 | `app/controllers/rooms/closeds_controller.rb:77` | WS8 | ported |
@@ -270,7 +246,6 @@ Every primitive has a full source location here; call arguments and partials are
 | `app/controllers/rooms/involvements_controller.rb:39` | WS8 | ported |
 | `app/controllers/rooms/involvements_controller.rb:42` | WS8/WS13 | API ready |
 | `app/controllers/rooms/involvements_controller.rb:44` | WS8/WS13 | API ready |
-| `app/controllers/rooms/involvements_controller.rb:46` | WS8/WS12 | API ready |
 | `app/controllers/rooms/involvements_controller.rb:48` | WS8/WS6 | API ready |
 | `app/controllers/rooms/involvements_controller.rb:59` | WS8/WS6 | API ready |
 | `app/controllers/rooms/involvements_controller.rb:62` | WS8/WS6 | API ready |
@@ -296,16 +271,9 @@ Every primitive has a full source location here; call arguments and partials are
 | `app/models/agent.rb:304` | WS11 | waiting on its domain |
 | `app/models/calendar/meeting_dispatcher.rb:54` | WS14 | waiting on its domain |
 | `app/models/calendar/ooo_dispatcher.rb:66` | WS14 | waiting on its domain |
-| `app/models/channel_thread.rb:1002` | WS12 | waiting on its domain |
 | `app/models/channel_thread.rb:1012` | WS8 | waiting on its domain |
-| `app/models/channel_thread.rb:1024` | WS12 | waiting on its domain |
-| `app/models/channel_thread.rb:1032` | WS12 | waiting on its domain |
-| `app/models/channel_thread.rb:1038` | WS12 | waiting on its domain |
-| `app/models/channel_thread.rb:1044` | WS12 | waiting on its domain |
-| `app/models/channel_thread.rb:1045` | WS12 | waiting on its domain |
 | `app/models/channel_thread.rb:1330` | WS8 | waiting on its domain |
 | `app/models/channel_thread.rb:882` | WS8 | waiting on its domain |
-| `app/models/channel_thread.rb:895` | WS12 | waiting on its domain |
 | `app/models/event/channel_timeline.rb:24` | WS14 | waiting on its domain |
 | `app/models/fizzy/card.rb:32` | WS15 | waiting on its domain |
 | `app/models/github/pull_request.rb:116` | WS15 | waiting on its domain |

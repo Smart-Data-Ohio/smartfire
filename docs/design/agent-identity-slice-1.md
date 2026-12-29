@@ -2,6 +2,8 @@
 
 Status: proposal, September 15, 2026. Implements the first slice of [roadmap milestone 3](../../ROADMAP.md#3-ai-agents-as-first-class-participants). Open decisions are listed at the end; nothing here is approved scope until they are settled. Written against the Rails app, which has since been removed; its file paths, class names and test files are design history (see the git history before October 2026), and the Rust port at the repository root implements the shipped behavior.
 
+Migration `20261229013000` retired the `work_thread_events` table and the `manage_threads` capability described below.
+
 ## Assessment of the current bot model
 
 **What exists.** A bot is a `User` with `role: :bot` (`app/models/user/role.rb`), a single `bot_token` column, and a key of the form `"#{id}-#{token}"` (`app/models/user/bot.rb`) passed in the URL path (`config/routes.rb`). Authentication happens in `Authentication#bot_authentication` (`app/controllers/concerns/authentication.rb`); `deny_bots` blocks bots on every controller except those declaring `allow_bot_access` (`app/controllers/messages/by_bots_controller.rb`, `app/controllers/messages/boosts/by_bots_controller.rb`). Inbound events exist only as `Webhook#deliver` (`app/models/webhook.rb`) via `Bot::WebhookJob`, fired from `MessagesController#deliver_webhooks_to_bots`: only root-message mentions, or any message in a direct room. The HTTP response body becomes the reply, with a 7 second timeout that posts "Failed to respond…" as the bot.

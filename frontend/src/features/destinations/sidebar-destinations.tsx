@@ -33,11 +33,6 @@ function DestinationLink({ to, icon, label }: DestinationLinkProps) {
   );
 }
 
-/**
- * The server guide first, when the administrators have written one (Discord keeps it at the top
- * of the channel list); then Saved and Scheduled, as Slack keeps "Later" and "Scheduled", then
- * Work (every tracked thread) and the Agents directory.
- */
 export function SidebarDestinations() {
   const { welcome } = useWelcome();
   const guide = (welcome?.guide.length ?? 0) > 0;

@@ -1174,6 +1174,62 @@ async fn inbox_items_leave_with_their_source_and_only_their_owner_hears() {
 }
 
 #[tokio::test]
+async fn retired_board_budget_notices_are_inaccessible_and_do_not_count_as_unread() {
+    let a = app(true).await.expect("frozen seeds required");
+    let mut kevin = a.sign_in(KEVIN).await;
+    let (_, current) = agent_sources(&a, KEVIN).await;
+    let before: api::ActivityUnreadCount =
+        parse(&kevin.send(get("/api/v1/activity/unread_count")).await);
+    let notice = a
+        .db()
+        .write(move |tx| {
+            Ok(tx.conn().query_row(
+                "INSERT INTO agent_budget_notices (agent_id, cap, day, created_at, updated_at)
+                 SELECT agent_id, 'board_posts', day, created_at, updated_at
+                 FROM agent_budget_notices WHERE id=? RETURNING id",
+                [current],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    let id = item(
+        &a,
+        KEVIN,
+        ("AgentBudgetNotice", notice),
+        "agent_budget_exceeded",
+        5,
+    )
+    .await;
+    let count: api::ActivityUnreadCount =
+        parse(&kevin.send(get("/api/v1/activity/unread_count")).await);
+    assert_eq!(count.unread_count, before.unread_count);
+    let list: api::ActivityList = parse(&kevin.send(get("/api/v1/activity?type=agents")).await);
+    assert_eq!(list.unread_count, before.unread_count);
+    assert!(!list.items.iter().any(|item| item.id == id));
+    for (method, suffix, body) in [
+        (Method::PATCH, "", json!({"action":"read"})),
+        (Method::POST, "/open", json!({})),
+    ] {
+        let path = format!("/api/v1/activity/{id}{suffix}");
+        let reply = kevin.write(json_body(method, &path, &body)).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.text());
+    }
+    let unread: bool = a
+        .db()
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT read_at IS NULL FROM activity_items WHERE id=?",
+                [id],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert!(unread);
+}
+
+#[tokio::test]
 async fn agent_items_show_to_their_owner_and_admins_only() {
     let Some(a) = app(true).await else { return };
     // Kevin owns the agent; Jason is an administrator; JZ is neither.

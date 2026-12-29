@@ -492,7 +492,7 @@ The `approval_decided`, `github_action_completed`, and
 for the approval's room. A workspace-wide grant also covers that room.
 Polling retains its separate `read_messages` entry check described above.
 Acknowledgment and webhook delivery use the per-event authorization.
-Public workspace message, work, and slash-command event history survives
+Public workspace message and slash-command event history survives
 room archival while membership and the effective read grant remain.
 Private-thread history and personal-agent events still require a live room.
 Room-scoped actions require current room membership and thread access.

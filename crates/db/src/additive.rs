@@ -210,45 +210,68 @@ pub fn verify(before: &Path, after: &Path) -> Result<String, Error> {
                 .iter()
                 .any(|current| current[start..] == column[start..])
         });
-        let before_indexes = indexes(&before, table, shifted)?;
+        let mut retired_schema = shifted;
         let after_indexes = indexes(&after, table, shifted)?;
-        schema_matches &=
-            before_indexes
-                .iter()
-                .all(|(name, signature)| match after_indexes.get(name) {
-                    Some(current) => current == signature,
-                    None => retirements
-                        .iter()
-                        .any(|r| r.indexes.contains(&(table, name))),
-                });
-        let before_foreign_keys = foreign_keys(&before, table, &retirements)?;
-        let after_foreign_keys = foreign_keys(&after, table, &[])?;
-        schema_matches &= before_foreign_keys
-            .iter()
-            .all(|(key, count)| after_foreign_keys.get(key).copied().unwrap_or(0) >= *count);
-        let before_triggers = triggers(&before, table)?;
+        for (name, signature) in indexes(&before, table, shifted)? {
+            match after_indexes.get(&name) {
+                Some(current) => schema_matches &= *current == signature,
+                None if retirements
+                    .iter()
+                    .any(|r| r.indexes.contains(&(table, &name))) =>
+                {
+                    retired_schema = true;
+                }
+                None => schema_matches = false,
+            }
+        }
+        let after_foreign_keys = foreign_keys(&after, table)?;
+        for (key, count) in foreign_keys(&before, table)? {
+            if let Some(current) = after_foreign_keys.get(&key) {
+                schema_matches &= *current >= count;
+            } else if let [column] = key.as_slice()
+                && column.to.as_deref() == Some("id")
+                && retirements.iter().any(|r| {
+                    r.foreign_keys
+                        .contains(&(table, &column.from, &column.target))
+                })
+                && !after_foreign_keys
+                    .keys()
+                    .flatten()
+                    .any(|c| c.from == column.from)
+            {
+                retired_schema = true;
+            } else {
+                schema_matches = false;
+            }
+        }
         let after_triggers = triggers(&after, table)?;
-        schema_matches &=
-            before_triggers
-                .iter()
-                .all(|(name, sql)| match after_triggers.get(name) {
-                    Some(current)
-                        if drop_boards
-                            && matches!(
-                                (table.as_str(), name.as_str()),
-                                (
-                                    "agent_grants",
-                                    "personal_agent_grant_insert" | "personal_agent_grant_update"
-                                ) | ("agents", "personal_agent_kind_update")
-                            ) =>
-                    {
-                        *current == sql.replace(",'manage_threads'", "")
-                    }
-                    Some(current) => current == sql,
-                    None => retirements
-                        .iter()
-                        .any(|entry| entry.triggers.contains(&(table.as_str(), name.as_str()))),
-                });
+        for (name, sql) in triggers(&before, table)? {
+            let trigger = (table.as_str(), name.as_str());
+            match after_triggers.get(&name) {
+                Some(current)
+                    if drop_boards
+                        && matches!(
+                            trigger,
+                            (
+                                "agent_grants",
+                                "personal_agent_grant_insert" | "personal_agent_grant_update"
+                            ) | ("agents", "personal_agent_kind_update")
+                        ) =>
+                {
+                    let expected = sql.replace(",'manage_threads'", "");
+                    schema_matches &= *current == expected;
+                    retired_schema |= *current == expected && sql != expected;
+                }
+                Some(current) => schema_matches &= *current == sql,
+                None if retirements.iter().any(|r| r.triggers.contains(&trigger)) => {
+                    retired_schema = true;
+                }
+                None => schema_matches = false,
+            }
+        }
+        if retired_schema {
+            output.push_str(&format!("{table}: retired (schema)\n"));
+        }
         if !schema_matches {
             mismatch(
                 &mut output,
@@ -264,11 +287,19 @@ pub fn verify(before: &Path, after: &Path) -> Result<String, Error> {
                 _ => Err(Error::Input("invalid column metadata".into())),
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let converts_boards = drop_boards
+            && table == "rooms"
+            && names.contains(&"type")
+            && before.query_row(
+                "SELECT EXISTS(SELECT 1 FROM rooms WHERE type='Rooms::Board')",
+                [],
+                |row| row.get::<_, bool>(0),
+            )?;
         let select = |convert_boards: bool| {
             let projection = names
                 .iter()
                 .map(|&name| {
-                    if convert_boards && table == "rooms" && name == "type" {
+                    if convert_boards && name == "type" {
                         "CASE WHEN type = 'Rooms::Board' THEN 'Rooms::Closed' ELSE type END"
                             .to_owned()
                     } else {
@@ -279,9 +310,12 @@ pub fn verify(before: &Path, after: &Path) -> Result<String, Error> {
                 .join(", ");
             format!("SELECT {projection} FROM {}", quote(table))
         };
-        let old_rows = fingerprints(&before, &select(drop_boards))?;
+        let old_rows = fingerprints(&before, &select(converts_boards))?;
         let new_rows = fingerprints(&after, &select(false));
         let data_matches = new_rows.as_ref().is_ok_and(|new| old_rows == *new);
+        if converts_boards && data_matches {
+            output.push_str(&format!("{table}: retired (values)\n"));
+        }
         if !data_matches {
             mismatch(
                 &mut output,
@@ -371,39 +405,41 @@ fn indexes(
     Ok(signatures)
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct ForeignKeyColumn {
+    seq: i64,
+    target: String,
+    from: String,
+    to: Option<String>,
+    on_update: String,
+    on_delete: String,
+    match_type: String,
+}
+
 fn foreign_keys(
     conn: &Connection,
     table: &str,
-    retirements: &[&Retirement],
-) -> rusqlite::Result<BTreeMap<String, usize>> {
-    let mut groups: BTreeMap<i64, Vec<Vec<Value>>> = BTreeMap::new();
-    for row in rows(conn, &format!("PRAGMA foreign_key_list({})", quote(table)))? {
-        let Value::Integer(id) = row[0] else { continue };
-        groups.entry(id).or_default().push(row[1..].to_vec());
+) -> rusqlite::Result<BTreeMap<Vec<ForeignKeyColumn>, usize>> {
+    let mut groups: BTreeMap<i64, Vec<ForeignKeyColumn>> = BTreeMap::new();
+    let mut stmt = conn.prepare(&format!("PRAGMA foreign_key_list({})", quote(table)))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        groups
+            .entry(row.get("id")?)
+            .or_default()
+            .push(ForeignKeyColumn {
+                seq: row.get("seq")?,
+                target: row.get("table")?,
+                from: row.get("from")?,
+                to: row.get("to")?,
+                on_update: row.get("on_update")?,
+                on_delete: row.get("on_delete")?,
+                match_type: row.get("match")?,
+            });
     }
     let mut counts = BTreeMap::new();
-    for mut rows in groups.into_values() {
-        if let [row] = rows.as_slice()
-            && let [
-                _,
-                Value::Text(target),
-                Value::Text(from),
-                Value::Text(to),
-                ..,
-            ] = row.as_slice()
-            && to == "id"
-            && retirements
-                .iter()
-                .any(|r| r.foreign_keys.contains(&(table, from, target)))
-        {
-            continue;
-        }
-        rows.sort_by_key(|row| match row[0] {
-            Value::Integer(seq) => seq,
-            _ => 0,
-        });
-        // Debug includes typed Value variants and complete grouped constraints.
-        let key = format!("{rows:?}");
+    for mut key in groups.into_values() {
+        key.sort_by_key(|column| column.seq);
         *counts.entry(key).or_insert(0) += 1;
     }
     Ok(counts)
@@ -684,6 +720,123 @@ mod tests {
             panic!("accepted foreign key loss")
         };
         assert!(report.contains("rooms: preexisting schema changed"));
+    }
+
+    #[test]
+    fn retained_personal_agent_triggers_cannot_change_other_capabilities() {
+        let (_dir, before, after) = boards();
+        for (table, name) in [
+            ("agent_grants", "personal_agent_grant_insert"),
+            ("agents", "personal_agent_kind_update"),
+        ] {
+            let copy = after.with_extension("copy");
+            std::fs::copy(&after, &copy).unwrap();
+            let conn = Connection::open(&copy).unwrap();
+            let sql = triggers(&conn, table).unwrap()[name].replace(",'react'", "");
+            conn.execute_batch(&format!("DROP TRIGGER {name}; {sql}"))
+                .unwrap();
+            let Err(Error::Mismatch(report)) = verify(&before, &copy) else {
+                panic!("accepted a second capability change to {name}");
+            };
+            assert!(report.contains(&format!("{table}: preexisting schema changed")));
+        }
+    }
+
+    fn board_change(before_sql: &str, after_sql: &str) -> Result<String, Error> {
+        let dir = tempfile::tempdir()?;
+        let before = dir.path().join("before.sqlite3");
+        let after = dir.path().join("after.sqlite3");
+        for (path, sql) in [(&before, before_sql), (&after, after_sql)] {
+            let conn = Connection::open(path)?;
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations(version TEXT PRIMARY KEY);
+                 INSERT INTO schema_migrations VALUES ('20261228235000');",
+            )?;
+            conn.execute_batch(sql)?;
+        }
+        Connection::open(&after)?.execute(
+            "INSERT INTO schema_migrations VALUES (?)",
+            [BOARDS_AND_WORK],
+        )?;
+        verify(&before, &after)
+    }
+
+    #[test]
+    fn retained_work_owner_foreign_key_must_keep_its_delete_action() {
+        let original = "CREATE TABLE channel_threads(work_owner_id INTEGER REFERENCES users(id));";
+        let changed = "CREATE TABLE channel_threads(
+            work_owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL
+        );";
+        let Err(Error::Mismatch(report)) = board_change(original, changed) else {
+            panic!("accepted a changed ON DELETE action");
+        };
+        assert!(report.contains("channel_threads: preexisting schema changed"));
+        assert!(
+            !board_change(original, original)
+                .unwrap()
+                .contains(": retired")
+        );
+    }
+
+    #[test]
+    fn shifted_column_must_keep_type_nullability_and_default() {
+        let original =
+            "CREATE TABLE rooms(tags_required INTEGER, name TEXT NOT NULL DEFAULT 'abc');";
+        for definition in [
+            "BLOB NOT NULL DEFAULT 'abc'",
+            "TEXT DEFAULT 'abc'",
+            "TEXT NOT NULL DEFAULT 'xyz'",
+        ] {
+            let changed = format!("CREATE TABLE rooms(name {definition});");
+            let Err(Error::Mismatch(report)) = board_change(original, &changed) else {
+                panic!("accepted retained column change to {definition}");
+            };
+            assert!(report.contains("rooms: preexisting schema changed"));
+        }
+    }
+
+    #[test]
+    fn reports_retirements_even_when_no_table_is_dropped() {
+        for (original, changed) in [
+            (
+                "CREATE TABLE rooms(tags_required INTEGER, name TEXT);",
+                "CREATE TABLE rooms(name TEXT);",
+            ),
+            (
+                "CREATE TABLE agent_steps(channel_thread_id INTEGER);
+                 CREATE INDEX index_agent_steps_on_channel_thread_id ON agent_steps(channel_thread_id);",
+                "CREATE TABLE agent_steps(channel_thread_id INTEGER);",
+            ),
+            (
+                "CREATE TABLE channel_threads(work_owner_id INTEGER REFERENCES users(id));",
+                "CREATE TABLE channel_threads(work_owner_id INTEGER);",
+            ),
+            (
+                "CREATE TABLE channel_threads(id INTEGER);
+                 CREATE TRIGGER activity_revision_channel_threads_insert
+                 AFTER INSERT ON channel_threads BEGIN SELECT 1; END;",
+                "CREATE TABLE channel_threads(id INTEGER);",
+            ),
+            (
+                "CREATE TABLE agent_grants(id INTEGER);
+                 CREATE TRIGGER personal_agent_grant_insert BEFORE INSERT ON agent_grants
+                 BEGIN SELECT 'react','manage_threads'; END;",
+                "CREATE TABLE agent_grants(id INTEGER);
+                 CREATE TRIGGER personal_agent_grant_insert BEFORE INSERT ON agent_grants
+                 BEGIN SELECT 'react'; END;",
+            ),
+            (
+                "CREATE TABLE rooms(type TEXT); INSERT INTO rooms VALUES('Rooms::Board');",
+                "CREATE TABLE rooms(type TEXT); INSERT INTO rooms VALUES('Rooms::Closed');",
+            ),
+        ] {
+            let report = board_change(original, changed).unwrap();
+            assert!(report.contains(": retired"), "{original}\n{report}");
+            assert!(report.ends_with(
+                "MATCH: 1 preexisting tables preserved\nADDITIVE: 0 tables, 0 columns\n"
+            ));
+            assert!(!board_change(changed, changed).unwrap().contains(": retired"));
+        }
     }
 
     #[test]

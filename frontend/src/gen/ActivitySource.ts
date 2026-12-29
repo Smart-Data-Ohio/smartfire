@@ -44,8 +44,8 @@ creatorId: number | null, ignored?: boolean,
 title: string,
 /**
  * Plain text, at most 500 characters (497 and `...`): the message, or a sentence such as
- * "Ada started a huddle", "Status: Planned → In progress", "You asked to be reminded about
- * this message: …" or "Your scheduled message was not sent (…): …".
+ * "Ada started a huddle", "You asked to be reminded about this message: …" or
+ * "Your scheduled message was not sent (…): …".
  */
 body: string,
 /**

@@ -280,7 +280,7 @@ impl ActivityItem {
             if User::find_by_id(tx.conn(), user_id)?.is_none() {
                 errors.add("user", "must exist");
             }
-            // The eleven inbox source writers have known model tables. Arbitrary polymorphic
+            // The nine inbox source writers have known model tables. Arbitrary polymorphic
             // source construction belongs to the still-pending generic recorder port (WS12).
             let table = match source_type {
                 "Message" => Some("messages"),

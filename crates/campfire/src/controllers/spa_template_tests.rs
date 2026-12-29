@@ -30,6 +30,43 @@ async fn preview(
 }
 
 #[tokio::test]
+async fn spa_template_previews_and_imports_legacy_board_fields() {
+    let a = app().await.expect("frozen seeds required");
+    let mut b = a.sign_in(DAVID).await;
+    let mut file = json!({
+        "format":"smartfire-template", "version":1,
+        "rooms":[{"kind":"open","name":"General chat","announcement":false,"board":null}],
+        "categories":[{"name":"Projects","rooms":[{
+            "kind":"board","name":"Plans","announcement":false,
+            "board":{"tags":[],"tagsRequired":false,"defaultTag":null}
+        }]}]
+    });
+    let planned = preview(&mut b, &file).await;
+    assert!(planned.errors.is_empty(), "{:?}", planned.errors);
+    let expected = planned.template.unwrap();
+    assert_eq!(expected.rooms[0].kind, api::TemplateRoomKind::Open);
+    assert_eq!(
+        expected.categories[0].rooms[0].kind,
+        api::TemplateRoomKind::Closed
+    );
+    let imported = write(
+        &mut b,
+        Method::POST,
+        "/api/v1/admin/templates/import",
+        json!({"contents":file.to_string(),"expected":expected}),
+    )
+    .await;
+    assert_eq!(imported.status, StatusCode::CREATED, "{}", imported.text());
+    let exported: api::WorkspaceTemplate =
+        parse(&b.send(get("/api/v1/admin/templates/export")).await);
+    assert!(exported.rooms.contains(&expected.rooms[0]));
+    assert!(exported.categories.contains(&expected.categories[0]));
+
+    file["categories"][0]["rooms"][0]["memberships"] = json!([]);
+    assert!(preview(&mut b, &file).await.template.is_none());
+}
+
+#[tokio::test]
 async fn spa_template_export_round_trip_order_settings_defaults_and_no_secrets() {
     let a = app().await.expect("frozen seeds required");
     let mut b = a.sign_in(DAVID).await;

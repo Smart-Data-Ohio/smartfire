@@ -1,5 +1,5 @@
 //! Whole-array Active Record lookups: missing candidates cannot add reader queries.
-use super::agent_http_tests::SECRET;
+use super::agent_http_tests::{AGENT, SECRET, setup};
 use super::agent_review_tests::readers;
 use super::presenters::test_support::{Req, TestApp};
 use campfire_kit::Method;
@@ -55,6 +55,36 @@ async fn measure(
     println!("WS11-api array lookup: {label}; missing={size}; SELECTs={count}");
     count
 }
+
+#[tokio::test]
+async fn id_args_update_step_skips_retired_steps_without_a_message() {
+    const BENDERS_MESSAGE: i64 = 935961918;
+    let app = setup().await;
+    let (retired, live) = app
+        .db()
+        .write(|tx| {
+            let step = |message_id: Option<i64>| {
+                tx.conn().query_row(
+                    "INSERT INTO agent_steps(agent_id, message_id, name, created_at, updated_at)
+                     VALUES (?, ?, 'Check', ?, ?) RETURNING id",
+                    rusqlite::params![AGENT, message_id, tx.now(), tx.now()],
+                    |row| row.get::<_, i64>(0),
+                )
+            };
+            Ok((step(None)?, step(Some(BENDERS_MESSAGE))?))
+        })
+        .await
+        .unwrap();
+    let args = json!({"step_id":[retired, live], "status":"done"});
+    let reply = app
+        .anonymous()
+        .send(request("/agents/mcp", Some(rpc("update_step", args))))
+        .await;
+    let step = &reply.json()["result"]["structuredContent"];
+    assert_eq!(step["id"], live, "{}", reply.text());
+    assert_eq!(step["status"], "done");
+}
+
 #[tokio::test]
 async fn ws11_array_candidate_select_counts_stay_flat() {
     let app = readers().await;
@@ -72,7 +102,7 @@ async fn ws11_array_candidate_select_counts_stay_flat() {
         let mut counts = vec![];
         for size in [5, 50] {
             let mut ids = (1..=size as i64).map(|n| json!(-n)).collect::<Vec<_>>();
-            ids.push(json!(if label.contains("thread") || label == "get_work" {
+            ids.push(json!(if label.contains("thread") {
                 1996000000
             } else if label == "before" {
                 1996002049

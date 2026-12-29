@@ -22,7 +22,6 @@ const ARCHIVE: i64 = 699448327;
 const SEEDED_APPROVAL: i64 = 1;
 /// A member in no room at all.
 const LOU: i64 = 773523958;
-/// Designers' thread.
 /// One of Bender's own messages, in All Talk.
 const BENDERS_MESSAGE: i64 = 935961918;
 
@@ -1489,6 +1488,10 @@ async fn the_ledger_pages_past_unknown_types_without_losing_timestamp_ties() {
         .await
         .unwrap();
     assert_eq!((expected.len(), unknown.len()), (110, 125));
+    // Known retired types must not consume any of the 50 slots in the first page.
+    for kind in ["work_assigned", "work_unassigned", "work_handed_off"] {
+        ledger_entry(&a, kind, Some(ARCHIVE), None, json!({}), 0).await;
+    }
     let mut david = a.sign_in(DAVID).await;
     let path = format!("/api/v1/agents/{AGENT}/events");
     let mut next = None;

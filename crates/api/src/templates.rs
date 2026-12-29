@@ -19,6 +19,7 @@ use campfire_db::{Connection, Room, RoomType, Tx};
 use campfire_kit::{Ctx, Error, Kit, Result, StatusCode, action, unparsed_action};
 use campfire_runtime::context::db_error;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use std::collections::BTreeSet;
 
 pub const FILE_LIMIT: usize = 1024 * 1024;
@@ -268,12 +269,34 @@ fn plan(conn: &Connection, contents: &str) -> campfire_db::Result<api::TemplateP
     }
 }
 
+// Earlier v1 exports included a board field on every room, even ordinary rooms.
+fn normalize_legacy_rooms(group: &mut Value) {
+    let Some(rooms) = group.get_mut("rooms").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for room in rooms.iter_mut().filter_map(Value::as_object_mut) {
+        room.remove("board");
+        if let Some(kind) = room.get_mut("kind")
+            && kind.as_str() == Some("board")
+        {
+            *kind = "closed".into();
+        }
+    }
+}
+
 fn parse_document(contents: &str) -> std::result::Result<api::WorkspaceTemplate, Vec<String>> {
     if contents.len() > FILE_LIMIT {
         return Err(vec!["Template files must be at most 1 MiB.".into()]);
     }
-    let mut document: api::WorkspaceTemplate =
-        serde_json::from_str(contents).map_err(|e| vec![format!("Invalid template JSON: {e}")])?;
+    let invalid = |e| vec![format!("Invalid template JSON: {e}")];
+    let mut raw: Value = serde_json::from_str(contents).map_err(invalid)?;
+    normalize_legacy_rooms(&mut raw);
+    if let Some(categories) = raw.get_mut("categories").and_then(Value::as_array_mut) {
+        for category in categories {
+            normalize_legacy_rooms(category);
+        }
+    }
+    let mut document: api::WorkspaceTemplate = serde_json::from_value(raw).map_err(invalid)?;
     if document.version != 1 {
         return Err(vec![format!(
             "Unsupported template version {}. Expected version 1.",

@@ -61,7 +61,7 @@ pub enum ActivityEventType {
     NewSignIn,
 }
 
-/// What an item points at: the eleven source tables `ActivityItem` validation knows
+/// What an item points at: the nine source tables `ActivityItem` validation knows
 /// (`crates/db/src/models/activity_item.rs`).
 ///
 /// The wire value is the snake_case form of `activity_items.source_type`, which stores the Rails
@@ -185,8 +185,8 @@ pub struct ActivitySource {
     /// `"Account security"`.
     pub title: String,
     /// Plain text, at most 500 characters (497 and `...`): the message, or a sentence such as
-    /// "Ada started a huddle", "Status: Planned → In progress", "You asked to be reminded about
-    /// this message: …" or "Your scheduled message was not sent (…): …".
+    /// "Ada started a huddle", "You asked to be reminded about this message: …" or
+    /// "Your scheduled message was not sent (…): …".
     pub body: String,
     /// The timestamp the row shows: the source's own creation time, not the item's.
     pub occurred_at: Timestamp,

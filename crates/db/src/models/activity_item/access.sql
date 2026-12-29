@@ -61,6 +61,7 @@ AND (activity_approval_agents.owner_id = activity_items.user_id
 OR users.role = 1))
 OR (activity_items.source_type = 'AgentBudgetNotice'
 AND activity_budget_notices.id IS NOT NULL
+AND activity_budget_notices.cap IN ('messages', 'external_actions')
 AND (activity_budget_agents.owner_id = activity_items.user_id
 OR users.role = 1))
 OR (activity_items.source_type = 'ScheduledMessage'

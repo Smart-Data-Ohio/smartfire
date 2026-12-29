@@ -89,7 +89,11 @@ pub fn history_page_for_viewer(
     query_all(
         conn,
         &format!(
-            "SELECT e.* FROM agent_events e LEFT JOIN messages m ON m.id=e.message_id WHERE e.agent_id=?1 AND (?2 IS NULL OR e.outcome=?2) AND (?3 IS NULL OR e.created_at<?3 OR (e.created_at=?3 AND e.id<?4)) AND ({agent_access}) AND ({viewer_access}) ORDER BY e.created_at DESC,e.id DESC LIMIT 51",
+            "SELECT e.* FROM agent_events e LEFT JOIN messages m ON m.id=e.message_id
+             WHERE e.agent_id=?1 AND (?2 IS NULL OR e.outcome=?2)
+             AND e.event_type NOT IN ('work_assigned','work_unassigned','work_handed_off')
+             AND (?3 IS NULL OR e.created_at<?3 OR (e.created_at=?3 AND e.id<?4))
+             AND ({agent_access}) AND ({viewer_access}) ORDER BY e.created_at DESC,e.id DESC LIMIT 51",
             agent_access = thread_readable_sql("e", "m", "?5"),
             viewer_access = thread_readable_sql("e", "m", "?6"),
         ),

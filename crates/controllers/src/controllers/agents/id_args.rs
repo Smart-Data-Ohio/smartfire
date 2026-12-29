@@ -116,7 +116,12 @@ pub(super) fn normalize(
             vec![super::ruby_i64(&args["room_id"])],
         )],
         "add_step" => vec![("message_id", "messages", "", vec![])],
-        "update_step" => vec![("step_id", "agent_steps", "AND agent_id=?", vec![agent_id])],
+        "update_step" => vec![(
+            "step_id",
+            "agent_steps",
+            "AND agent_id=? AND message_id IS NOT NULL",
+            vec![agent_id],
+        )],
         "request_approval" => vec![("room_id", "rooms", "AND deleted_at IS NULL", vec![])],
         "get_approval" | "cancel_approval" => vec![(
             "approval_id",
