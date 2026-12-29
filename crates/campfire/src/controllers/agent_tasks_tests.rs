@@ -440,14 +440,15 @@ async fn rest_and_mcp_share_one_contract_and_its_bounds() {
     status(&unreadable, 422, "a body that isn't JSON");
 
     let largest = json!({
-        "key": "largest",
         "title": "x".repeat(200),
         "description": "é".repeat(8_000),
         "blocks": [text(8_000)],
         "options": options(20),
         "multiple": true,
     });
-    let (failed, made) = tool(&a, bot, "put_task", largest.clone()).await;
+    let mut arguments = largest.clone();
+    arguments["key"] = json!("largest");
+    let (failed, made) = tool(&a, bot, "put_task", arguments).await;
     assert!(!failed, "{made}");
     assert_eq!(made["version"], 1);
 
