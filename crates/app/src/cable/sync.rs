@@ -988,28 +988,35 @@ pub fn events_changed(server: &Cable, change: campfire_db::models::calendar_even
     );
 }
 
-/// `room_doc.updated` on the room's topic, rendered afresh after commit.
+/// `room_doc.updated` on the room's topic, rendered afresh after commit under the room's
+/// publication lock so rapid saves cannot publish out of version order.
 pub fn room_doc_later(server: &Cable, slot: &RendererSlot, room_id: i64) {
     let Some(renderer) = slot.get(server) else {
         return;
     };
     let (server, slot) = (server.downgrade(), slot.clone());
-    renderer.defer(Box::new(move |conn| {
+    renderer.defer_unread(Box::new(move |reader| {
         let Some(server) = server.upgrade() else {
             return;
         };
         let Some(renderer) = slot.get(&server) else {
             return;
         };
-        match renderer.room_doc(conn, room_id) {
-            Ok(Some(updated)) => send(
+        let lock = slot.room_lock(room_id);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut fetched = None;
+        reader.read(&mut |conn| {
+            fetched = Some(renderer.room_doc(conn, room_id));
+        });
+        match fetched {
+            Some(Ok(Some(updated))) => send(
                 &server,
                 Audience::Topic(room_topic(room_id)),
                 &SyncPayload::RoomDocUpdated(updated),
                 |publication| publication,
             ),
-            Ok(None) => {}
-            Err(error) => tracing::warn!(%error, room_id, "sync: room doc not read"),
+            Some(Ok(None)) | None => {}
+            Some(Err(error)) => tracing::warn!(%error, room_id, "sync: room doc not read"),
         }
     }));
 }

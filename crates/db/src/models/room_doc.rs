@@ -158,14 +158,14 @@ impl RoomDoc {
         }
 
         let current = Self::find(tx.conn(), room_id)?;
-        if current.version != base_version {
-            return Ok(UpdateOutcome::Conflict { current });
-        }
-        if current.body == body {
+        if base_version <= current.version && current.body == body {
             return Ok(UpdateOutcome::Saved {
                 doc: current,
                 changed: false,
             });
+        }
+        if current.version != base_version {
+            return Ok(UpdateOutcome::Conflict { current });
         }
 
         let next_version = current.version + 1;

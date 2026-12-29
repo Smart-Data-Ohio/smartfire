@@ -17,9 +17,9 @@ import { firstId, type Route, route, type S2Context } from "./context.ts";
 
 export const MAX_DOC_BYTES = 65_536;
 
-const DEFAULT_VERSIONS_LIMIT = 50;
+const DEFAULT_VERSIONS_LIMIT = 20;
 
-const MAX_VERSIONS_LIMIT = 100;
+const MAX_VERSIONS_LIMIT = 50;
 
 interface StoredVersion {
   readonly version: number;
@@ -186,15 +186,15 @@ export function createRoomDocs(ctx: S2Context): MockRoomDocs {
 
     const stored = getOrInit(roomId);
 
+    if (baseVersion <= stored.version && stored.body === body) {
+      return toDto(roomId, stored, canEdit);
+    }
+
     if (stored.version !== baseVersion) {
       throw docConflict(
         `The doc was updated to version ${stored.version}.`,
         toDto(roomId, stored, canEdit),
       );
-    }
-
-    if (stored.body === body) {
-      return toDto(roomId, stored, canEdit);
     }
 
     const nextVersion = stored.version + 1;

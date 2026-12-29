@@ -41,10 +41,10 @@ Agent endpoints throttle per credential per minute, so one busy
 credential cannot starve others sharing the agent:
 
 - event polling and acks: 120/minute each
-- approval reads, context reads, Task reads, and Fizzy board and card reads:
-  120/minute each
-- posting messages, writing Tasks, requesting approvals, cancelling approvals, opening
-  DMs, pull-request actions, and Fizzy card actions:
+- approval reads, context reads, Task reads, Channel doc reads and history, and
+  Fizzy board and card reads: 120/minute each
+- posting messages, writing Tasks, writing Channel docs, requesting approvals,
+  cancelling approvals, opening DMs, pull-request actions, and Fizzy card actions:
   60/minute each
 - the whole MCP endpoint: 600/minute per credential across all methods,
   on top of the per-tool buckets its tools share with the endpoints

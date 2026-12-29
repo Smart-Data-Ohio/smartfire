@@ -93,9 +93,14 @@ async fn app() -> TestApp {
     setup().await.without_job_runner().await
 }
 
-async fn agent_req(a: &TestApp, bot: Bot, method: Method, path: &str, body: Option<Value>) -> Reply {
-    let mut req = Req::new(method, path)
-        .header("authorization", &format!("Bearer {}", bot.secret));
+async fn agent_req(
+    a: &TestApp,
+    bot: Bot,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> Reply {
+    let mut req = Req::new(method, path).header("authorization", &format!("Bearer {}", bot.secret));
     if let Some(body) = body {
         req = req.json_body(&body);
     }
@@ -125,7 +130,9 @@ async fn spa_get(browser: &mut Browser<'_>, path: &str) -> Reply {
 }
 
 async fn spa_put(browser: &mut Browser<'_>, path: &str, body: Value) -> Reply {
-    browser.write(Req::new(Method::PUT, path).json_body(&body)).await
+    browser
+        .write(Req::new(Method::PUT, path).json_body(&body))
+        .await
 }
 
 struct RoomSync {
@@ -162,8 +169,7 @@ impl RoomSync {
                 .expect("open socket")
                 .unwrap();
             if let WsMessage::Text(text) = msg {
-                return serde_json::from_str(&text)
-                    .unwrap_or_else(|err| panic!("{err}: {text}"));
+                return serde_json::from_str(&text).unwrap_or_else(|err| panic!("{err}: {text}"));
             }
         }
     }
@@ -225,20 +231,25 @@ async fn spa_read_write_sanitization_noop_conflict_and_history() {
     assert_eq!(noop.status.as_u16(), 200);
     assert_eq!(noop.json()["version"], 0);
 
-    // First real save renders sanitized Markdown (no <script> injection).
+    // First real save renders sanitized Markdown (no <script> injection, literal group mentions).
     let saved = spa_put(
         &mut david,
         &format!("/api/v1/rooms/{DESIGNERS}/doc"),
-        json!({"body": "# Plan\r\n<script>alert(1)</script>\r\n**Ship**", "baseVersion": 0}),
+        json!({"body": "# Plan\r\n<script>alert(1)</script>\r\n@here @channel @agents **Ship**", "baseVersion": 0}),
     )
     .await;
     assert_eq!(saved.status.as_u16(), 200, "{}", saved.text());
     let v1 = saved.json();
     assert_eq!(v1["version"], 1);
-    assert_eq!(v1["body"], "# Plan\n<script>alert(1)</script>\n**Ship**");
+    assert_eq!(
+        v1["body"],
+        "# Plan\n<script>alert(1)</script>\n@here @channel @agents **Ship**"
+    );
     let html = v1["bodyHtml"].as_str().unwrap();
     assert!(html.contains("<h1>Plan</h1>"), "{html}");
     assert!(html.contains("<strong>Ship</strong>"), "{html}");
+    assert!(html.contains("@here @channel @agents"), "{html}");
+    assert!(!html.contains("data-group-mention"), "{html}");
     assert!(!html.contains("<script"), "{html}");
     assert_eq!(v1["updatedBy"]["id"], DAVID);
 
@@ -246,7 +257,7 @@ async fn spa_read_write_sanitization_noop_conflict_and_history() {
     let repeat = spa_put(
         &mut jason,
         &format!("/api/v1/rooms/{DESIGNERS}/doc"),
-        json!({"body": "# Plan\n<script>alert(1)</script>\n**Ship**", "baseVersion": 1}),
+        json!({"body": "# Plan\n<script>alert(1)</script>\n@here @channel @agents **Ship**", "baseVersion": 1}),
     )
     .await;
     assert_eq!(repeat.status.as_u16(), 200);
@@ -265,7 +276,7 @@ async fn spa_read_write_sanitization_noop_conflict_and_history() {
     assert_eq!(err["error"]["doc"]["version"], 1);
     assert_eq!(
         err["error"]["doc"]["body"],
-        "# Plan\n<script>alert(1)</script>\n**Ship**"
+        "# Plan\n<script>alert(1)</script>\n@here @channel @agents **Ship**"
     );
 
     // Second save + history pagination.
@@ -349,7 +360,10 @@ async fn spa_permissions_open_preview_closed_room_and_posting_modes() {
         .read(move |conn| Membership::find_by_room_and_user(conn, open_room, KEVIN))
         .await
         .unwrap();
-    assert!(membership.is_none(), "reading an open room doc must not auto-join");
+    assert!(
+        membership.is_none(),
+        "reading an open room doc must not auto-join"
+    );
 
     // Unjoined open room PUT -> 403 Forbidden.
     let denied = spa_put(
@@ -575,15 +589,25 @@ async fn agent_rest_mcp_permissions_conflicts_and_posting_modes() {
         Some(json!({"body": "stale agent write", "base_version": 1})),
     )
     .await;
-    assert_eq!(conflict_rest.status.as_u16(), 409, "{}", conflict_rest.text());
+    assert_eq!(
+        conflict_rest.status.as_u16(),
+        409,
+        "{}",
+        conflict_rest.text()
+    );
     let body = conflict_rest.json();
     assert_eq!(body["error"], "doc_conflict");
     assert_eq!(body["doc"]["version"], 2);
     assert_eq!(body["doc"]["body"], "# Human Updated");
 
     // MCP read_channel_doc, conflict on update_channel_doc, clear with empty string, list versions.
-    let (is_err, read_doc) =
-        mcp_tool(&a, reader_writer, "read_channel_doc", json!({"room_id": DESIGNERS})).await;
+    let (is_err, read_doc) = mcp_tool(
+        &a,
+        reader_writer,
+        "read_channel_doc",
+        json!({"room_id": DESIGNERS}),
+    )
+    .await;
     assert!(!is_err, "{read_doc}");
     assert_eq!(read_doc["version"], 2);
     assert_eq!(read_doc["body"], "# Human Updated");
@@ -649,8 +673,13 @@ async fn agent_rest_mcp_permissions_conflicts_and_posting_modes() {
         .as_u16(),
         403
     );
-    let (is_err, paused_mcp) =
-        mcp_tool(&a, reader_writer, "read_channel_doc", json!({"room_id": DESIGNERS})).await;
+    let (is_err, paused_mcp) = mcp_tool(
+        &a,
+        reader_writer,
+        "read_channel_doc",
+        json!({"room_id": DESIGNERS}),
+    )
+    .await;
     assert!(is_err);
     assert_eq!(paused_mcp["error"], "agent_paused");
 
@@ -724,12 +753,8 @@ async fn broadcasts_room_doc_updated_to_room_subscribers_from_spa_and_agent() {
     let router = a.booted.router.clone();
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
-    let mut jason_tab = RoomSync::connect(
-        addr,
-        &jason.cookie_header(),
-        &[format!("room:{DESIGNERS}")],
-    )
-    .await;
+    let mut jason_tab =
+        RoomSync::connect(addr, &jason.cookie_header(), &[format!("room:{DESIGNERS}")]).await;
 
     // SPA PUT emits room_doc.updated.
     let r1 = spa_put(

@@ -31,7 +31,7 @@ interface RoomCase {
   readonly items: readonly RegExp[];
 }
 
-const PANES = [/^Members \(\d+\)$/, /^Threads$/, /^Pinned messages/, /^Files$/];
+const PANES = [/^Members \(\d+\)$/, /^Threads$/, /^Pinned messages/, /^Files$/, /^Doc$/];
 
 const REST = [/^Notifications$/, /^Events$/, /^Search$/];
 
@@ -47,6 +47,7 @@ const ROOMS: readonly RoomCase[] = [
       /^Threads$/,
       /^Pinned messages/,
       /^Files$/,
+      /^Doc$/,
       ...REST,
     ],
   },
@@ -163,7 +164,7 @@ test.describe("on a 360 px touch phone", () => {
   test("each ⋯ item in a DM opens its pane", async ({ page }) => {
     await openRoom(page, ROOM_IDS.dmMaya);
 
-    for (const heading of ["Pinned messages", "Files"]) {
+    for (const heading of ["Pinned messages", "Files", "Doc"]) {
       const menu = await openOverflow(page);
 
       await menu.getByRole("menuitem", { name: new RegExp(`^${heading}`) }).tap();

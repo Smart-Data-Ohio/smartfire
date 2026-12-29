@@ -8,10 +8,10 @@ use crate::{
     AgentStepsChanged, ApprovalUpdated, CustomStyles, EventsChanged, HuddleAfkMoved, HuddleNotice,
     HuddlePresence, HuddleRing, HuddleRoleChanged, HuddleSoundboardPlayed, MessageCards,
     MessageDTO, MessageReactions, MessageRemoved, PinState, PollBallot, PollUpdated, RoomCategory,
-    RoomCategoryRemoved, RoomDocUpdated, RoomFilesChanged, RoomRead, RoomUnread, SavedChanged, ScheduledMessage,
-    ScheduledMessageRemoved, SidebarRow, SidebarRowRemoved, StageState, StageStreamStopped,
-    TasksChanged, Thread, ThreadIndicatorChanged, ThreadRead, ThreadRemoved, ThreadUnread,
-    UserPresence,
+    RoomCategoryRemoved, RoomDocUpdated, RoomFilesChanged, RoomRead, RoomUnread, SavedChanged,
+    ScheduledMessage, ScheduledMessageRemoved, SidebarRow, SidebarRowRemoved, StageState,
+    StageStreamStopped, TasksChanged, Thread, ThreadIndicatorChanged, ThreadRead, ThreadRemoved,
+    ThreadUnread, UserPresence,
 };
 
 /// A frame the client sends.

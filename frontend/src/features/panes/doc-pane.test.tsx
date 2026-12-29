@@ -6,7 +6,7 @@ import type { RoomDocAuthor } from "../../gen/RoomDocAuthor.ts";
 import type { RoomDocUpdated } from "../../gen/RoomDocUpdated.ts";
 import type { RoomDocVersionList } from "../../gen/RoomDocVersionList.ts";
 import { actions } from "../../sync/runtime.ts";
-import { applyRoomDocUpdate, docByteLength, DocPane } from "./doc-pane.tsx";
+import { applyRoomDocUpdate, docByteLength, DocPane, mergeRoomDoc } from "./doc-pane.tsx";
 
 const ALICE: RoomDocAuthor = {
   id: 1,
@@ -309,5 +309,192 @@ describe("DocPane", () => {
     await expect(screen.findByText("No doc yet.")).resolves.toBeTruthy();
     expect(screen.queryByRole("button", { name: "Create doc" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+
+  it("cancels pending history load on Back + Edit and protects dirty drafts from Escape and accidental reload", async () => {
+    const watcher = createWatcher();
+
+    const v1 = makeDoc({
+      version: 1,
+      body: "v1 body",
+      bodyHtml: '<div class="markdown-body"><p>v1 body</p></div>',
+      updatedBy: ALICE,
+      updatedAt: "2026-12-29T16:00:00.000Z",
+    });
+
+    vi.spyOn(actions.roomDoc, "read").mockResolvedValue(v1);
+
+    const versionsDeferred = Promise.withResolvers<RoomDocVersionList>();
+
+    vi.spyOn(actions.roomDoc, "versions").mockReturnValue(versionsDeferred.promise);
+
+    const user = userEvent.setup();
+
+    render(<DocPane roomId={10} />);
+    await screen.findByText("v1 body");
+
+    // Start slow History load, then Back -> Edit before it resolves.
+    await user.click(screen.getByRole("button", { name: "History" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+
+    const editor = screen.getByRole("textbox", { name: "Channel doc" });
+
+    expect(document.activeElement).toBe(editor);
+    await user.type(editor, " + draft");
+
+    // Late history resolution must NOT yank back into history or discard draft.
+    versionsDeferred.resolve({
+      roomId: 10,
+      versions: [
+        {
+          version: 1,
+          body: "v1 body",
+          bodyHtml: '<div class="markdown-body"><p>v1 body</p></div>',
+          author: ALICE,
+          createdAt: "2026-12-29T16:00:00.000Z",
+        },
+      ],
+      hasMore: false,
+      nextBeforeVersion: null,
+    });
+    await Promise.resolve();
+    expect(textareaValue(editor)).toBe("v1 body + draft");
+
+    // Live update arrives; Reload asks confirmation while dirty before discarding.
+    watcher.emit({
+      roomId: 10,
+      version: 2,
+      body: "v2 remote",
+      bodyHtml: '<div class="markdown-body"><p>v2 remote</p></div>',
+      updatedBy: PRIYA,
+      updatedAt: "2026-12-29T16:01:00.000Z",
+    });
+    await screen.findByText("Updated to v2 by Priya");
+
+    // Escape even with focus on the Reload button is prevented and keeps the draft open.
+    const reloadButton = screen.getByRole("button", { name: "Reload" });
+
+    reloadButton.focus();
+    const esc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
+
+    window.dispatchEvent(esc);
+    expect(esc.defaultPrevented).toBe(true);
+    expect(textareaValue(editor)).toBe("v1 body + draft");
+
+    // First click on Reload opens confirmation without clobbering draft; Discard draft loads v2.
+    await user.click(reloadButton);
+    expect(textareaValue(editor)).toBe("v1 body + draft");
+    await user.click(screen.getByRole("button", { name: "Discard draft" }));
+    expect(textareaValue(editor)).toBe("v2 remote");
+  });
+
+  it("advances conflict banner, preview, and target baseVersion when v3 arrives over a v2 conflict", async () => {
+    const watcher = createWatcher();
+
+    const v1 = makeDoc({
+      version: 1,
+      body: "v1 initial",
+      bodyHtml: '<div class="markdown-body"><p>v1 initial</p></div>',
+      updatedBy: ALICE,
+      updatedAt: "2026-12-29T16:00:00.000Z",
+    });
+
+    const v2 = makeDoc({
+      version: 2,
+      body: "v2 body",
+      bodyHtml: '<div class="markdown-body"><p>v2 body</p></div>',
+      updatedBy: PRIYA,
+      updatedAt: "2026-12-29T16:01:00.000Z",
+    });
+
+    const v4 = makeDoc({
+      version: 4,
+      body: "final",
+      bodyHtml: '<div class="markdown-body"><p>final</p></div>',
+      updatedBy: ALICE,
+      updatedAt: "2026-12-29T16:03:00.000Z",
+    });
+
+    vi.spyOn(actions.roomDoc, "read").mockResolvedValue(v1);
+
+    const updateSpy = vi
+      .spyOn(actions.roomDoc, "update")
+      .mockResolvedValueOnce({ kind: "conflict", doc: v2, message: "conflict" })
+      .mockResolvedValueOnce({ kind: "saved", doc: v4 });
+
+    const user = userEvent.setup();
+
+    render(<DocPane roomId={10} />);
+    await screen.findByText("v1 initial");
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+
+    const editor = screen.getByRole("textbox", { name: "Channel doc" });
+
+    await user.clear(editor);
+    await user.type(editor, "local");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Save onto v2" });
+
+    // v3 arrives live while the v2 conflict banner is already open.
+    watcher.emit({
+      roomId: 10,
+      version: 3,
+      body: "v3 body",
+      bodyHtml: '<div class="markdown-body"><p>v3 body</p></div>',
+      updatedBy: PRIYA,
+      updatedAt: "2026-12-29T16:02:00.000Z",
+    });
+
+    await expect(screen.findByText("Updated to v3 by Priya")).resolves.toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "View latest" }));
+    expect(screen.getByText("v3 body")).toBeTruthy();
+
+    await user.clear(editor);
+    await user.type(editor, "final");
+    await user.click(screen.getByRole("button", { name: "Save onto v3" }));
+
+    expect(updateSpy).toHaveBeenNthCalledWith(2, 10, "final", 3);
+    await expect(screen.findByText("final")).resolves.toBeTruthy();
+  });
+
+  it("keeps newer versions across stale resync reads and initial-load live updates", async () => {
+    const v2 = makeDoc({ version: 2, body: "v2", canEdit: false });
+    const staleV1 = makeDoc({ version: 1, body: "v1", canEdit: true });
+    const merged = mergeRoomDoc(v2, staleV1);
+
+    expect(merged.version).toBe(2);
+    expect(merged.body).toBe("v2");
+    expect(merged.canEdit).toBe(true);
+
+    // Live update arriving before initial read resolves must not be lost.
+    const watcher = createWatcher();
+    const readDeferred = Promise.withResolvers<RoomDoc>();
+
+    vi.spyOn(actions.roomDoc, "read").mockReturnValue(readDeferred.promise);
+
+    render(<DocPane roomId={10} />);
+
+    watcher.emit({
+      roomId: 10,
+      version: 3,
+      body: "live v3",
+      bodyHtml: '<div class="markdown-body"><p>live v3</p></div>',
+      updatedBy: PRIYA,
+      updatedAt: "2026-12-29T16:02:00.000Z",
+    });
+
+    readDeferred.resolve(
+      makeDoc({
+        version: 2,
+        body: "stale v2",
+        bodyHtml: '<div class="markdown-body"><p>stale v2</p></div>',
+        updatedBy: ALICE,
+        updatedAt: "2026-12-29T16:01:00.000Z",
+      }),
+    );
+
+    await expect(screen.findByText("live v3")).resolves.toBeTruthy();
+    expect(screen.getByText("v3")).toBeTruthy();
   });
 });

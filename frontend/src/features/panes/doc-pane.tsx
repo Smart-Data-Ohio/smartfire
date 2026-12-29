@@ -30,7 +30,7 @@ import "./doc-pane.css";
 
 const BUDGET_WARN_RATIO = 0.8;
 
-const HISTORY_PAGE_LIMIT = 50;
+const HISTORY_PAGE_LIMIT = 20;
 
 const utf8Encoder = new TextEncoder();
 
@@ -43,13 +43,16 @@ type PaneMode =
   | { readonly kind: "view" }
   | {
       readonly kind: "edit";
+      readonly initialBody: string;
       readonly draft: string;
       readonly baseVersion: number;
+      readonly editSession: number;
       readonly saving: boolean;
       readonly error: string | null;
       readonly conflict: RoomDoc | null;
       readonly showConflictPreview: boolean;
       readonly liveUpdate: RoomDocUpdated | null;
+      readonly confirmReload: boolean;
     }
   | {
       readonly kind: "history";
@@ -83,6 +86,61 @@ export function applyRoomDocUpdate(current: RoomDoc, update: RoomDocUpdated): Ro
     updatedBy: update.updatedBy,
     updatedAt: update.updatedAt,
   };
+}
+
+/** Merges a server-fetched doc without rolling back a newer same-room version already held. */
+export function mergeRoomDoc(current: RoomDoc, fetched: RoomDoc): RoomDoc {
+  if (current.roomId !== fetched.roomId || fetched.version >= current.version) {
+    return fetched;
+  }
+
+  return {
+    ...current,
+    canEdit: fetched.canEdit,
+    maxBytes: fetched.maxBytes,
+  };
+}
+
+function advanceEditNotice(current: PaneMode, update: RoomDocUpdated): PaneMode {
+  if (current.kind !== "edit") {
+    return current;
+  }
+
+  const latestKnown = Math.max(
+    current.baseVersion,
+    current.conflict?.version ?? 0,
+    current.liveUpdate?.version ?? 0,
+  );
+
+  if (update.version <= latestKnown) {
+    return current;
+  }
+
+  if (current.conflict !== null) {
+    return {
+      ...current,
+      conflict: {
+        ...current.conflict,
+        body: update.body,
+        bodyHtml: update.bodyHtml,
+        version: update.version,
+        updatedBy: update.updatedBy,
+        updatedAt: update.updatedAt,
+      },
+      liveUpdate: null,
+      confirmReload: false,
+    };
+  }
+
+  return {
+    ...current,
+    liveUpdate: update,
+    confirmReload: false,
+  };
+}
+
+function isBlankDoc(body: string, bodyHtml: string): boolean {
+  return body.trim() === "" || bodyHtml === "";
 }
 
 function formatUpdateNotice(version: number, author: RoomDocAuthor | null): string {
@@ -121,8 +179,40 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
   const now = useNow();
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [mode, setMode] = useState<PaneMode>({ kind: "view" });
+  const activeRoomIdRef = useRef(roomId);
   const requestIdRef = useRef(0);
   const historyRequestIdRef = useRef(0);
+  const saveRequestIdRef = useRef(0);
+  const editSessionRef = useRef(0);
+  const pendingUpdateRef = useRef<RoomDocUpdated | null>(null);
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+
+  activeRoomIdRef.current = roomId;
+
+  const exitToView = useCallback(() => {
+    historyRequestIdRef.current += 1;
+    saveRequestIdRef.current += 1;
+    setMode({ kind: "view" });
+  }, []);
+
+  const enterEdit = useCallback((draft: string, baseVersion: number) => {
+    historyRequestIdRef.current += 1;
+    saveRequestIdRef.current += 1;
+    editSessionRef.current += 1;
+    setMode({
+      kind: "edit",
+      initialBody: draft,
+      draft,
+      baseVersion,
+      editSession: editSessionRef.current,
+      saving: false,
+      error: null,
+      conflict: null,
+      showConflictPreview: false,
+      liveUpdate: null,
+      confirmReload: false,
+    });
+  }, []);
 
   const loadDoc = useCallback(
     (quiet: boolean) => {
@@ -136,40 +226,35 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
 
       actions.roomDoc.read(roomId).then(
         (fetched) => {
-          if (requestIdRef.current !== reqId) {
+          if (requestIdRef.current !== reqId || activeRoomIdRef.current !== roomId) {
             return;
           }
 
-          setLoad({ status: "ready", doc: fetched });
-          setMode((current) => {
-            if (current.kind !== "edit") {
-              return current;
-            }
+          const pending = pendingUpdateRef.current;
 
-            const latestKnown = Math.max(
-              current.baseVersion,
-              current.conflict?.version ?? 0,
-              current.liveUpdate?.version ?? 0,
-            );
+          const reconciled =
+            pending !== null && pending.roomId === fetched.roomId
+              ? applyRoomDocUpdate(fetched, pending)
+              : fetched;
 
-            if (fetched.version <= latestKnown) {
-              return current;
-            }
+          setLoad((current) => ({
+            status: "ready",
+            doc: current.status === "ready" ? mergeRoomDoc(current.doc, reconciled) : reconciled,
+          }));
 
-            const update: RoomDocUpdated = {
-              roomId: fetched.roomId,
-              version: fetched.version,
-              body: fetched.body,
-              bodyHtml: fetched.bodyHtml,
-              updatedBy: fetched.updatedBy,
-              updatedAt: fetched.updatedAt,
-            };
-
-            return { ...current, liveUpdate: update };
-          });
+          setMode((current) =>
+            advanceEditNotice(current, {
+              roomId: reconciled.roomId,
+              version: reconciled.version,
+              body: reconciled.body,
+              bodyHtml: reconciled.bodyHtml,
+              updatedBy: reconciled.updatedBy,
+              updatedAt: reconciled.updatedAt,
+            }),
+          );
         },
         (error: Error) => {
-          if (requestIdRef.current !== reqId || quiet) {
+          if (requestIdRef.current !== reqId || activeRoomIdRef.current !== roomId || quiet) {
             return;
           }
 
@@ -180,8 +265,11 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
     [roomId],
   );
 
-  // Initial load and reset when room changes.
+  // Initial load and cancellation of any in-flight history/save calls when room changes.
   useEffect(() => {
+    historyRequestIdRef.current += 1;
+    saveRequestIdRef.current += 1;
+    pendingUpdateRef.current = null;
     setMode({ kind: "view" });
     loadDoc(false);
   }, [loadDoc]);
@@ -191,28 +279,22 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
     return actions.roomDoc.watch(
       roomId,
       (update) => {
+        if (update.roomId !== roomId) {
+          return;
+        }
+
+        const held = pendingUpdateRef.current;
+
+        if (held === null || held.roomId !== roomId || update.version > held.version) {
+          pendingUpdateRef.current = update;
+        }
+
         setLoad((current) =>
           current.status === "ready"
             ? { status: "ready", doc: applyRoomDocUpdate(current.doc, update) }
             : current,
         );
-        setMode((current) => {
-          if (current.kind !== "edit") {
-            return current;
-          }
-
-          const latestKnown = Math.max(
-            current.baseVersion,
-            current.conflict?.version ?? 0,
-            current.liveUpdate?.version ?? 0,
-          );
-
-          if (update.version <= latestKnown) {
-            return current;
-          }
-
-          return { ...current, liveUpdate: update };
-        });
+        setMode((current) => advanceEditNotice(current, update));
       },
       () => {
         loadDoc(true);
@@ -220,21 +302,55 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
     );
   }, [roomId, loadDoc]);
 
-  const enterEdit = (draft: string, baseVersion: number) => {
-    setMode({
-      kind: "edit",
-      draft,
-      baseVersion,
-      saving: false,
-      error: null,
-      conflict: null,
-      showConflictPreview: false,
-      liveUpdate: null,
-    });
-  };
+  // Focus the textarea whenever entering Edit (Edit, Create doc, Restore, Load latest).
+  const editSession = mode.kind === "edit" ? mode.editSession : null;
+
+  useEffect(() => {
+    if (editSession !== null) {
+      editorRef.current?.focus();
+    }
+  }, [editSession]);
+
+  // Capture Escape before RightPane so dirty drafts can't be discarded when focus leaves the
+  // textarea (e.g. on Save or View latest), and clean Edit / History step back to View.
+  const modeKind = mode.kind;
+  const editDirty = mode.kind === "edit" && mode.draft !== mode.initialBody;
+  const editSaving = mode.kind === "edit" && mode.saving;
+
+  useEffect(() => {
+    if (modeKind === "view") {
+      return;
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) {
+        return;
+      }
+
+      const target = event.target instanceof Element ? event.target : null;
+
+      if (
+        target?.closest('[role="menu"], dialog, [popover], [role="listbox"]') != null ||
+        document.querySelector("dialog[open]") !== null
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+
+      if (modeKind === "history" || (!editDirty && !editSaving)) {
+        exitToView();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [modeKind, editDirty, editSaving, exitToView]);
 
   const openHistory = () => {
     const reqId = historyRequestIdRef.current + 1;
+    const targetRoomId = roomId;
 
     historyRequestIdRef.current = reqId;
     setMode({
@@ -248,9 +364,9 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
       error: null,
     });
 
-    actions.roomDoc.versions(roomId, { limit: HISTORY_PAGE_LIMIT }).then(
+    actions.roomDoc.versions(targetRoomId, { limit: HISTORY_PAGE_LIMIT }).then(
       (page) => {
-        if (historyRequestIdRef.current !== reqId) {
+        if (historyRequestIdRef.current !== reqId || activeRoomIdRef.current !== targetRoomId) {
           return;
         }
 
@@ -266,7 +382,7 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
         });
       },
       (error: Error) => {
-        if (historyRequestIdRef.current !== reqId) {
+        if (historyRequestIdRef.current !== reqId || activeRoomIdRef.current !== targetRoomId) {
           return;
         }
 
@@ -295,15 +411,16 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
     }
 
     const reqId = historyRequestIdRef.current;
+    const targetRoomId = roomId;
     const beforeVersion = mode.nextBeforeVersion;
 
     setMode((current) =>
       current.kind === "history" ? { ...current, loadingMore: true, error: null } : current,
     );
 
-    actions.roomDoc.versions(roomId, { beforeVersion, limit: HISTORY_PAGE_LIMIT }).then(
+    actions.roomDoc.versions(targetRoomId, { beforeVersion, limit: HISTORY_PAGE_LIMIT }).then(
       (page) => {
-        if (historyRequestIdRef.current !== reqId) {
+        if (historyRequestIdRef.current !== reqId || activeRoomIdRef.current !== targetRoomId) {
           return;
         }
 
@@ -329,7 +446,7 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
         });
       },
       (error: Error) => {
-        if (historyRequestIdRef.current !== reqId) {
+        if (historyRequestIdRef.current !== reqId || activeRoomIdRef.current !== targetRoomId) {
           return;
         }
 
@@ -355,40 +472,82 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
 
     const targetBaseVersion = mode.conflict?.version ?? mode.baseVersion;
     const draft = mode.draft;
+    const targetRoomId = roomId;
+    const saveId = saveRequestIdRef.current + 1;
 
+    saveRequestIdRef.current = saveId;
     setMode((current) =>
-      current.kind === "edit" ? { ...current, saving: true, error: null } : current,
+      current.kind === "edit"
+        ? { ...current, saving: true, error: null, confirmReload: false }
+        : current,
     );
 
-    actions.roomDoc.update(roomId, draft, targetBaseVersion).then(
+    actions.roomDoc.update(targetRoomId, draft, targetBaseVersion).then(
       (outcome) => {
+        if (saveRequestIdRef.current !== saveId || activeRoomIdRef.current !== targetRoomId) {
+          return;
+        }
+
+        requestIdRef.current += 1;
+
+        const pending = pendingUpdateRef.current;
+
+        const reconciled =
+          pending !== null && pending.roomId === outcome.doc.roomId
+            ? applyRoomDocUpdate(outcome.doc, pending)
+            : outcome.doc;
+
+        setLoad((current) => ({
+          status: "ready",
+          doc: current.status === "ready" ? mergeRoomDoc(current.doc, reconciled) : reconciled,
+        }));
+
         if (outcome.kind === "saved") {
-          setLoad({ status: "ready", doc: outcome.doc });
           setMode({ kind: "view" });
 
           return;
         }
 
         // HTTP 409 conflict: preserve unsaved draft and surface latest server doc.
-        setLoad({ status: "ready", doc: outcome.doc });
         setMode((current) =>
           current.kind === "edit"
             ? {
                 ...current,
                 saving: false,
-                conflict: outcome.doc,
+                conflict: reconciled,
                 liveUpdate: null,
                 error: null,
+                confirmReload: false,
               }
             : current,
         );
       },
       (error: Error) => {
+        if (saveRequestIdRef.current !== saveId || activeRoomIdRef.current !== targetRoomId) {
+          return;
+        }
+
         setMode((current) =>
           current.kind === "edit" ? { ...current, saving: false, error: error.message } : current,
         );
       },
     );
+  };
+
+  const requestReload = (latest: { readonly body: string; readonly version: number }) => {
+    if (mode.kind !== "edit") {
+      return;
+    }
+
+    if (mode.draft !== mode.initialBody && !mode.confirmReload) {
+      setMode((current) =>
+        current.kind === "edit" ? { ...current, confirmReload: true } : current,
+      );
+
+      return;
+    }
+
+    enterEdit(latest.body, latest.version);
   };
 
   const onEditorKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -428,7 +587,7 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
         ) : null}
       </>
     ) : mode.kind === "history" ? (
-      <Button variant="ghost" size="sm" onClick={() => setMode({ kind: "view" })}>
+      <Button variant="ghost" size="sm" onClick={exitToView}>
         Back
       </Button>
     ) : undefined;
@@ -442,12 +601,7 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
           </span>
         ) : null}
         <div className="doc-pane-actions">
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={mode.saving}
-            onClick={() => setMode({ kind: "view" })}
-          >
+          <Button variant="ghost" size="sm" disabled={mode.saving} onClick={exitToView}>
             Cancel
           </Button>
           <Button
@@ -478,7 +632,7 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
           skeleton={<PaneListSkeleton rows={4} square={20} />}
         >
           {readyDoc === null ? null : mode.kind === "view" ? (
-            readyDoc.version === 0 && readyDoc.body === "" ? (
+            readyDoc.version === 0 && readyDoc.body.trim() === "" ? (
               <PaneEmpty icon="file-text" title="No doc yet.">
                 {readyDoc.canEdit ? (
                   <Button
@@ -493,7 +647,7 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
             ) : (
               <div className="doc-pane">
                 <DocMeta doc={readyDoc} now={now} />
-                {readyDoc.body === "" ? (
+                {isBlankDoc(readyDoc.body, readyDoc.bodyHtml) ? (
                   <p className="doc-history-empty-body">Empty doc.</p>
                 ) : (
                   <BodyHtml html={readyDoc.bodyHtml} className="doc-pane-body message-body" />
@@ -522,24 +676,55 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
                       >
                         {mode.showConflictPreview ? "Hide latest" : "View latest"}
                       </Button>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                          const latest = mode.liveUpdate ?? mode.conflict;
+                      {mode.confirmReload ? (
+                        <>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() =>
+                              setMode((current) =>
+                                current.kind === "edit"
+                                  ? { ...current, confirmReload: false }
+                                  : current,
+                              )
+                            }
+                          >
+                            Keep draft
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => {
+                              const latest = mode.conflict;
 
-                          if (latest === null) return;
+                              if (latest === null) return;
 
-                          enterEdit(latest.body, latest.version);
-                        }}
-                      >
-                        Load latest
-                      </Button>
+                              enterEdit(latest.body, latest.version);
+                            }}
+                          >
+                            Discard draft
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            const latest = mode.conflict;
+
+                            if (latest === null) return;
+
+                            requestReload(latest);
+                          }}
+                        >
+                          Load latest
+                        </Button>
+                      )}
                     </div>
                   </div>
                   {mode.showConflictPreview ? (
                     <div className="doc-pane-conflict-preview">
-                      {mode.conflict.body === "" ? (
+                      {isBlankDoc(mode.conflict.body, mode.conflict.bodyHtml) ? (
                         <p className="doc-history-empty-body">Empty doc.</p>
                       ) : (
                         <BodyHtml
@@ -556,25 +741,59 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
                     <span>
                       {formatUpdateNotice(mode.liveUpdate.version, mode.liveUpdate.updatedBy)}
                     </span>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => {
-                        const latest = mode.liveUpdate;
+                    <div className="doc-pane-banner-actions">
+                      {mode.confirmReload ? (
+                        <>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() =>
+                              setMode((current) =>
+                                current.kind === "edit"
+                                  ? { ...current, confirmReload: false }
+                                  : current,
+                              )
+                            }
+                          >
+                            Keep draft
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => {
+                              const latest = mode.liveUpdate;
 
-                        if (latest === null) return;
+                              if (latest === null) return;
 
-                        enterEdit(latest.body, latest.version);
-                      }}
-                    >
-                      Reload
-                    </Button>
+                              enterEdit(latest.body, latest.version);
+                            }}
+                          >
+                            Discard draft
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            const latest = mode.liveUpdate;
+
+                            if (latest === null) return;
+
+                            requestReload(latest);
+                          }}
+                        >
+                          Reload
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </div>
               ) : null}
 
               <div className="doc-pane-editor-wrap">
                 <textarea
+                  ref={editorRef}
                   className="doc-pane-editor"
                   aria-label="Channel doc"
                   data-pane-autofocus
@@ -585,7 +804,7 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
 
                     setMode((current) =>
                       current.kind === "edit"
-                        ? { ...current, draft: nextDraft, error: null }
+                        ? { ...current, draft: nextDraft, error: null, confirmReload: false }
                         : current,
                     );
                   }}
@@ -615,6 +834,7 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
                   <ul className="doc-history" aria-label="Doc versions">
                     {mode.versions.map((entry) => {
                       const expanded = mode.selectedVersion === entry.version;
+                      const historyHeadVersion = mode.versions[0]?.version ?? readyDoc.version;
 
                       return (
                         <li key={entry.version} className="doc-history-item">
@@ -650,7 +870,7 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
                           </button>
                           {expanded ? (
                             <div className="doc-history-preview">
-                              {entry.body === "" ? (
+                              {isBlankDoc(entry.body, entry.bodyHtml) ? (
                                 <p className="doc-history-empty-body">Empty doc.</p>
                               ) : (
                                 <BodyHtml
@@ -664,7 +884,7 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
                                     variant="secondary"
                                     size="sm"
                                     icon="rotate-ccw"
-                                    onClick={() => enterEdit(entry.body, readyDoc.version)}
+                                    onClick={() => enterEdit(entry.body, historyHeadVersion)}
                                   >
                                     Restore in editor
                                   </Button>

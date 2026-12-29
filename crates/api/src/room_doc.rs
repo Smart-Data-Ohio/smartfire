@@ -10,12 +10,14 @@ use axum::Router;
 use axum::routing::get;
 use campfire_api_types as api;
 use campfire_app::app::{AppCtx, AppState};
-use campfire_db::models::room_doc::{
-    DEFAULT_VERSIONS_LIMIT, MAX_BODY_BYTES, MAX_VERSIONS_LIMIT, UpdateOutcome,
-};
+use campfire_db::models::room_doc::{MAX_BODY_BYTES, UpdateOutcome};
 use campfire_db::{Connection, Membership, Role, Room, RoomDoc, RoomType, User};
 use campfire_kit::{Ctx, Error, Kit, Result, StatusCode, action, unparsed_action};
+use campfire_richtext::markdown::IconCatalog;
 use campfire_richtext::{MentionUser, markdown};
+
+const SPA_DEFAULT_VERSIONS_LIMIT: usize = 20;
+const SPA_MAX_VERSIONS_LIMIT: usize = 50;
 use campfire_runtime::concerns;
 use campfire_runtime::context::db_error;
 use campfire_runtime::presenters;
@@ -31,7 +33,10 @@ pub fn routes() -> Router<Kit> {
             "/api/v1/rooms/{room_id}/doc",
             get(action(show)).put(unparsed_action(update)),
         )
-        .route("/api/v1/rooms/{room_id}/doc/versions", get(action(versions)))
+        .route(
+            "/api/v1/rooms/{room_id}/doc/versions",
+            get(action(versions)),
+        )
 }
 
 endpoint!(
@@ -128,21 +133,29 @@ fn escape_html(text: &str) -> String {
     out
 }
 
-/// Renders channel doc Markdown safely without resolving mentions, leaking room membership,
-/// or joining users.
-pub(crate) fn render_markdown(conn: &Connection, source: &str) -> campfire_db::Result<String> {
+/// Renders channel doc Markdown safely without resolving mentions, activating group-mention
+/// chips, leaking room membership, or joining users.
+fn render_markdown_with_icons(source: &str, icons: &IconCatalog) -> String {
     if source.trim().is_empty() {
-        return Ok(String::new());
+        return String::new();
     }
-    let icons = campfire_app::icons::icons(conn).map_err(campfire_db::Error::Other)?;
     let no_mentions = |_: &str| -> Option<MentionUser> { None };
-    let html = match markdown::render_with_limit(source, MAX_BODY_BYTES, &no_mentions, &icons)
-        .and_then(|html| markdown::sanitize_presentation(&html, &icons, None))
+    let html = match markdown::render_with_limit(source, MAX_BODY_BYTES, &no_mentions, icons)
+        .map(|html| markdown::literal_group_mentions(&html))
+        .and_then(|html| markdown::sanitize_presentation(&html, icons, None))
     {
         Ok(html) => html,
         Err(_) => format!("<pre><code>{}</code></pre>", escape_html(source)),
     };
-    Ok(format!("<div class=\"markdown-body\">{html}</div>"))
+    format!("<div class=\"markdown-body\">{html}</div>")
+}
+
+pub(crate) fn render_markdown(conn: &Connection, source: &str) -> campfire_db::Result<String> {
+    if source.trim().is_empty() {
+        return Ok(String::new());
+    }
+    let icons = campfire_app::icons::shared_icons(conn).map_err(campfire_db::Error::Other)?;
+    Ok(render_markdown_with_icons(source, &icons))
 }
 
 fn doc_dto(
@@ -218,8 +231,8 @@ async fn show_doc(c: &mut Ctx) -> Result {
 enum SaveResponse {
     NotFound,
     Forbidden,
-    Saved(api::RoomDoc),
-    Conflict(api::RoomDoc),
+    Saved(RoomDoc),
+    Conflict(RoomDoc),
     Invalid(campfire_db::Errors),
 }
 
@@ -248,15 +261,8 @@ async fn update_doc(c: &mut Ctx) -> Result {
                 Access::Member => {}
             }
             match RoomDoc::update(tx, id, Some(viewer.id), &input.body, input.base_version)? {
-                UpdateOutcome::Saved { doc, .. } => {
-                    Ok(SaveResponse::Saved(doc_dto(tx.conn(), &secrets, doc, true)?))
-                }
-                UpdateOutcome::Conflict { current } => Ok(SaveResponse::Conflict(doc_dto(
-                    tx.conn(),
-                    &secrets,
-                    current,
-                    true,
-                )?)),
+                UpdateOutcome::Saved { doc, .. } => Ok(SaveResponse::Saved(doc)),
+                UpdateOutcome::Conflict { current } => Ok(SaveResponse::Conflict(current)),
                 UpdateOutcome::Invalid(errors) => Ok(SaveResponse::Invalid(errors)),
             }
         })
@@ -270,17 +276,34 @@ async fn update_doc(c: &mut Ctx) -> Result {
                 message: "Join this channel to edit its doc".into(),
             },
         )),
-        SaveResponse::Saved(doc) => c.json(StatusCode::OK, &doc),
-        SaveResponse::Conflict(doc) => Err(fail(
-            c,
-            api::ApiError::DocConflict {
-                message: format!("The doc was updated to version {}.", doc.version),
-                doc: Box::new(doc),
-            },
-        )),
-        SaveResponse::Invalid(errors) => {
-            Err(fail(c, record_invalid(&errors, &[("base_version", "baseVersion")])))
+        SaveResponse::Saved(doc) => {
+            let dto = c
+                .app()
+                .db
+                .read(move |conn| doc_dto(conn, &secrets, doc, true))
+                .await
+                .map_err(db_error)?;
+            c.json(StatusCode::OK, &dto)
         }
+        SaveResponse::Conflict(current) => {
+            let dto = c
+                .app()
+                .db
+                .read(move |conn| doc_dto(conn, &secrets, current, true))
+                .await
+                .map_err(db_error)?;
+            Err(fail(
+                c,
+                api::ApiError::DocConflict {
+                    message: format!("The doc was updated to version {}.", dto.version),
+                    doc: Box::new(dto),
+                },
+            ))
+        }
+        SaveResponse::Invalid(errors) => Err(fail(
+            c,
+            record_invalid(&errors, &[("base_version", "baseVersion")]),
+        )),
     }
 }
 
@@ -289,7 +312,10 @@ fn parse_positive_i64(c: &mut Ctx, key: &str, wire_field: &str) -> Result<Option
         None => Ok(None),
         Some(raw) => match raw.parse::<i64>() {
             Ok(value) if value > 0 => Ok(Some(value)),
-            _ => Err(fail(c, validation(wire_field, "must be a positive integer"))),
+            _ => Err(fail(
+                c,
+                validation(wire_field, "must be a positive integer"),
+            )),
         },
     }
 }
@@ -302,8 +328,8 @@ async fn index_versions(c: &mut Ctx) -> Result {
         None => parse_positive_i64(c, "before_version", "beforeVersion")?,
     };
     let limit = match parse_positive_i64(c, "limit", "limit")? {
-        None => DEFAULT_VERSIONS_LIMIT,
-        Some(raw) => (raw as usize).clamp(1, MAX_VERSIONS_LIMIT),
+        None => SPA_DEFAULT_VERSIONS_LIMIT,
+        Some(raw) => (raw as usize).clamp(1, SPA_MAX_VERSIONS_LIMIT),
     };
     let viewer = concerns::require_current_user(c)?.clone();
     let secrets = c.app().secrets.clone();
@@ -320,9 +346,11 @@ async fn index_versions(c: &mut Ctx) -> Result {
                 &secrets,
                 page.versions.iter().filter_map(|version| version.author_id),
             )?;
+            let icons =
+                campfire_app::icons::shared_icons(conn).map_err(campfire_db::Error::Other)?;
             let mut versions = Vec::with_capacity(page.versions.len());
             for row in page.versions {
-                let body_html = render_markdown(conn, &row.body)?;
+                let body_html = render_markdown_with_icons(&row.body, &icons);
                 let author = row.author_id.and_then(|uid| authors.get(&uid).cloned());
                 versions.push(api::RoomDocVersion {
                     version: row.version,

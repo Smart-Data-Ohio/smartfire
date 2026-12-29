@@ -55,8 +55,7 @@ pub async fn versions(c: &mut Ctx) -> Result {
     let room_id = id(c, "room_id");
     let before_version = field(c, "before_version");
     let limit = field(c, "limit");
-    let result =
-        versions_operation(c, identity.agent_id, room_id, before_version, limit).await?;
+    let result = versions_operation(c, identity.agent_id, room_id, before_version, limit).await?;
     render_result(c, result)
 }
 
@@ -109,7 +108,10 @@ fn authorize_agent_room(
     capability: &'static str,
 ) -> campfire_db::Result<std::result::Result<Agent, ServiceResult>> {
     let Some(agent) = Agent::find(conn, agent_id)? else {
-        return Ok(Err(ServiceResult::fail("Forbidden: agent is inactive", 403)));
+        return Ok(Err(ServiceResult::fail(
+            "Forbidden: agent is inactive",
+            403,
+        )));
     };
     if agent.paused() || !agent.active(conn)? {
         return Ok(Err(ServiceResult::fail(
@@ -161,17 +163,11 @@ fn parse_optional_positive_i64(
     }
 }
 
-pub(super) async fn show_operation(
-    c: &Ctx,
-    agent_id: i64,
-    room_id: i64,
-) -> Result<ServiceResult> {
+pub(super) async fn show_operation(c: &Ctx, agent_id: i64, room_id: i64) -> Result<ServiceResult> {
     c.app()
         .db
         .read(move |conn| {
-            if let Err(refusal) =
-                authorize_agent_room(conn, agent_id, room_id, "read_messages")?
-            {
+            if let Err(refusal) = authorize_agent_room(conn, agent_id, room_id, "read_messages")? {
                 return Ok(refusal);
             }
             let doc = RoomDoc::find(conn, room_id)?;
@@ -199,11 +195,10 @@ pub(super) async fn update_operation(
     c.app()
         .db
         .write(move |tx| {
-            let agent =
-                match authorize_agent_room(tx.conn(), agent_id, room_id, "post_messages")? {
-                    Ok(agent) => agent,
-                    Err(refusal) => return Ok(refusal),
-                };
+            let agent = match authorize_agent_room(tx.conn(), agent_id, room_id, "post_messages")? {
+                Ok(agent) => agent,
+                Err(refusal) => return Ok(refusal),
+            };
             match RoomDoc::update(tx, room_id, Some(agent.user_id), &body, base_version)? {
                 UpdateOutcome::Saved { doc, .. } => {
                     Ok(ServiceResult::ok(doc_payload(tx.conn(), &doc)?, 200))
@@ -239,11 +234,11 @@ pub(super) async fn versions_operation(
     before_version: Option<Value>,
     limit: Option<Value>,
 ) -> Result<ServiceResult> {
-    let before_version = match parse_optional_positive_i64(before_version.as_ref(), "before_version")
-    {
-        Ok(version) => version,
-        Err(message) => return Ok(ServiceResult::fail(message, 422)),
-    };
+    let before_version =
+        match parse_optional_positive_i64(before_version.as_ref(), "before_version") {
+            Ok(version) => version,
+            Err(message) => return Ok(ServiceResult::fail(message, 422)),
+        };
     let limit = match parse_optional_positive_i64(limit.as_ref(), "limit") {
         Ok(Some(raw)) => (raw as usize).clamp(1, MAX_VERSIONS_LIMIT),
         Ok(None) => DEFAULT_VERSIONS_LIMIT,
@@ -252,9 +247,7 @@ pub(super) async fn versions_operation(
     c.app()
         .db
         .read(move |conn| {
-            if let Err(refusal) =
-                authorize_agent_room(conn, agent_id, room_id, "read_messages")?
-            {
+            if let Err(refusal) = authorize_agent_room(conn, agent_id, room_id, "read_messages")? {
                 return Ok(refusal);
             }
             let page = RoomDoc::versions(conn, room_id, before_version, limit)?;

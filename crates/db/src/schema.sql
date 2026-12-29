@@ -1317,4 +1317,3 @@ CREATE TABLE room_doc_versions (
   created_at TEXT NOT NULL,
   UNIQUE (room_id, version)
 );
-CREATE INDEX index_room_doc_versions_on_room_id_and_version ON room_doc_versions (room_id, version DESC);

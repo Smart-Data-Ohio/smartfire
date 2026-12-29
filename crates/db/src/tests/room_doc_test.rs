@@ -36,9 +36,8 @@ fn saves_normalizes_and_records_append_only_versions() {
             .collect())
     });
 
-    let outcome = t.write(move |tx| {
-        RoomDoc::update(tx, room_id, Some(david), "# Notes\r\nLine 2\rLine 3", 0)
-    });
+    let outcome = t
+        .write(move |tx| RoomDoc::update(tx, room_id, Some(david), "# Notes\r\nLine 2\rLine 3", 0));
     let UpdateOutcome::Saved { doc, changed } = outcome else {
         panic!("expected Saved, got {outcome:?}");
     };
@@ -116,20 +115,32 @@ fn idempotent_noop_does_not_bump_version_or_broadcast() {
     assert_eq!(row_count, 0);
     assert!(t.events().is_empty());
 
-    // Save v1, then re-save equivalent text with CRLF.
+    // Save v1, then re-save equivalent text with CRLF (both current base_version and a
+    // lost-response retry with the previous base_version are idempotent no-ops).
     let _ = t.write(move |tx| RoomDoc::update(tx, room_id, Some(david), "a\nb", 0));
     let events_after_v1 = t.events().len();
-    let outcome = t.write(move |tx| RoomDoc::update(tx, room_id, Some(id("jason")), "a\r\nb", 1));
+    for base in [1, 0] {
+        let outcome =
+            t.write(move |tx| RoomDoc::update(tx, room_id, Some(id("jason")), "a\r\nb", base));
+        assert!(matches!(
+            outcome,
+            UpdateOutcome::Saved {
+                doc: RoomDoc {
+                    version: 1,
+                    updated_by_id: Some(u),
+                    ..
+                },
+                changed: false
+            } if u == david
+        ));
+    }
+    // A future base_version still conflicts even if the body matches.
+    let future = t.write(move |tx| RoomDoc::update(tx, room_id, Some(david), "a\nb", 5));
     assert!(matches!(
-        outcome,
-        UpdateOutcome::Saved {
-            doc: RoomDoc {
-                version: 1,
-                updated_by_id: Some(u),
-                ..
-            },
-            changed: false
-        } if u == david
+        future,
+        UpdateOutcome::Conflict {
+            current: RoomDoc { version: 1, .. }
+        }
     ));
     assert_eq!(t.events().len(), events_after_v1);
     let history = t.read(|conn| RoomDoc::versions(conn, room_id, None, 50));
@@ -203,7 +214,10 @@ fn paginates_history_newest_first() {
     for version in 0..5 {
         let body = format!("version {}", version + 1);
         let outcome = t.write(move |tx| RoomDoc::update(tx, room_id, Some(david), &body, version));
-        assert!(matches!(outcome, UpdateOutcome::Saved { changed: true, .. }));
+        assert!(matches!(
+            outcome,
+            UpdateOutcome::Saved { changed: true, .. }
+        ));
     }
 
     let page1 = t.read(|conn| RoomDoc::versions(conn, room_id, None, 2));
@@ -265,7 +279,8 @@ fn soft_deleted_room_rejects_reads_and_writes_and_fk_actions_work() {
             .execute("UPDATE rooms SET deleted_at = NULL WHERE id = ?", [room_id])?;
         let user = User::create_bot(tx, "temp-doc-bot", None)?;
         let _ = RoomDoc::update(tx, room_id, Some(user.id), "bot edit", 1)?;
-        tx.conn().execute("DELETE FROM users WHERE id = ?", [user.id])?;
+        tx.conn()
+            .execute("DELETE FROM users WHERE id = ?", [user.id])?;
         Ok(user.id)
     });
     assert!(temp_user > 0);
@@ -279,7 +294,8 @@ fn soft_deleted_room_rejects_reads_and_writes_and_fk_actions_work() {
     let fresh_room = t.write(move |tx| {
         let room = Room::create(tx, crate::RoomType::Closed, Some("Temp Doc Room"), david)?;
         let _ = RoomDoc::update(tx, room.id, Some(david), "ephemeral", 0)?;
-        tx.conn().execute("DELETE FROM rooms WHERE id = ?", [room.id])?;
+        tx.conn()
+            .execute("DELETE FROM rooms WHERE id = ?", [room.id])?;
         Ok(room.id)
     });
     let remaining: (i64, i64) = t.read(|conn| {
