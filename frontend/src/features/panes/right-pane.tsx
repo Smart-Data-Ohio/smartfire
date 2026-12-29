@@ -2,6 +2,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   Suspense,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -14,7 +15,12 @@ import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
 import { loadForUpdate } from "../../service-worker/update-required.ts";
 import { useStore } from "../../store/store.ts";
 import { usePendingVisible } from "../shell/route-pending.tsx";
-import { type PaneChrome, PaneChromeContext, PaneFrame } from "./pane-frame.tsx";
+import {
+  type PaneChrome,
+  PaneChromeContext,
+  type PaneEscapeHandler,
+  PaneFrame,
+} from "./pane-frame.tsx";
 import { PANE_TITLES, type RightPaneView, viewKey } from "./pane-selection.ts";
 import { PaneListSkeleton } from "./pane-states.tsx";
 import { useOpenPane, useOpenPaneFrom } from "./pane-store.ts";
@@ -349,6 +355,17 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
   useEffect(preloadPanes, []);
 
   const { closeTop } = navigation;
+  const escapeGuardRef = useRef<PaneEscapeHandler | null>(null);
+
+  const registerEscape = useCallback((handler: PaneEscapeHandler) => {
+    escapeGuardRef.current = handler;
+
+    return () => {
+      if (escapeGuardRef.current === handler) {
+        escapeGuardRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) {
@@ -360,7 +377,18 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
         return;
       }
 
+      const outcome = escapeGuardRef.current?.(event) ?? "pass";
+
+      if (outcome === "ignore") {
+        return;
+      }
+
       event.preventDefault();
+
+      if (outcome === "block" || outcome === "handled") {
+        return;
+      }
+
       closeTop();
     };
 
@@ -389,6 +417,7 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
     onClose: navigation.closeAll,
     phone,
     headingId,
+    registerEscape,
   };
 
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {

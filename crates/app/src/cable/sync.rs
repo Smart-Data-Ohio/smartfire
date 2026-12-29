@@ -1003,7 +1003,7 @@ pub fn room_doc_later(server: &Cable, slot: &RendererSlot, room_id: i64) {
             return;
         };
         let lock = slot.room_lock(room_id);
-        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = hold(&lock);
         let mut fetched = None;
         reader.read(&mut |conn| {
             fetched = Some(renderer.room_doc(conn, room_id));

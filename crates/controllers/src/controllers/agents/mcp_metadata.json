@@ -1099,7 +1099,7 @@
     },
     {
       "name": "update_channel_doc",
-      "description": "Replace a room's shared Markdown doc using optimistic locking (base_version). Silent write (no mention notifications or unread pings). Returns conflict with the latest doc if base_version is stale.",
+      "description": "Replace a room's shared Markdown doc using optimistic locking (base_version). Silent write (no mention notifications or unread pings). Returns conflict with the latest doc if base_version is stale, unless the body is unchanged.",
       "inputSchema": {
         "type": "object",
         "properties": {

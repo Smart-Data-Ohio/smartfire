@@ -5,6 +5,7 @@
 
 import {
   type KeyboardEvent as ReactKeyboardEvent,
+  use,
   useCallback,
   useEffect,
   useRef,
@@ -24,7 +25,7 @@ import { Tooltip } from "../../ui/tooltip.tsx";
 import { BodyHtml } from "../messages/body-html.tsx";
 import { timeAgo } from "../threads/thread-format.ts";
 import { useNow } from "../threads/use-now.ts";
-import { PaneFrame, RoomName } from "./pane-frame.tsx";
+import { PaneChromeContext, PaneFrame, RoomName } from "./pane-frame.tsx";
 import { PaneEmpty, PaneError, PaneListSkeleton } from "./pane-states.tsx";
 import "./doc-pane.css";
 
@@ -147,6 +148,39 @@ function formatUpdateNotice(version: number, author: RoomDocAuthor | null): stri
   return author === null ? `Updated to v${version}` : `Updated to v${version} by ${author.name}`;
 }
 
+function ReloadActions({
+  label,
+  confirming,
+  onRequest,
+  onKeep,
+  onDiscard,
+}: {
+  readonly label: string;
+  readonly confirming: boolean;
+  readonly onRequest: () => void;
+  readonly onKeep: () => void;
+  readonly onDiscard: () => void;
+}) {
+  if (confirming) {
+    return (
+      <>
+        <Button variant="ghost" size="sm" onClick={onKeep}>
+          Keep draft
+        </Button>
+        <Button variant="secondary" size="sm" onClick={onDiscard}>
+          Discard draft
+        </Button>
+      </>
+    );
+  }
+
+  return (
+    <Button variant="secondary" size="sm" onClick={onRequest}>
+      {label}
+    </Button>
+  );
+}
+
 function DocMeta({ doc, now }: { readonly doc: RoomDoc; readonly now: number }) {
   if (doc.version === 0) {
     return null;
@@ -177,6 +211,7 @@ function DocMeta({ doc, now }: { readonly doc: RoomDoc; readonly now: number }) 
 
 export function DocPane({ roomId }: { readonly roomId: number }) {
   const now = useNow();
+  const { registerEscape } = use(PaneChromeContext);
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [mode, setMode] = useState<PaneMode>({ kind: "view" });
   const activeRoomIdRef = useRef(roomId);
@@ -237,6 +272,21 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
               ? applyRoomDocUpdate(fetched, pending)
               : fetched;
 
+          if (
+            pending === null ||
+            pending.roomId !== roomId ||
+            reconciled.version > pending.version
+          ) {
+            pendingUpdateRef.current = {
+              roomId: reconciled.roomId,
+              version: reconciled.version,
+              body: reconciled.body,
+              bodyHtml: reconciled.bodyHtml,
+              updatedBy: reconciled.updatedBy,
+              updatedAt: reconciled.updatedAt,
+            };
+          }
+
           setLoad((current) => ({
             status: "ready",
             doc: current.status === "ready" ? mergeRoomDoc(current.doc, reconciled) : reconciled,
@@ -254,11 +304,15 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
           );
         },
         (error: Error) => {
-          if (requestIdRef.current !== reqId || activeRoomIdRef.current !== roomId || quiet) {
+          if (requestIdRef.current !== reqId || activeRoomIdRef.current !== roomId) {
             return;
           }
 
-          setLoad({ status: "error", message: error.message });
+          setLoad((current) =>
+            quiet && current.status === "ready"
+              ? current
+              : { status: "error", message: error.message },
+          );
         },
       );
     },
@@ -311,42 +365,43 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
     }
   }, [editSession]);
 
-  // Capture Escape before RightPane so dirty drafts can't be discarded when focus leaves the
-  // textarea (e.g. on Save or View latest), and clean Edit / History step back to View.
+  // Delegate unhandled Escape from RightPane so dirty/saving drafts can't be discarded when focus
+  // leaves the textarea, History and clean Edit step back to View when focus is in the pane, and
+  // Call View / outside controls keep their own Escape handling.
   const modeKind = mode.kind;
   const editDirty = mode.kind === "edit" && mode.draft !== mode.initialBody;
   const editSaving = mode.kind === "edit" && mode.saving;
 
   useEffect(() => {
-    if (modeKind === "view") {
+    if (modeKind === "view" || registerEscape === undefined) {
       return;
     }
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) {
-        return;
-      }
-
+    return registerEscape((event) => {
       const target = event.target instanceof Element ? event.target : null;
 
-      if (
-        target?.closest('[role="menu"], dialog, [popover], [role="listbox"]') != null ||
-        document.querySelector("dialog[open]") !== null
-      ) {
-        return;
+      if (target?.closest(".call-view, .app-main-dock") != null) {
+        return "ignore";
       }
 
-      event.preventDefault();
-
-      if (modeKind === "history" || (!editDirty && !editSaving)) {
-        exitToView();
+      if (editDirty || editSaving) {
+        return "block";
       }
-    };
 
-    window.addEventListener("keydown", onKeyDown, true);
+      const inPane =
+        target === null ||
+        target === document.body ||
+        target.closest("aside.right-pane, .pane-frame") !== null;
 
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [modeKind, editDirty, editSaving, exitToView]);
+      if (!inPane) {
+        return "pass";
+      }
+
+      exitToView();
+
+      return "handled";
+    });
+  }, [modeKind, editDirty, editSaving, exitToView, registerEscape]);
 
   const openHistory = () => {
     const reqId = historyRequestIdRef.current + 1;
@@ -488,8 +543,6 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
           return;
         }
 
-        requestIdRef.current += 1;
-
         const pending = pendingUpdateRef.current;
 
         const reconciled =
@@ -508,19 +561,29 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
           return;
         }
 
-        // HTTP 409 conflict: preserve unsaved draft and surface latest server doc.
-        setMode((current) =>
-          current.kind === "edit"
-            ? {
-                ...current,
-                saving: false,
-                conflict: reconciled,
-                liveUpdate: null,
-                error: null,
-                confirmReload: false,
-              }
-            : current,
-        );
+        // HTTP 409 conflict: preserve unsaved draft and surface latest server doc without rolling
+        // back a newer version already learned from live sync or resync.
+        setMode((current) => {
+          if (current.kind !== "edit") {
+            return current;
+          }
+
+          let latest =
+            current.conflict !== null ? mergeRoomDoc(current.conflict, reconciled) : reconciled;
+
+          if (current.liveUpdate !== null) {
+            latest = applyRoomDocUpdate(latest, current.liveUpdate);
+          }
+
+          return {
+            ...current,
+            saving: false,
+            conflict: latest,
+            liveUpdate: null,
+            error: null,
+            confirmReload: false,
+          };
+        });
       },
       (error: Error) => {
         if (saveRequestIdRef.current !== saveId || activeRoomIdRef.current !== targetRoomId) {
@@ -676,50 +739,27 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
                       >
                         {mode.showConflictPreview ? "Hide latest" : "View latest"}
                       </Button>
-                      {mode.confirmReload ? (
-                        <>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() =>
-                              setMode((current) =>
-                                current.kind === "edit"
-                                  ? { ...current, confirmReload: false }
-                                  : current,
-                              )
-                            }
-                          >
-                            Keep draft
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => {
-                              const latest = mode.conflict;
+                      <ReloadActions
+                        label="Load latest"
+                        confirming={mode.confirmReload}
+                        onRequest={() => {
+                          const latest = mode.conflict;
 
-                              if (latest === null) return;
+                          if (latest !== null) requestReload(latest);
+                        }}
+                        onKeep={() =>
+                          setMode((current) =>
+                            current.kind === "edit"
+                              ? { ...current, confirmReload: false }
+                              : current,
+                          )
+                        }
+                        onDiscard={() => {
+                          const latest = mode.conflict;
 
-                              enterEdit(latest.body, latest.version);
-                            }}
-                          >
-                            Discard draft
-                          </Button>
-                        </>
-                      ) : (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => {
-                            const latest = mode.conflict;
-
-                            if (latest === null) return;
-
-                            requestReload(latest);
-                          }}
-                        >
-                          Load latest
-                        </Button>
-                      )}
+                          if (latest !== null) enterEdit(latest.body, latest.version);
+                        }}
+                      />
                     </div>
                   </div>
                   {mode.showConflictPreview ? (
@@ -735,57 +775,34 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
                     </div>
                   ) : null}
                 </div>
-              ) : mode.liveUpdate !== null ? (
+              ) : !mode.saving && mode.liveUpdate !== null ? (
                 <div className="doc-pane-banner" role="status">
                   <div className="doc-pane-banner-row">
                     <span>
                       {formatUpdateNotice(mode.liveUpdate.version, mode.liveUpdate.updatedBy)}
                     </span>
                     <div className="doc-pane-banner-actions">
-                      {mode.confirmReload ? (
-                        <>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() =>
-                              setMode((current) =>
-                                current.kind === "edit"
-                                  ? { ...current, confirmReload: false }
-                                  : current,
-                              )
-                            }
-                          >
-                            Keep draft
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => {
-                              const latest = mode.liveUpdate;
+                      <ReloadActions
+                        label="Reload"
+                        confirming={mode.confirmReload}
+                        onRequest={() => {
+                          const latest = mode.liveUpdate;
 
-                              if (latest === null) return;
+                          if (latest !== null) requestReload(latest);
+                        }}
+                        onKeep={() =>
+                          setMode((current) =>
+                            current.kind === "edit"
+                              ? { ...current, confirmReload: false }
+                              : current,
+                          )
+                        }
+                        onDiscard={() => {
+                          const latest = mode.liveUpdate;
 
-                              enterEdit(latest.body, latest.version);
-                            }}
-                          >
-                            Discard draft
-                          </Button>
-                        </>
-                      ) : (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => {
-                            const latest = mode.liveUpdate;
-
-                            if (latest === null) return;
-
-                            requestReload(latest);
-                          }}
-                        >
-                          Reload
-                        </Button>
-                      )}
+                          if (latest !== null) enterEdit(latest.body, latest.version);
+                        }}
+                      />
                     </div>
                   </div>
                 </div>
@@ -832,69 +849,72 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
               ) : (
                 <>
                   <ul className="doc-history" aria-label="Doc versions">
-                    {mode.versions.map((entry) => {
-                      const expanded = mode.selectedVersion === entry.version;
+                    {(() => {
                       const historyHeadVersion = mode.versions[0]?.version ?? readyDoc.version;
 
-                      return (
-                        <li key={entry.version} className="doc-history-item">
-                          <button
-                            type="button"
-                            className="doc-history-trigger"
-                            aria-expanded={expanded}
-                            onClick={() =>
-                              setMode((current) =>
-                                current.kind === "history"
-                                  ? {
-                                      ...current,
-                                      selectedVersion: expanded ? null : entry.version,
-                                    }
-                                  : current,
-                              )
-                            }
-                          >
-                            <span className="doc-history-summary">
-                              <span className="doc-pane-version">v{entry.version}</span>
-                              {entry.author === null ? null : (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span>{entry.author.name}</span>
-                                </>
-                              )}
-                              <span aria-hidden="true">·</span>
-                              <time dateTime={entry.createdAt}>
-                                {timeAgo(entry.createdAt, now)}
-                              </time>
-                            </span>
-                            <Icon name={expanded ? "chevron-down" : "chevron-right"} size={14} />
-                          </button>
-                          {expanded ? (
-                            <div className="doc-history-preview">
-                              {isBlankDoc(entry.body, entry.bodyHtml) ? (
-                                <p className="doc-history-empty-body">Empty doc.</p>
-                              ) : (
-                                <BodyHtml
-                                  html={entry.bodyHtml}
-                                  className="doc-pane-body message-body"
-                                />
-                              )}
-                              {readyDoc.canEdit ? (
-                                <div>
-                                  <Button
-                                    variant="secondary"
-                                    size="sm"
-                                    icon="rotate-ccw"
-                                    onClick={() => enterEdit(entry.body, historyHeadVersion)}
-                                  >
-                                    Restore in editor
-                                  </Button>
-                                </div>
-                              ) : null}
-                            </div>
-                          ) : null}
-                        </li>
-                      );
-                    })}
+                      return mode.versions.map((entry) => {
+                        const expanded = mode.selectedVersion === entry.version;
+
+                        return (
+                          <li key={entry.version} className="doc-history-item">
+                            <button
+                              type="button"
+                              className="doc-history-trigger"
+                              aria-expanded={expanded}
+                              onClick={() =>
+                                setMode((current) =>
+                                  current.kind === "history"
+                                    ? {
+                                        ...current,
+                                        selectedVersion: expanded ? null : entry.version,
+                                      }
+                                    : current,
+                                )
+                              }
+                            >
+                              <span className="doc-history-summary">
+                                <span className="doc-pane-version">v{entry.version}</span>
+                                {entry.author === null ? null : (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{entry.author.name}</span>
+                                  </>
+                                )}
+                                <span aria-hidden="true">·</span>
+                                <time dateTime={entry.createdAt}>
+                                  {timeAgo(entry.createdAt, now)}
+                                </time>
+                              </span>
+                              <Icon name={expanded ? "chevron-down" : "chevron-right"} size={14} />
+                            </button>
+                            {expanded ? (
+                              <div className="doc-history-preview">
+                                {isBlankDoc(entry.body, entry.bodyHtml) ? (
+                                  <p className="doc-history-empty-body">Empty doc.</p>
+                                ) : (
+                                  <BodyHtml
+                                    html={entry.bodyHtml}
+                                    className="doc-pane-body message-body"
+                                  />
+                                )}
+                                {readyDoc.canEdit ? (
+                                  <div>
+                                    <Button
+                                      variant="secondary"
+                                      size="sm"
+                                      icon="rotate-ccw"
+                                      onClick={() => enterEdit(entry.body, historyHeadVersion)}
+                                    >
+                                      Restore in editor
+                                    </Button>
+                                  </div>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </li>
+                        );
+                      });
+                    })()}
                   </ul>
                   {mode.hasMore ? (
                     <div className="doc-history-more">

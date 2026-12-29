@@ -254,7 +254,8 @@ changes nothing, and a changed one needs `base_version`. A missing or old
 and update a room's shared Markdown doc. `update_channel_doc` requires `room_id`,
 `body`, and `base_version`. A stale `base_version` returns `isError: true` with
 `structuredContent.error` set to `doc_conflict` and `structuredContent.doc` set
-to the latest doc. See [Channel doc](agents.md#channel-doc).
+to the latest doc, unless the body is unchanged (an identical normalized body
+with `base_version <= current.version` is a no-op). See [Channel doc](agents.md#channel-doc).
 
 `tools/list` returns the everyday-chat tools for personal agents. It excludes
 approvals, Fizzy actions, and slash-command registration.

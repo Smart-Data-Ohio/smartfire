@@ -1,5 +1,6 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { type ReactNode, useCallback, useEffect, useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RoomDoc } from "../../gen/RoomDoc.ts";
 import type { RoomDocAuthor } from "../../gen/RoomDocAuthor.ts";
@@ -7,6 +8,7 @@ import type { RoomDocUpdated } from "../../gen/RoomDocUpdated.ts";
 import type { RoomDocVersionList } from "../../gen/RoomDocVersionList.ts";
 import { actions } from "../../sync/runtime.ts";
 import { applyRoomDocUpdate, docByteLength, DocPane, mergeRoomDoc } from "./doc-pane.tsx";
+import { type PaneChrome, PaneChromeContext, type PaneEscapeHandler } from "./pane-frame.tsx";
 
 const ALICE: RoomDocAuthor = {
   id: 1,
@@ -311,8 +313,67 @@ describe("DocPane", () => {
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   });
 
+  function PaneEscapeHarness({
+    onCloseTop,
+    children,
+  }: {
+    readonly onCloseTop: () => void;
+    readonly children: ReactNode;
+  }) {
+    const guardRef = useRef<PaneEscapeHandler | null>(null);
+
+    const registerEscape = useCallback((handler: PaneEscapeHandler) => {
+      guardRef.current = handler;
+
+      return () => {
+        if (guardRef.current === handler) {
+          guardRef.current = null;
+        }
+      };
+    }, []);
+
+    useEffect(() => {
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key !== "Escape" || event.defaultPrevented) {
+          return;
+        }
+
+        const outcome = guardRef.current?.(event) ?? "pass";
+
+        if (outcome === "ignore") {
+          return;
+        }
+
+        event.preventDefault();
+
+        if (outcome === "block" || outcome === "handled") {
+          return;
+        }
+
+        onCloseTop();
+      };
+
+      window.addEventListener("keydown", onKeyDown);
+
+      return () => window.removeEventListener("keydown", onKeyDown);
+    }, [onCloseTop]);
+
+    const chrome: PaneChrome = {
+      onBack: null,
+      backLabel: "Back",
+      onClose: onCloseTop,
+      phone: false,
+      headingId: "right-pane-heading",
+      registerEscape,
+    };
+
+    return <PaneChromeContext value={chrome}>{children}</PaneChromeContext>;
+  }
+
   it("cancels pending history load on Back + Edit and protects dirty drafts from Escape and accidental reload", async () => {
     const watcher = createWatcher();
+    const onCloseTop = vi.fn();
+    const onCallEscape = vi.fn();
 
     const v1 = makeDoc({
       version: 1,
@@ -330,7 +391,23 @@ describe("DocPane", () => {
 
     const user = userEvent.setup();
 
-    render(<DocPane roomId={10} />);
+    render(
+      <>
+        <div className="call-view">
+          <button
+            type="button"
+            onKeyDown={(e) => e.key === "Escape" && !e.defaultPrevented && onCallEscape()}
+          >
+            Call control
+          </button>
+        </div>
+        <aside className="right-pane">
+          <PaneEscapeHarness onCloseTop={onCloseTop}>
+            <DocPane roomId={10} />
+          </PaneEscapeHarness>
+        </aside>
+      </>,
+    );
     await screen.findByText("v1 body");
 
     // Start slow History load, then Back -> Edit before it resolves.
@@ -344,21 +421,23 @@ describe("DocPane", () => {
     await user.type(editor, " + draft");
 
     // Late history resolution must NOT yank back into history or discard draft.
-    versionsDeferred.resolve({
-      roomId: 10,
-      versions: [
-        {
-          version: 1,
-          body: "v1 body",
-          bodyHtml: '<div class="markdown-body"><p>v1 body</p></div>',
-          author: ALICE,
-          createdAt: "2026-12-29T16:00:00.000Z",
-        },
-      ],
-      hasMore: false,
-      nextBeforeVersion: null,
+    await act(async () => {
+      versionsDeferred.resolve({
+        roomId: 10,
+        versions: [
+          {
+            version: 1,
+            body: "v1 body",
+            bodyHtml: '<div class="markdown-body"><p>v1 body</p></div>',
+            author: ALICE,
+            createdAt: "2026-12-29T16:00:00.000Z",
+          },
+        ],
+        hasMore: false,
+        nextBeforeVersion: null,
+      });
+      await Promise.resolve();
     });
-    await Promise.resolve();
     expect(textareaValue(editor)).toBe("v1 body + draft");
 
     // Live update arrives; Reload asks confirmation while dirty before discarding.
@@ -372,14 +451,23 @@ describe("DocPane", () => {
     });
     await screen.findByText("Updated to v2 by Priya");
 
-    // Escape even with focus on the Reload button is prevented and keeps the draft open.
+    // Escape from a covering call view is NOT intercepted and does not close the pane.
+    const callControl = screen.getByRole("button", { name: "Call control" });
+
+    callControl.focus();
+    await user.keyboard("{Escape}");
+    expect(onCallEscape).toHaveBeenCalledTimes(1);
+    expect(onCloseTop).not.toHaveBeenCalled();
+
+    // Escape while focused on Reload inside the pane is blocked and keeps the dirty draft open.
     const reloadButton = screen.getByRole("button", { name: "Reload" });
 
     reloadButton.focus();
     const esc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
 
-    window.dispatchEvent(esc);
+    reloadButton.dispatchEvent(esc);
     expect(esc.defaultPrevented).toBe(true);
+    expect(onCloseTop).not.toHaveBeenCalled();
     expect(textareaValue(editor)).toBe("v1 body + draft");
 
     // First click on Reload opens confirmation without clobbering draft; Discard draft loads v2.
@@ -387,6 +475,12 @@ describe("DocPane", () => {
     expect(textareaValue(editor)).toBe("v1 body + draft");
     await user.click(screen.getByRole("button", { name: "Discard draft" }));
     expect(textareaValue(editor)).toBe("v2 remote");
+
+    // Clean Edit steps back to View on Escape inside the pane without closing the pane.
+    editor.focus();
+    await user.keyboard("{Escape}");
+    await expect(screen.findByText("v2 remote")).resolves.toBeTruthy();
+    expect(onCloseTop).not.toHaveBeenCalled();
   });
 
   it("advances conflict banner, preview, and target baseVersion when v3 arrives over a v2 conflict", async () => {

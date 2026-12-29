@@ -15,9 +15,6 @@ use campfire_db::{Connection, Membership, Role, Room, RoomDoc, RoomType, User};
 use campfire_kit::{Ctx, Error, Kit, Result, StatusCode, action, unparsed_action};
 use campfire_richtext::markdown::IconCatalog;
 use campfire_richtext::{MentionUser, markdown};
-
-const SPA_DEFAULT_VERSIONS_LIMIT: usize = 20;
-const SPA_MAX_VERSIONS_LIMIT: usize = 50;
 use campfire_runtime::concerns;
 use campfire_runtime::context::db_error;
 use campfire_runtime::presenters;
@@ -26,6 +23,9 @@ use rails_compat::Secrets;
 use crate::dto;
 use crate::endpoints::{before_actions, body};
 use crate::error::{fail, record_invalid, validation};
+
+const SPA_DEFAULT_VERSIONS_LIMIT: usize = 20;
+const SPA_MAX_VERSIONS_LIMIT: usize = 50;
 
 pub fn routes() -> Router<Kit> {
     Router::new()
