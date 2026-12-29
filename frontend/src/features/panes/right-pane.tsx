@@ -95,6 +95,31 @@ function escapeIsTaken(event: KeyboardEvent): boolean {
   );
 }
 
+/** Runs `RightPane`'s `Escape` dispatch so tests exercise the exact production gate. */
+export function dispatchPaneEscape(
+  event: KeyboardEvent,
+  guard: PaneEscapeHandler | null,
+  closeTop: () => void,
+): void {
+  if (event.key !== "Escape" || escapeIsTaken(event)) {
+    return;
+  }
+
+  const outcome = guard?.(event) ?? "pass";
+
+  if (outcome === "ignore") {
+    return;
+  }
+
+  event.preventDefault();
+
+  if (outcome === "block" || outcome === "handled") {
+    return;
+  }
+
+  closeTop();
+}
+
 // The panes load on demand: the first open fetches its chunk, and an idle moment after the right
 // pane first mounts fetches the rest.
 const loadThreadPane = () => loadForUpdate(() => import("../threads/thread-pane.tsx"));
@@ -373,23 +398,7 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || escapeIsTaken(event)) {
-        return;
-      }
-
-      const outcome = escapeGuardRef.current?.(event) ?? "pass";
-
-      if (outcome === "ignore") {
-        return;
-      }
-
-      event.preventDefault();
-
-      if (outcome === "block" || outcome === "handled") {
-        return;
-      }
-
-      closeTop();
+      dispatchPaneEscape(event, escapeGuardRef.current, closeTop);
     };
 
     window.addEventListener("keydown", onKeyDown);

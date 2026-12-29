@@ -9,6 +9,7 @@ import type { RoomDocVersionList } from "../../gen/RoomDocVersionList.ts";
 import { actions } from "../../sync/runtime.ts";
 import { applyRoomDocUpdate, docByteLength, DocPane, mergeRoomDoc } from "./doc-pane.tsx";
 import { type PaneChrome, PaneChromeContext, type PaneEscapeHandler } from "./pane-frame.tsx";
+import { dispatchPaneEscape } from "./right-pane.tsx";
 
 const ALICE: RoomDocAuthor = {
   id: 1,
@@ -334,23 +335,7 @@ describe("DocPane", () => {
 
     useEffect(() => {
       const onKeyDown = (event: KeyboardEvent) => {
-        if (event.key !== "Escape" || event.defaultPrevented) {
-          return;
-        }
-
-        const outcome = guardRef.current?.(event) ?? "pass";
-
-        if (outcome === "ignore") {
-          return;
-        }
-
-        event.preventDefault();
-
-        if (outcome === "block" || outcome === "handled") {
-          return;
-        }
-
-        onCloseTop();
+        dispatchPaneEscape(event, guardRef.current, onCloseTop);
       };
 
       window.addEventListener("keydown", onKeyDown);
@@ -373,7 +358,6 @@ describe("DocPane", () => {
   it("cancels pending history load on Back + Edit and protects dirty drafts from Escape and accidental reload", async () => {
     const watcher = createWatcher();
     const onCloseTop = vi.fn();
-    const onCallEscape = vi.fn();
 
     const v1 = makeDoc({
       version: 1,
@@ -394,12 +378,7 @@ describe("DocPane", () => {
     render(
       <>
         <div className="call-view">
-          <button
-            type="button"
-            onKeyDown={(e) => e.key === "Escape" && !e.defaultPrevented && onCallEscape()}
-          >
-            Call control
-          </button>
+          <button type="button">Call control</button>
         </div>
         <aside className="right-pane">
           <PaneEscapeHarness onCloseTop={onCloseTop}>
@@ -451,12 +430,19 @@ describe("DocPane", () => {
     });
     await screen.findByText("Updated to v2 by Priya");
 
-    // Escape from a covering call view is NOT intercepted and does not close the pane.
+    // Escape from a covering call view is ignored: not defaultPrevented and pane stays open.
     const callControl = screen.getByRole("button", { name: "Call control" });
 
     callControl.focus();
-    await user.keyboard("{Escape}");
-    expect(onCallEscape).toHaveBeenCalledTimes(1);
+
+    const callEsc = new KeyboardEvent("keydown", {
+      key: "Escape",
+      cancelable: true,
+      bubbles: true,
+    });
+
+    callControl.dispatchEvent(callEsc);
+    expect(callEsc.defaultPrevented).toBe(false);
     expect(onCloseTop).not.toHaveBeenCalled();
 
     // Escape while focused on Reload inside the pane is blocked and keeps the dirty draft open.
@@ -476,9 +462,10 @@ describe("DocPane", () => {
     await user.click(screen.getByRole("button", { name: "Discard draft" }));
     expect(textareaValue(editor)).toBe("v2 remote");
 
-    // Clean Edit steps back to View on Escape inside the pane without closing the pane.
-    editor.focus();
+    // Clean Edit on a non-empty doc exits to View on Escape from the focused textarea.
+    expect(document.activeElement).toBe(editor);
     await user.keyboard("{Escape}");
+    expect(screen.queryByRole("textbox", { name: "Channel doc" })).toBeNull();
     await expect(screen.findByText("v2 remote")).resolves.toBeTruthy();
     expect(onCloseTop).not.toHaveBeenCalled();
   });

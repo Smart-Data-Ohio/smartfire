@@ -617,11 +617,29 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
     if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
       event.preventDefault();
       saveEdit();
+
+      return;
+    }
+
+    if (
+      event.key === "Escape" &&
+      !event.defaultPrevented &&
+      !event.nativeEvent.isComposing &&
+      !editDirty &&
+      !editSaving &&
+      document.querySelector("dialog[open]") === null
+    ) {
+      event.preventDefault();
+      exitToView();
     }
   };
 
   const readyDoc = load.status === "ready" ? load.doc : null;
   const editBytes = mode.kind === "edit" ? docByteLength(mode.draft) : 0;
+
+  const historyHeadVersion =
+    mode.kind === "history" ? (mode.versions[0]?.version ?? readyDoc?.version ?? 0) : 0;
+
   const overLimit = readyDoc !== null && mode.kind === "edit" && editBytes > readyDoc.maxBytes;
 
   const showBudget =
@@ -849,72 +867,68 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
               ) : (
                 <>
                   <ul className="doc-history" aria-label="Doc versions">
-                    {(() => {
-                      const historyHeadVersion = mode.versions[0]?.version ?? readyDoc.version;
+                    {mode.versions.map((entry) => {
+                      const expanded = mode.selectedVersion === entry.version;
 
-                      return mode.versions.map((entry) => {
-                        const expanded = mode.selectedVersion === entry.version;
-
-                        return (
-                          <li key={entry.version} className="doc-history-item">
-                            <button
-                              type="button"
-                              className="doc-history-trigger"
-                              aria-expanded={expanded}
-                              onClick={() =>
-                                setMode((current) =>
-                                  current.kind === "history"
-                                    ? {
-                                        ...current,
-                                        selectedVersion: expanded ? null : entry.version,
-                                      }
-                                    : current,
-                                )
-                              }
-                            >
-                              <span className="doc-history-summary">
-                                <span className="doc-pane-version">v{entry.version}</span>
-                                {entry.author === null ? null : (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span>{entry.author.name}</span>
-                                  </>
-                                )}
-                                <span aria-hidden="true">·</span>
-                                <time dateTime={entry.createdAt}>
-                                  {timeAgo(entry.createdAt, now)}
-                                </time>
-                              </span>
-                              <Icon name={expanded ? "chevron-down" : "chevron-right"} size={14} />
-                            </button>
-                            {expanded ? (
-                              <div className="doc-history-preview">
-                                {isBlankDoc(entry.body, entry.bodyHtml) ? (
-                                  <p className="doc-history-empty-body">Empty doc.</p>
-                                ) : (
-                                  <BodyHtml
-                                    html={entry.bodyHtml}
-                                    className="doc-pane-body message-body"
-                                  />
-                                )}
-                                {readyDoc.canEdit ? (
-                                  <div>
-                                    <Button
-                                      variant="secondary"
-                                      size="sm"
-                                      icon="rotate-ccw"
-                                      onClick={() => enterEdit(entry.body, historyHeadVersion)}
-                                    >
-                                      Restore in editor
-                                    </Button>
-                                  </div>
-                                ) : null}
-                              </div>
-                            ) : null}
-                          </li>
-                        );
-                      });
-                    })()}
+                      return (
+                        <li key={entry.version} className="doc-history-item">
+                          <button
+                            type="button"
+                            className="doc-history-trigger"
+                            aria-expanded={expanded}
+                            onClick={() =>
+                              setMode((current) =>
+                                current.kind === "history"
+                                  ? {
+                                      ...current,
+                                      selectedVersion: expanded ? null : entry.version,
+                                    }
+                                  : current,
+                              )
+                            }
+                          >
+                            <span className="doc-history-summary">
+                              <span className="doc-pane-version">v{entry.version}</span>
+                              {entry.author === null ? null : (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{entry.author.name}</span>
+                                </>
+                              )}
+                              <span aria-hidden="true">·</span>
+                              <time dateTime={entry.createdAt}>
+                                {timeAgo(entry.createdAt, now)}
+                              </time>
+                            </span>
+                            <Icon name={expanded ? "chevron-down" : "chevron-right"} size={14} />
+                          </button>
+                          {expanded ? (
+                            <div className="doc-history-preview">
+                              {isBlankDoc(entry.body, entry.bodyHtml) ? (
+                                <p className="doc-history-empty-body">Empty doc.</p>
+                              ) : (
+                                <BodyHtml
+                                  html={entry.bodyHtml}
+                                  className="doc-pane-body message-body"
+                                />
+                              )}
+                              {readyDoc.canEdit ? (
+                                <div>
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    icon="rotate-ccw"
+                                    onClick={() => enterEdit(entry.body, historyHeadVersion)}
+                                  >
+                                    Restore in editor
+                                  </Button>
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </li>
+                      );
+                    })}
                   </ul>
                   {mode.hasMore ? (
                     <div className="doc-history-more">
