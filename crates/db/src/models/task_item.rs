@@ -224,7 +224,7 @@ pub enum Place {
     /// The DM with the agent's user, if one is open.
     Dm(Option<Room>, User),
     Room(Room),
-    Thread(Room, Message, Option<ChannelThread>),
+    Thread(Room, Box<Message>, Option<ChannelThread>),
 }
 
 fn stored_json<T: DeserializeOwned>(row: &Row<'_>, name: &str) -> rusqlite::Result<T> {
@@ -411,7 +411,7 @@ impl TaskItem {
                 {
                     return Ok(None);
                 }
-                Ok(Some(Place::Thread(room, anchor, thread)))
+                Ok(Some(Place::Thread(room, Box::new(anchor), thread)))
             }
         }
     }
@@ -575,7 +575,7 @@ impl TaskItem {
         body: Option<&str>,
     ) -> Result<std::result::Result<Message, Refusal>> {
         let known = |id: &&str| self.options.iter().any(|option| option.id == **id);
-        if !chosen.iter().all(|id| known(id)) {
+        if !chosen.iter().all(known) {
             return Ok(Err(Refusal::invalid(
                 "option_ids",
                 "includes an unknown option",
