@@ -75,14 +75,6 @@ fn scope_to_api(scope: SummaryScope) -> api::SummaryScope {
     }
 }
 
-fn scope_from_api(scope: api::SummaryScope) -> SummaryScope {
-    match scope {
-        api::SummaryScope::Thread => SummaryScope::Thread,
-        api::SummaryScope::Block => SummaryScope::Block,
-        api::SummaryScope::SpinOffDraft => SummaryScope::SpinOffDraft,
-    }
-}
-
 fn status_to_api(status: SummaryStatus) -> api::SummaryStatus {
     match status {
         SummaryStatus::Pending => api::SummaryStatus::Pending,
@@ -236,16 +228,16 @@ async fn list_summaries(c: &mut Ctx) -> Result {
     before_actions(c).await?;
     let (thread, room, viewer) = threads::scope(c).await?;
     let now = campfire_db::Timestamp::from_jiff(c.now());
-    let rich_text = c.app().db.env().rich_text.clone();
     let secrets = c.app().secrets.clone();
     let list = c
         .app()
         .db
         .read(move |conn| {
-            let entries =
-                SummaryRequest::list_shared_for_thread(conn, rich_text.as_ref(), thread.id, now)?;
-            let has_eligible_agent =
-                !eligible_agents(conn, viewer.id, Some(room.id), Some(thread.id))?.is_empty();
+            let entries = SummaryRequest::list_shared_for_thread(conn, thread.id, now)?;
+            let has_eligible_agent = viewer.is_active()
+                && !viewer.is_bot()
+                && room.can_post(&viewer, false)
+                && !eligible_agents(conn, viewer.id, Some(room.id), Some(thread.id))?.is_empty();
             let icons =
                 campfire_app::icons::shared_icons(conn).map_err(campfire_db::Error::Other)?;
             let authors = load_agent_authors(
@@ -261,13 +253,13 @@ async fn list_summaries(c: &mut Ctx) -> Result {
                 .into_iter()
                 .map(|entry| {
                     let display = entry.ready.as_ref().unwrap_or(&entry.latest);
-                    let invalidated = entry.latest_effective_status == SummaryStatus::Invalidated
-                        && entry.ready.is_none();
-                    let body = if invalidated {
-                        None
-                    } else {
-                        entry.ready.as_ref().and_then(|r| r.body.clone())
+                    // An earlier summary that still holds stands in for an invalidated one.
+                    let status = match (entry.latest_effective_status, &entry.ready) {
+                        (SummaryStatus::Invalidated, Some(_)) => SummaryStatus::Ready,
+                        (status, _) => status,
                     };
+                    let requested = entry.latest.requester_id == viewer.id;
+                    let body = entry.ready.as_ref().and_then(|r| r.body.clone());
                     let body_html = body
                         .as_deref()
                         .map(|text| render_markdown_with_icons(text, &icons));
@@ -278,24 +270,19 @@ async fn list_summaries(c: &mut Ctx) -> Result {
                     api::SharedSummary {
                         scope: scope_to_api(entry.scope),
                         scope_key: entry.scope_key,
-                        status: status_to_api(entry.latest_effective_status),
+                        status: status_to_api(status),
                         request_id: entry.latest.id,
                         requester_id: entry.latest.requester_id,
-                        can_cancel: entry.latest.requester_id == viewer.id
-                            && entry.latest_effective_status == SummaryStatus::Pending,
+                        can_cancel: requested && status == SummaryStatus::Pending,
                         agent,
                         body,
                         body_html,
-                        model_label: if invalidated {
-                            None
-                        } else {
-                            entry.ready.as_ref().and_then(|r| r.model_label.clone())
-                        },
-                        error_message: if entry.latest_effective_status == SummaryStatus::Failed {
-                            entry.latest.error_message.clone()
-                        } else {
-                            None
-                        },
+                        model_label: entry.ready.as_ref().and_then(|r| r.model_label.clone()),
+                        error_message: entry
+                            .latest
+                            .error_message
+                            .clone()
+                            .filter(|_| requested && status == SummaryStatus::Failed),
                         source_ids: display.source_ids.clone(),
                         newer_count: entry.newer_count,
                         stale: entry.newer_count > 0,
@@ -349,7 +336,19 @@ async fn create_summary(c: &mut Ctx) -> Result {
         Err(msg) => return Err(fail(c, validation("idempotencyKey", msg))),
     };
     let input: api::RequestSummary = body(c).await?;
-    let scope = scope_from_api(input.scope);
+    let scope = match input.scope {
+        api::SummaryScope::Thread => SummaryScope::Thread,
+        api::SummaryScope::Block => SummaryScope::Block,
+        api::SummaryScope::SpinOffDraft => {
+            return Err(fail(c, validation("scope", "must be thread or block")));
+        }
+    };
+    if input.through_message_id.is_some() {
+        return Err(fail(
+            c,
+            validation("throughMessageId", "is not accepted for this scope"),
+        ));
+    }
     let message_ids = input.message_ids.unwrap_or_default();
     let refresh = input.refresh.unwrap_or(false);
     let secrets = c.app().secrets.clone();
@@ -366,7 +365,7 @@ async fn create_summary(c: &mut Ctx) -> Result {
                     requester_id: viewer.id,
                     scope,
                     message_ids,
-                    through_message_id: input.through_message_id,
+                    through_message_id: None,
                     refresh,
                     idempotency_key: Some(idempotency_key),
                     scope_key_override: None,

@@ -1,8 +1,7 @@
+import type { RequestSummary } from "../../gen/RequestSummary.ts";
 import type { SharedSummary } from "../../gen/SharedSummary.ts";
-import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
-import { toast } from "../../ui/toast-store.ts";
 import { BodyHtml } from "../messages/body-html.tsx";
 
 function newerLabel(count: number): string {
@@ -26,52 +25,29 @@ function statusLabel(summary: SharedSummary): string {
   }
 }
 
-export function newSummaryKey(): string {
-  return crypto.randomUUID();
+/** Asks for the summary again, over the thread as it is now or the same agent replies. */
+function refreshBody(summary: SharedSummary): RequestSummary {
+  return summary.scope === "block"
+    ? { scope: "block", messageIds: summary.sourceIds, refresh: true }
+    : { scope: "thread", refresh: true };
 }
 
 export function ThreadSummaryPanel({
-  threadId,
   summaries,
+  hasSummaryAgent,
   busyKey,
-  onBusyChange,
-  onRefresh,
+  onRequest,
+  onCancel,
 }: {
-  readonly threadId: number;
   readonly summaries: readonly SharedSummary[];
+  readonly hasSummaryAgent: boolean;
   readonly busyKey: string | null;
-  readonly onBusyChange: (key: string | null) => void;
-  readonly onRefresh: () => void;
+  readonly onRequest: (scopeKey: string, body: RequestSummary) => void;
+  readonly onCancel: (requestId: number) => void;
 }) {
   if (summaries.length === 0) {
     return null;
   }
-
-  const cancel = (summary: SharedSummary) => {
-    onBusyChange(`cancel:${summary.requestId}`);
-    void actions.summaries
-      .cancel(summary.requestId)
-      .then(onRefresh, (error: Error) =>
-        toast({ title: "Couldn't cancel summary", description: error.message, tone: "danger" }),
-      )
-      .finally(() => onBusyChange(null));
-  };
-
-  const regenerate = (summary: SharedSummary) => {
-    onBusyChange(`req:${summary.scopeKey}`);
-
-    const body =
-      summary.scope === "block"
-        ? { scope: "block" as const, messageIds: summary.sourceIds, refresh: true }
-        : { scope: "thread" as const, refresh: true };
-
-    void actions.summaries
-      .request(threadId, body, newSummaryKey())
-      .then(onRefresh, (error: Error) =>
-        toast({ title: "Couldn't summarize", description: error.message, tone: "danger" }),
-      )
-      .finally(() => onBusyChange(null));
-  };
 
   return (
     <section className="thread-summaries" aria-label="Summaries">
@@ -103,19 +79,19 @@ export function ThreadSummaryPanel({
                   size="sm"
                   loading={busyKey === `cancel:${summary.requestId}`}
                   disabled={busyKey !== null}
-                  onClick={() => cancel(summary)}
+                  onClick={() => onCancel(summary.requestId)}
                 >
                   Cancel
                 </Button>
               ) : null}
-              {summary.status !== "pending" ? (
+              {hasSummaryAgent && summary.status !== "pending" ? (
                 <Button
                   variant="ghost"
                   size="sm"
                   icon="refresh-cw"
                   loading={busyKey === `req:${summary.scopeKey}`}
                   disabled={busyKey !== null}
-                  onClick={() => regenerate(summary)}
+                  onClick={() => onRequest(summary.scopeKey, refreshBody(summary))}
                 >
                   Refresh
                 </Button>

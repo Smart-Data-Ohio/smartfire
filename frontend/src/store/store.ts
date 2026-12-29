@@ -607,6 +607,8 @@ export const mutations = {
     ),
   setReactions: (change: MessageReactions) => apply((state) => extras.setReactions(state, change)),
   setPinState: (change: PinState) => apply((state) => extras.setPinState(state, change)),
+  setSpinOffTitle: (messageId: number, title: string) =>
+    apply((state) => extras.setSpinOffTitle(state, messageId, title)),
   setSavedMark: (messageId: number, savedItemId: number | null) =>
     apply((state) => extras.setSavedMark(state, messageId, savedItemId)),
   applyThreadPage: (threadId: number, page: MessagePage, mode: reduce.PageMode, request?: number) =>

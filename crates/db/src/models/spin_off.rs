@@ -11,7 +11,8 @@ use std::sync::LazyLock;
 
 use crate::broadcasts::Broadcast;
 use crate::models::{
-    agent_access, agent_posting,
+    agent_access,
+    agent_posting::{self, Cap},
     channel_thread::{NewChannelThread, ThreadVisibility},
     summary::{CreateSummaryInput, CreateSummaryOutcome, SummaryRequest, SummaryScope},
 };
@@ -76,6 +77,8 @@ pub enum CreateSpinOffOutcome {
         child_message: Box<Message>,
         copied_source: bool,
         draft_request: Option<Box<SummaryRequest>>,
+        /// An earlier attempt with this client message id made it.
+        replayed: bool,
     },
     NotFound,
     Forbidden(String),
@@ -95,17 +98,19 @@ pub enum ShareToParentOutcome {
     Shared {
         message: Box<Message>,
         thread: Box<ChannelThread>,
+        /// The reply was already shared.
+        replayed: bool,
     },
     NotFound,
     Forbidden(String),
     Invalid(String),
 }
 
-/// After-commit broadcast emitted when a spin-off record is created or renamed.
+/// After-commit broadcast telling a source thread that its spin-offs changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpinOffChanged {
     pub room_id: i64,
-    pub message_id: i64,
+    pub thread_id: i64,
 }
 
 impl crate::events::Broadcast for SpinOffChanged {
@@ -411,6 +416,11 @@ impl ThreadSpinOff {
         if Membership::find_by_room_and_user(tx.conn(), dest_room.id, input.creator_id)?.is_none() {
             return Ok(CreateSpinOffOutcome::NotFound);
         }
+        let copied_source =
+            can_copy_source_content(&source_room, source_thread.as_ref(), &dest_room);
+        if let Some(replay) = Self::replay(tx.conn(), &input, copied_source)? {
+            return Ok(replay);
+        }
         let creator = User::find(tx.conn(), input.creator_id)?;
         if !creator.is_active() || !dest_room.can_post(&creator, input.creator_is_bot) {
             return Ok(CreateSpinOffOutcome::Forbidden(
@@ -443,8 +453,6 @@ impl ThreadSpinOff {
             _ => None,
         };
 
-        let copied_source =
-            can_copy_source_content(&source_room, source_thread.as_ref(), &dest_room);
         let title_renamed = explicit_title.is_some();
         let body_omitted = explicit_body.is_none();
 
@@ -571,16 +579,77 @@ impl ThreadSpinOff {
             created_at: now,
             updated_at: now,
         };
-        tx.broadcast_after_commit_once(&SpinOffChanged {
-            room_id: dest_room.id,
-            message_id: child_message.id,
-        });
+        spin_off.broadcast_change(tx)?;
         Ok(CreateSpinOffOutcome::Created {
             spin_off: Box::new(spin_off),
             child_message: Box::new(child_message),
             copied_source,
             draft_request: draft_request.map(Box::new),
+            replayed: false,
         })
+    }
+
+    /// What an earlier attempt with the same client message id made.
+    fn replay(
+        conn: &Connection,
+        input: &CreateSpinOffInput,
+        copied_source: bool,
+    ) -> Result<Option<CreateSpinOffOutcome>> {
+        let Some(client_message_id) = input.client_message_id.as_deref() else {
+            return Ok(None);
+        };
+        let Some(child_message) = Message::find_duplicate(
+            conn,
+            input.destination_room_id,
+            input.creator_id,
+            client_message_id,
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some(spin_off) = Self::find_by_child_message(conn, child_message.id)?
+            .filter(|spin_off| spin_off.source_message_id == input.source_message_id)
+        else {
+            return Ok(Some(CreateSpinOffOutcome::Invalid(
+                "That client message ID is already in use".into(),
+            )));
+        };
+        let draft_request = match spin_off.draft_request_id {
+            Some(id) => SummaryRequest::find_by_id(conn, id)?,
+            None => None,
+        };
+        Ok(Some(CreateSpinOffOutcome::Created {
+            spin_off: Box::new(spin_off),
+            child_message: Box::new(child_message),
+            copied_source,
+            draft_request: draft_request.map(Box::new),
+            replayed: true,
+        }))
+    }
+
+    /// Tells panes open on the source thread to read its spin-offs again.
+    fn broadcast_change(&self, tx: &mut Tx<'_>) -> Result<()> {
+        let thread_id = match self.source_thread_id {
+            Some(id) => Some(id),
+            None => ChannelThread::find_by_parent_message(tx.conn(), self.source_message_id)?
+                .map(|thread| thread.id),
+        };
+        if let Some(thread_id) = thread_id {
+            tx.broadcast_after_commit_once(&SpinOffChanged {
+                room_id: self.source_room_id,
+                thread_id,
+            });
+        }
+        Ok(())
+    }
+
+    /// Sends the child message again. Clients keep the copy with the latest `updated_at`.
+    fn broadcast_child_message(&self, tx: &mut Tx<'_>) -> Result<()> {
+        Message::touch_row(tx, self.child_message_id)?;
+        tx.emit_after_commit(crate::Event::broadcast(&Broadcast::MessageUpdated {
+            message_id: self.child_message_id,
+        }));
+        Ok(())
     }
 
     pub fn rename(
@@ -614,16 +683,14 @@ impl ThreadSpinOff {
             "UPDATE thread_spin_offs SET title = ?1, title_renamed = 1, updated_at = ?2 WHERE id = ?3",
             params![title, now, spin_off.id],
         )?;
+        let retitled = title != spin_off.title;
         spin_off.title = title;
         spin_off.title_renamed = true;
         spin_off.updated_at = now;
-        tx.broadcast_after_commit_once(&SpinOffChanged {
-            room_id: spin_off.child_room_id,
-            message_id: spin_off.child_message_id,
-        });
-        tx.emit_after_commit(crate::Event::broadcast(&Broadcast::MessageUpdated {
-            message_id: spin_off.child_message_id,
-        }));
+        if retitled {
+            spin_off.broadcast_change(tx)?;
+            spin_off.broadcast_child_message(tx)?;
+        }
         Ok(RenameSpinOffOutcome::Renamed(Box::new(spin_off)))
     }
 
@@ -671,6 +738,11 @@ impl ThreadSpinOff {
             ));
         }
 
+        // The source's readers may not all reach a closed room, a DM or a private thread.
+        let title_visible = child_thread.visibility == ThreadVisibility::Public
+            && (spin_off.child_room_id == source_room.id
+                || Room::find(tx.conn(), spin_off.child_room_id)?.room_type == RoomType::Open);
+
         let mut target_thread = match spin_off.source_thread_id {
             Some(tid) => {
                 let Some(thread) = ChannelThread::find_by_id(tx.conn(), tid)? else {
@@ -696,7 +768,7 @@ impl ThreadSpinOff {
                             room_id: source_room.id,
                             creator_id: actor.id,
                             parent_message_id: Some(spin_off.source_message_id),
-                            name: Some(truncate_chars(&spin_off.title, 100)),
+                            name: title_visible.then(|| truncate_chars(&spin_off.title, 100)),
                             visibility: ThreadVisibility::Public,
                             ..Default::default()
                         },
@@ -705,6 +777,15 @@ impl ThreadSpinOff {
             }
         };
 
+        let client_message_id = format!("spin-off-share-{}-{}", spin_off.id, reply.id);
+        if let Some(shared) = find_thread_message(tx.conn(), target_thread.id, &client_message_id)?
+        {
+            return Ok(ShareToParentOutcome::Shared {
+                message: Box::new(shared),
+                thread: Box::new(target_thread),
+                replayed: true,
+            });
+        }
         if target_thread.locked_at.is_some() {
             return Ok(ShareToParentOutcome::Forbidden(
                 crate::channel_thread::LOCKED_MESSAGE.into(),
@@ -715,8 +796,13 @@ impl ThreadSpinOff {
             "/app/r/{}/t/{}?m={}",
             spin_off.child_room_id, child_thread.id, reply.id
         );
-        let safe_title = spin_off.title.replace(['[', ']', '\r', '\n'], " ");
-        let body = format!("Shared from spin-off [{safe_title}]({link})");
+        let body = if title_visible {
+            let safe_title =
+                neutralize_mentions(&spin_off.title.replace(['[', ']', '\\', '\r', '\n'], " "));
+            format!("Shared from spin-off [{safe_title}]({link})")
+        } else {
+            format!("Shared from [spin-off]({link})")
+        };
         let posted = target_thread.post_message(
             tx,
             actor.id,
@@ -724,8 +810,10 @@ impl ThreadSpinOff {
                 room_id: source_room.id,
                 creator_id: actor.id,
                 thread_id: Some(target_thread.id),
+                client_message_id: Some(client_message_id),
                 markdown_source: Some(body),
                 suppress_group_mentions: true,
+                outside_text: true,
                 ..Default::default()
             },
         )?;
@@ -733,11 +821,26 @@ impl ThreadSpinOff {
         Ok(ShareToParentOutcome::Shared {
             message: Box::new(posted),
             thread: Box::new(target_thread),
+            replayed: false,
         })
     }
 }
 
-/// Applies an agent-submitted `spin_off_draft` result to its linked `thread_spin_offs` row.
+fn find_thread_message(
+    conn: &Connection,
+    thread_id: i64,
+    client_message_id: &str,
+) -> Result<Option<Message>> {
+    query_one(
+        conn,
+        "SELECT * FROM messages WHERE thread_id = ?1 AND client_message_id = ?2 LIMIT 1",
+        params![thread_id, client_message_id],
+        Message::from_row,
+    )
+}
+
+/// Applies an agent-submitted `spin_off_draft` result to its linked `thread_spin_offs` row. What
+/// the agent or the source may no longer do is skipped, never an error: the draft still completes.
 pub(crate) fn apply_draft_result(
     tx: &mut Tx<'_>,
     req: &SummaryRequest,
@@ -747,89 +850,126 @@ pub(crate) fn apply_draft_result(
     let Some(mut spin_off) = ThreadSpinOff::find_by_draft_request(tx.conn(), req.id)? else {
         return Ok(());
     };
-    let (title, brief) = split_title_and_brief(text);
-    let now = tx.now();
-    let mut changed = false;
+    let (Some(source_room), Some(child_room), Some(source_thread)) = (
+        Room::find_by_id(tx.conn(), spin_off.source_room_id)?,
+        Room::find_by_id(tx.conn(), spin_off.child_room_id)?,
+        ChannelThread::find_by_id(tx.conn(), req.thread_id)?,
+    ) else {
+        return Ok(());
+    };
+    // The source may have closed since the draft was requested.
+    if child_room.deleted_at.is_some()
+        || !can_copy_source_content(&source_room, Some(&source_thread), &child_room)
+    {
+        return Ok(());
+    }
 
-    if !spin_off.title_renamed && !title.is_empty() && title != spin_off.title {
+    let (title, brief) = split_title_and_brief(text);
+    let retitled = !spin_off.title_renamed && !title.is_empty() && title != spin_off.title;
+    if retitled {
         tx.conn().execute(
             "UPDATE thread_spin_offs SET title = ?1, updated_at = ?2 WHERE id = ?3",
-            params![title, now, spin_off.id],
+            params![title, tx.now(), spin_off.id],
         )?;
-        spin_off.title = title.clone();
-        changed = true;
+        spin_off.title = title;
+        spin_off.broadcast_child_message(tx)?;
     }
-
-    if spin_off.post_draft_brief && !brief.is_empty() {
-        let child_room = Room::find_by_id(tx.conn(), spin_off.child_room_id)?;
-        let bot_user = User::find_by_id(tx.conn(), agent.user_id)?;
-        if let (Some(room), Some(bot)) = (child_room, bot_user)
-            && room.deleted_at.is_none()
-            && agent_access::capability_for_agent(
-                tx.conn(),
-                agent.id,
-                "post_messages",
-                Some(room.id),
-            )?
-            && room.can_post(&bot, true)
-            && Message::find_by_id(tx.conn(), spin_off.child_message_id)?.is_some()
-        {
-            let existing =
-                ChannelThread::find_by_parent_message(tx.conn(), spin_off.child_message_id)?;
-            let created_new = existing.is_none();
-            let mut thread = match existing {
-                Some(t) => t,
-                None => ChannelThread::create(
-                    tx,
-                    NewChannelThread {
-                        room_id: room.id,
-                        creator_id: agent.user_id,
-                        parent_message_id: Some(spin_off.child_message_id),
-                        name: Some(truncate_chars(&spin_off.title, 100)),
-                        visibility: ThreadVisibility::Public,
-                        ..Default::default()
-                    },
-                )?,
-            };
-            if thread.locked_at.is_none() {
-                let msg = thread.post_message(
-                    tx,
-                    agent.user_id,
-                    NewMessage {
-                        room_id: room.id,
-                        creator_id: agent.user_id,
-                        thread_id: Some(thread.id),
-                        client_message_id: Some(format!("spin-off-brief-{}", req.id)),
-                        markdown_source: Some(brief),
-                        suppress_group_mentions: true,
-                        outside_text: true,
-                        ..Default::default()
-                    },
-                )?;
-                tx.conn().execute(
-                    "UPDATE thread_spin_offs SET child_thread_id = ?1, updated_at = ?2 WHERE id = ?3",
-                    params![thread.id, now, spin_off.id],
-                )?;
-                agent_posting::broadcast_create(tx, &msg)?;
-                if created_new {
-                    tx.emit_after_commit(crate::Event::broadcast(&Broadcast::ThreadIndicator {
-                        message_id: spin_off.child_message_id,
-                        reply_count: 1,
-                    }));
-                }
-                changed = true;
-            }
-        }
+    let posted = spin_off.post_draft_brief
+        && !brief.is_empty()
+        && post_brief(tx, &spin_off, &child_room, agent, brief)?;
+    if retitled || posted {
+        spin_off.broadcast_change(tx)?;
     }
+    Ok(())
+}
 
-    if changed {
-        tx.broadcast_after_commit_once(&SpinOffChanged {
-            room_id: spin_off.child_room_id,
+/// Posts the brief as a reply under the spin-off, when the agent may post there now.
+fn post_brief(
+    tx: &mut Tx<'_>,
+    spin_off: &ThreadSpinOff,
+    room: &Room,
+    agent: &Agent,
+    brief: String,
+) -> Result<bool> {
+    let existing = ChannelThread::find_by_parent_message(tx.conn(), spin_off.child_message_id)?;
+    let open = existing.as_ref().is_none_or(|thread| {
+        thread.visibility == ThreadVisibility::Public && thread.locked_at.is_none()
+    });
+    let thread_id = existing.as_ref().map(|thread| thread.id);
+    if !open
+        || !agent_access::may_post(tx.conn(), agent, room.id, thread_id)?
+        || Membership::find_by_room_and_user(tx.conn(), room.id, agent.user_id)?.is_none()
+        || agent_posting::check_budget(tx, agent.id, Cap::Messages)?.is_some()
+    {
+        return Ok(false);
+    }
+    let created_new = existing.is_none();
+    let mut thread = match existing {
+        Some(thread) => thread,
+        None => ChannelThread::create(
+            tx,
+            NewChannelThread {
+                room_id: room.id,
+                creator_id: agent.user_id,
+                parent_message_id: Some(spin_off.child_message_id),
+                name: Some(truncate_chars(&spin_off.title, 100)),
+                visibility: ThreadVisibility::Public,
+                ..Default::default()
+            },
+        )?,
+    };
+    let message = thread.post_message(
+        tx,
+        agent.user_id,
+        NewMessage {
+            room_id: room.id,
+            creator_id: agent.user_id,
+            thread_id: Some(thread.id),
+            client_message_id: Some(format!("spin-off-brief-{}", spin_off.id)),
+            markdown_source: Some(brief),
+            suppress_group_mentions: true,
+            outside_text: true,
+            ..Default::default()
+        },
+    )?;
+    tx.conn().execute(
+        "UPDATE thread_spin_offs SET child_thread_id = ?1, updated_at = ?2 WHERE id = ?3",
+        params![thread.id, tx.now(), spin_off.id],
+    )?;
+    agent_posting::broadcast_create(tx, &message)?;
+    if created_new {
+        tx.emit_after_commit(crate::Event::broadcast(&Broadcast::ThreadIndicator {
             message_id: spin_off.child_message_id,
-        });
-        tx.emit_after_commit(crate::Event::broadcast(&Broadcast::MessageUpdated {
-            message_id: spin_off.child_message_id,
+            reply_count: 1,
         }));
+    }
+    Ok(true)
+}
+
+/// Before a message is deleted: stops the drafts made from it or for it, and refreshes the views
+/// that show the spin-offs its deletion takes away.
+pub(crate) fn message_removed(tx: &mut Tx<'_>, message_id: i64, importing: bool) -> Result<()> {
+    let spin_offs = query_all(
+        tx.conn(),
+        "SELECT * FROM thread_spin_offs WHERE child_message_id = ?1 OR source_message_id = ?1",
+        [message_id],
+        ThreadSpinOff::from_row,
+    )?;
+    for spin_off in spin_offs {
+        if let Some(draft_request_id) = spin_off.draft_request_id {
+            tx.conn().execute(
+                "UPDATE summary_requests SET status = 'cancelled', updated_at = ?1, completed_at = ?1
+                 WHERE id = ?2 AND status = 'pending'",
+                params![tx.now(), draft_request_id],
+            )?;
+        }
+        if importing {
+            continue;
+        }
+        spin_off.broadcast_change(tx)?;
+        if spin_off.source_message_id == message_id {
+            spin_off.broadcast_child_message(tx)?;
+        }
     }
     Ok(())
 }

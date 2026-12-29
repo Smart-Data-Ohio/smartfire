@@ -44,12 +44,27 @@ export function SpinOffOriginStrip({ message }: { readonly message: MessageDTO }
             value={draft}
             maxLength={160}
             aria-label="Spin-off title"
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- the field opens on the person's own click
+            autoFocus
+            disabled={saving}
             onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                setEditing(false);
+              }
+            }}
           />
           <Button type="submit" size="sm" variant="primary" loading={saving} disabled={saving}>
             Save
           </Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={saving}
+            onClick={() => setEditing(false)}
+          >
             Cancel
           </Button>
         </form>

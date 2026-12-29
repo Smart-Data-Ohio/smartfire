@@ -813,6 +813,9 @@ impl Message {
             ChannelThread::close_stale_in(tx, Some(message.room_id))?;
         }
         if !importing {
+            if message.thread_reply() {
+                super::summary::thread_message_changed(tx, &message)?;
+            }
             crate::models::agent_delivery::enqueue_for_message(tx, &message)?;
             // Read the final counter after commit. Rails sends unread, push, then indicator.
             tx.after_commit(move |tx| {
@@ -1170,6 +1173,7 @@ impl Message {
         self.touch(tx)?;
         if !self.streaming {
             self.sync_external_references(tx, true)?;
+            super::summary::thread_message_changed(tx, self)?;
         }
         crate::models::announcement::enqueue_update(tx, publication)?;
         Ok(())
@@ -1559,6 +1563,7 @@ impl Message {
             if let Some(previous) = previous_mentionees {
                 crate::ActivityItem::reconcile_message_mentions(tx, self, &previous)?;
             }
+            super::summary::thread_message_changed(tx, self)?;
         }
         crate::models::announcement::enqueue_update(tx, publication)?;
         Ok(())
@@ -1588,7 +1593,7 @@ impl Message {
         Ok(())
     }
 
-    fn touch_row(tx: &Tx<'_>, id: i64) -> Result<Timestamp> {
+    pub(crate) fn touch_row(tx: &Tx<'_>, id: i64) -> Result<Timestamp> {
         let now = tx.now();
         tx.conn().execute_cached(
             r#"UPDATE "messages" SET "updated_at" = ? WHERE "messages"."id" = ?"#,
@@ -1765,14 +1770,10 @@ impl Message {
         if let Some(body) = body {
             body.delete(tx)?;
         }
-        tx.conn().execute_cached(
-            r#"UPDATE "summary_requests" SET "status" = 'cancelled', "updated_at" = ?, "completed_at" = ?
-               WHERE "status" = 'pending' AND "id" IN (
-                 SELECT "draft_request_id" FROM "thread_spin_offs"
-                 WHERE "child_message_id" = ? AND "draft_request_id" IS NOT NULL
-               )"#,
-            params![now, now, self.id],
-        )?;
+        super::spin_off::message_removed(tx, self.id, importing)?;
+        if !with_conversation && !importing {
+            super::summary::thread_message_changed(tx, self)?;
+        }
         tx.conn().execute_cached(
             r#"DELETE FROM "messages" WHERE "messages"."id" = ?"#,
             [self.id],
@@ -2268,6 +2269,7 @@ impl Message {
             self.reload(tx.conn())?;
             if let Some(thread_id) = self.thread_id.filter(|_| self.thread_reply()) {
                 ChannelThread::refresh_messages_count(tx, thread_id)?;
+                super::summary::thread_message_changed(tx, self)?;
             }
         }
         Ok(claimed)

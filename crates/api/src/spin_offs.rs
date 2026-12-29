@@ -163,6 +163,14 @@ fn filter_and_format_list(
     Ok(api::SpinOffList { spin_offs })
 }
 
+fn created_status(replayed: bool) -> StatusCode {
+    if replayed {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    }
+}
+
 async fn create_spin_off(c: &mut Ctx) -> Result {
     before_actions(c).await?;
     let viewer = concerns::require_current_user(c)?.clone();
@@ -202,6 +210,7 @@ async fn create_spin_off(c: &mut Ctx) -> Result {
             child_message,
             copied_source,
             draft_request,
+            replayed,
         } => {
             let viewer_id = viewer.id;
             let message = c
@@ -211,7 +220,7 @@ async fn create_spin_off(c: &mut Ctx) -> Result {
                 .await
                 .map_err(db_error)?;
             c.json(
-                StatusCode::CREATED,
+                created_status(replayed),
                 &api::SpinOffCreated {
                     id: spin_off.id,
                     source_room_id: spin_off.source_room_id,
@@ -295,6 +304,7 @@ async fn rename_spin_off(c: &mut Ctx) -> Result {
     let child_message_id = id_param(c, "message_id")?;
     let input: api::RenameSpinOff = body(c).await?;
     let secrets = c.app().secrets.clone();
+    let viewer_id = viewer.id;
     let outcome = c
         .app()
         .db
@@ -307,7 +317,7 @@ async fn rename_spin_off(c: &mut Ctx) -> Result {
                 .app()
                 .db
                 .read(move |conn| {
-                    let list = filter_and_format_list(conn, &secrets, row.creator_id, vec![*row])?;
+                    let list = filter_and_format_list(conn, &secrets, viewer_id, vec![*row])?;
                     Ok(list.spin_offs.into_iter().next())
                 })
                 .await
@@ -343,8 +353,12 @@ async fn share_spin_off(c: &mut Ctx) -> Result {
         .await
         .map_err(db_error)?;
     match outcome {
-        ShareToParentOutcome::Shared { message, thread } => c.json(
-            StatusCode::CREATED,
+        ShareToParentOutcome::Shared {
+            message,
+            thread,
+            replayed,
+        } => c.json(
+            created_status(replayed),
             &api::SpinOffShared {
                 source_room_id: thread.room_id,
                 source_thread_id: thread.id,

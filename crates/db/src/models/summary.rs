@@ -5,7 +5,7 @@
 //! and the assigned agent fetches the bounded source snapshot and posts the result back via
 //! REST or MCP.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use jiff::SignedDuration;
 use rusqlite::{Row, params};
@@ -15,9 +15,9 @@ use sha2::{Digest, Sha256};
 use crate::broadcasts::Broadcast;
 use crate::models::{agent_access, agent_posting};
 use crate::rich_text::RichText;
-use crate::sql::{query_all, query_one};
+use crate::sql::{CachedStatements, exists, query_all, query_one};
 use crate::{
-    Account, Agent, AgentKind, ChannelThread, Connection, Message, NewMessage, Result, Role, Room,
+    Account, Agent, AgentKind, ChannelThread, Connection, Message, NewMessage, Result, Room,
     Timestamp, Tx, User,
 };
 
@@ -30,6 +30,8 @@ pub const MAX_SOURCE_MESSAGES: usize = 1_000;
 pub const MAX_SOURCE_BYTES: usize = 300_000;
 pub const MAX_PENDING_PER_REQUESTER: i64 = 3;
 pub const REQUEST_TTL_SECS: i64 = 600;
+/// How many finished summaries of one scope to try before giving up on an unchanged one.
+const MAX_READY_CANDIDATES: i64 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -147,10 +149,8 @@ pub struct SummaryRequest {
 pub struct SummarySourceMessage {
     pub id: i64,
     pub creator_id: i64,
-    pub author_name: String,
     pub body: String,
     pub created_at: Timestamp,
-    pub edited_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,7 +159,6 @@ pub struct SummarySources {
     pub sources: Vec<SummarySourceMessage>,
     pub source_ids: Vec<i64>,
     pub fingerprint: String,
-    pub total_bytes: usize,
 }
 
 /// After-commit broadcast emitted when a shared thread/block summary changes state.
@@ -323,7 +322,19 @@ pub fn validate_workspace_default_agent(
     if !is_agent_eligible_base(conn, &agent).map_err(|_| "could not be checked")? {
         return Err("must be an active, unpaused, unsuspended workspace agent");
     }
+    if !agent_access::capability_for_agent(conn, agent.id, "read_messages", None)
+        .map_err(|_| "could not be checked")?
+    {
+        return Err("must be able to read messages in every room");
+    }
     Ok(())
+}
+
+/// A workspace agent hears of a request only if it may read the requester's DM. One that isn't
+/// open yet takes a grant that covers every room.
+fn reads_requester_dm(conn: &Connection, agent: &Agent, requester_id: i64) -> Result<bool> {
+    let dm = Room::find_direct_for(conn, &[requester_id, agent.user_id])?;
+    agent_access::capability_for_agent(conn, agent.id, "read_messages", dm.map(|room| room.id))
 }
 
 fn agent_can_read_scope(
@@ -355,7 +366,13 @@ fn agent_can_read_scope(
         return Ok(true);
     }
     if let Some(room_id) = room_id {
-        return agent_access::capability_for_agent(conn, agent.id, "read_messages", Some(room_id));
+        return Ok(agent_access::find_room(conn, agent, room_id)?.is_some()
+            && agent_access::capability_for_agent(
+                conn,
+                agent.id,
+                "read_messages",
+                Some(room_id),
+            )?);
     }
     Ok(true)
 }
@@ -404,6 +421,7 @@ pub fn eligible_agents(
         && let Some(agent) = Agent::find(conn, default_id)?
         && agent.kind != AgentKind::Personal
         && is_agent_eligible_base(conn, &agent)?
+        && reads_requester_dm(conn, &agent, requester_id)?
         && agent_can_read_scope(conn, &agent, room_id, thread_id)?
         && seen.insert(agent.id)
     {
@@ -505,14 +523,6 @@ impl UserSummaryPreference {
     }
 }
 
-fn is_bot_or_agent_user(conn: &Connection, user_id: i64) -> Result<bool> {
-    let user = User::find_by_id(conn, user_id)?;
-    if user.is_some_and(|u| matches!(u.role, Role::Bot | Role::WebhookAuthor)) {
-        return Ok(true);
-    }
-    Ok(Agent::for_user(conn, user_id)?.is_some())
-}
-
 fn source_body(conn: &Connection, rich_text: &dyn RichText, message: &Message) -> Result<String> {
     if let Some(src) = message
         .markdown_source
@@ -530,46 +540,46 @@ fn to_source_message(
     rich_text: &dyn RichText,
     message: &Message,
 ) -> Result<SummarySourceMessage> {
-    let author_name = User::find_by_id(conn, message.creator_id)?
-        .map(|u| u.display_name().to_owned())
-        .unwrap_or_else(|| "Unknown".into());
-    let body = source_body(conn, rich_text, message)?;
     Ok(SummarySourceMessage {
         id: message.id,
         creator_id: message.creator_id,
-        author_name,
-        body,
+        body: source_body(conn, rich_text, message)?,
         created_at: message.created_at,
-        edited_at: message.edited_at,
     })
 }
 
-fn compute_source_fingerprint(
-    root: Option<&SummarySourceMessage>,
-    sources: &[SummarySourceMessage],
-) -> String {
-    let mut rows: Vec<(bool, i64, i64, Option<String>, &str)> =
-        Vec::with_capacity(sources.len() + usize::from(root.is_some()));
-    if let Some(root) = root {
-        rows.push((
-            true,
-            root.id,
-            root.creator_id,
-            root.edited_at.map(Timestamp::to_wire),
-            &root.body,
-        ));
-    }
-    for msg in sources {
-        rows.push((
-            false,
-            msg.id,
-            msg.creator_id,
-            msg.edited_at.map(Timestamp::to_wire),
-            &msg.body,
-        ));
-    }
-    let encoded = serde_json::to_string(&rows).expect("canonical summary source rows encode");
-    sha256_hex(&encoded)
+/// Hashes the covered messages and the thread's root as stored, or `None` when one of them is no
+/// longer there. Rendered text would also change with a mentioned person's name.
+fn source_fingerprint(
+    conn: &Connection,
+    thread: &ChannelThread,
+    source_ids: &[i64],
+) -> Result<Option<String>> {
+    let mut ids: BTreeSet<i64> = source_ids.iter().copied().collect();
+    ids.extend(thread.parent_message_id);
+    let rows: Vec<String> = query_all(
+        conn,
+        "SELECT json_array(m.id, m.creator_id, m.edited_at,
+                COALESCE(NULLIF(m.markdown_source, ''), body.body), m.forward_note, m.sticker_id,
+                (SELECT json_group_array(blob_id) FROM (
+                    SELECT blob_id FROM active_storage_attachments
+                    WHERE record_type = 'Message' AND record_id = m.id
+                      AND name IN ('attachment', 'attachments')
+                    ORDER BY id)))
+         FROM messages m
+         LEFT JOIN action_text_rich_texts body
+           ON body.record_type = 'Message' AND body.record_id = m.id AND body.name = 'body'
+         WHERE m.id IN (SELECT value FROM json_each(?1))
+           AND (m.id = ?2 OR (m.thread_id = ?3 AND m.system_note = 0 AND m.streaming = 0))
+         ORDER BY m.id",
+        params![
+            serde_json::json!(ids).to_string(),
+            thread.parent_message_id,
+            thread.id
+        ],
+        |r| r.get(0),
+    )?;
+    Ok((rows.len() == ids.len()).then(|| sha256_hex(&rows.join("\n"))))
 }
 
 fn compute_cache_key(
@@ -609,6 +619,67 @@ fn compute_request_fingerprint(
     sha256_hex(&encoded)
 }
 
+fn too_many_messages() -> String {
+    format!("Too many messages to summarize (maximum is {MAX_SOURCE_MESSAGES})")
+}
+
+/// The finished replies a new request covers, at most one past the limit.
+fn covered_replies(
+    conn: &Connection,
+    thread: &ChannelThread,
+    scope: SummaryScope,
+    block_ids: &[i64],
+    through_message_id: Option<i64>,
+) -> Result<std::result::Result<Vec<Message>, String>> {
+    let (first, last) = match scope {
+        SummaryScope::Thread => (None, None),
+        SummaryScope::SpinOffDraft => (None, through_message_id),
+        SummaryScope::Block => {
+            if block_ids.is_empty() {
+                return Ok(Err("messageIds must contain at least one message".into()));
+            }
+            if block_ids.len() > MAX_SOURCE_MESSAGES {
+                return Ok(Err(too_many_messages()));
+            }
+            if !block_ids.is_sorted_by(|a, b| a < b) {
+                return Ok(Err(
+                    "messageIds must be strictly increasing without duplicates".into(),
+                ));
+            }
+            (block_ids.first().copied(), block_ids.last().copied())
+        }
+    };
+    let replies: Vec<Message> = query_all(
+        conn,
+        "SELECT * FROM messages
+         WHERE thread_id = ?1 AND system_note = 0 AND streaming = 0
+           AND (?2 IS NULL OR id >= ?2) AND (?3 IS NULL OR id <= ?3)
+         ORDER BY id ASC LIMIT ?4",
+        params![thread.id, first, last, MAX_SOURCE_MESSAGES as i64 + 1],
+        Message::from_row,
+    )?;
+    if scope == SummaryScope::Block {
+        if !replies.iter().map(|m| m.id).eq(block_ids.iter().copied()) {
+            return Ok(Err(
+                "messageIds must be consecutive finished non-system replies in this thread".into(),
+            ));
+        }
+        let creators: BTreeSet<i64> = replies.iter().map(|m| m.creator_id).collect();
+        if exists(
+            conn,
+            "SELECT 1 FROM users u WHERE u.id IN (SELECT value FROM json_each(?1))
+               AND u.role NOT IN (2, 3)
+               AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.user_id = u.id)",
+            [serde_json::json!(creators).to_string()],
+        )? {
+            return Ok(Err(
+                "messageIds must all be authored by an agent or bot".into()
+            ));
+        }
+    }
+    Ok(Ok(replies))
+}
+
 pub fn load_sources(
     conn: &Connection,
     rich_text: &dyn RichText,
@@ -617,169 +688,129 @@ pub fn load_sources(
     block_ids: &[i64],
     through_message_id: Option<i64>,
 ) -> Result<std::result::Result<SummarySources, String>> {
-    let root_message = match thread.parent_message_id {
-        Some(parent_id) => Message::find_by_id(conn, parent_id)?,
-        None => None,
+    let replies = match covered_replies(conn, thread, scope, block_ids, through_message_id)? {
+        Ok(replies) => replies,
+        Err(message) => return Ok(Err(message)),
     };
-    let root = match &root_message {
-        Some(msg) => Some(to_source_message(conn, rich_text, msg)?),
-        None => None,
-    };
-
-    let reply_messages: Vec<Message> = match scope {
-        SummaryScope::Thread => query_all(
-            conn,
-            "SELECT * FROM messages
-             WHERE thread_id = ?1 AND system_note = 0 AND streaming = 0
-             ORDER BY id ASC",
-            [thread.id],
-            Message::from_row,
-        )?,
-        SummaryScope::SpinOffDraft => match through_message_id {
-            Some(ceiling) => query_all(
-                conn,
-                "SELECT * FROM messages
-                 WHERE thread_id = ?1 AND system_note = 0 AND streaming = 0 AND id <= ?2
-                 ORDER BY id ASC",
-                params![thread.id, ceiling],
-                Message::from_row,
-            )?,
-            None => query_all(
-                conn,
-                "SELECT * FROM messages
-                 WHERE thread_id = ?1 AND system_note = 0 AND streaming = 0
-                 ORDER BY id ASC",
-                [thread.id],
-                Message::from_row,
-            )?,
-        },
-        SummaryScope::Block => {
-            if block_ids.is_empty() {
-                return Ok(Err("messageIds must contain at least one message".into()));
-            }
-            let mut prev = 0_i64;
-            for &id in block_ids {
-                if id <= prev {
-                    return Ok(Err(
-                        "messageIds must be strictly increasing without duplicates".into(),
-                    ));
-                }
-                prev = id;
-            }
-            let first = block_ids[0];
-            let last = *block_ids.last().unwrap();
-            let span: Vec<Message> = query_all(
-                conn,
-                "SELECT * FROM messages
-                 WHERE thread_id = ?1 AND system_note = 0 AND streaming = 0
-                   AND id >= ?2 AND id <= ?3
-                 ORDER BY id ASC",
-                params![thread.id, first, last],
-                Message::from_row,
-            )?;
-            let span_ids: Vec<i64> = span.iter().map(|m| m.id).collect();
-            if span_ids != block_ids {
-                return Ok(Err(
-                    "messageIds must be consecutive finished non-system replies in this thread"
-                        .into(),
-                ));
-            }
-            for msg in &span {
-                if !is_bot_or_agent_user(conn, msg.creator_id)? {
-                    return Ok(Err(
-                        "messageIds must all be authored by an agent or bot".into()
-                    ));
-                }
-            }
-            span
-        }
-    };
-
-    let mut sources = Vec::with_capacity(reply_messages.len());
-    for msg in &reply_messages {
-        sources.push(to_source_message(conn, rich_text, msg)?);
-    }
-
-    let mut source_ids = Vec::with_capacity(
-        sources.len() + usize::from(scope != SummaryScope::Block && root.is_some()),
-    );
-    if scope != SummaryScope::Block
-        && let Some(ref root_msg) = root
-    {
-        source_ids.push(root_msg.id);
-    }
-    source_ids.extend(sources.iter().map(|s| s.id));
-
-    if source_ids.is_empty() {
-        return Ok(Err("No finished messages available to summarize".into()));
-    }
+    let source_ids: Vec<i64> = thread
+        .parent_message_id
+        .filter(|_| scope != SummaryScope::Block)
+        .into_iter()
+        .chain(replies.iter().map(|m| m.id))
+        .collect();
     if source_ids.len() > MAX_SOURCE_MESSAGES {
-        return Ok(Err(format!(
-            "Too many messages to summarize ({} exceeds limit of {MAX_SOURCE_MESSAGES})",
-            source_ids.len()
-        )));
+        return Ok(Err(too_many_messages()));
     }
+    let Some(fingerprint) =
+        source_fingerprint(conn, thread, &source_ids)?.filter(|_| !source_ids.is_empty())
+    else {
+        return Ok(Err("No finished messages available to summarize".into()));
+    };
 
-    let total_bytes: usize = root
-        .as_ref()
-        .map_or(0, |r| r.body.len())
-        .saturating_add(sources.iter().map(|s| s.body.len()).sum::<usize>());
+    let root = root_source(conn, rich_text, thread)?;
+    let mut total_bytes = root.as_ref().map_or(0, |r| r.body.len());
+    let mut sources = Vec::with_capacity(replies.len());
+    for reply in &replies {
+        let source = to_source_message(conn, rich_text, reply)?;
+        total_bytes += source.body.len();
+        sources.push(source);
+        if total_bytes > MAX_SOURCE_BYTES {
+            break;
+        }
+    }
     if total_bytes > MAX_SOURCE_BYTES {
         return Ok(Err(format!(
-            "Source text is too large to summarize ({total_bytes} bytes exceeds limit of {MAX_SOURCE_BYTES} bytes)"
+            "Source text is too large to summarize (maximum is {MAX_SOURCE_BYTES} bytes)"
         )));
     }
-
-    let fingerprint = compute_source_fingerprint(root.as_ref(), &sources);
     Ok(Ok(SummarySources {
         root,
         sources,
         source_ids,
         fingerprint,
-        total_bytes,
     }))
 }
 
-/// Recomputes live sources for an existing `SummaryRequest` to verify freshness.
+fn root_source(
+    conn: &Connection,
+    rich_text: &dyn RichText,
+    thread: &ChannelThread,
+) -> Result<Option<SummarySourceMessage>> {
+    let Some(parent_id) = thread.parent_message_id else {
+        return Ok(None);
+    };
+    Message::find_by_id(conn, parent_id)?
+        .map(|message| to_source_message(conn, rich_text, &message))
+        .transpose()
+}
+
+fn live_thread(conn: &Connection, req: &SummaryRequest) -> Result<Option<ChannelThread>> {
+    match Room::find_by_id(conn, req.room_id)? {
+        Some(room) if room.deleted_at.is_none() => ChannelThread::find_by_id(conn, req.thread_id),
+        _ => Ok(None),
+    }
+}
+
+/// Reads exactly the messages `req` covers, or `None` when one is gone. Later replies stay out.
 pub fn live_sources_for_request(
     conn: &Connection,
     rich_text: &dyn RichText,
     req: &SummaryRequest,
 ) -> Result<Option<SummarySources>> {
-    let Some(room) = Room::find_by_id(conn, req.room_id)? else {
+    let Some(thread) = live_thread(conn, req)? else {
         return Ok(None);
     };
-    if room.deleted_at.is_some() {
-        return Ok(None);
-    }
-    let Some(thread) = ChannelThread::find_by_id(conn, req.thread_id)? else {
+    let Some(fingerprint) = source_fingerprint(conn, &thread, &req.source_ids)? else {
         return Ok(None);
     };
-    let loaded = load_sources(
+    let sources = query_all(
         conn,
-        rich_text,
-        &thread,
-        req.scope,
-        if req.scope == SummaryScope::Block {
-            &req.source_ids
-        } else {
-            &[]
-        },
-        req.through_message_id,
-    )?;
-    match loaded {
-        Ok(sources) => Ok(Some(sources)),
-        Err(_) => Ok(None),
-    }
+        "SELECT * FROM messages
+         WHERE thread_id = ?1 AND id IN (SELECT value FROM json_each(?2)) ORDER BY id ASC",
+        params![thread.id, serde_json::json!(req.source_ids).to_string()],
+        Message::from_row,
+    )?
+    .iter()
+    .map(|message| to_source_message(conn, rich_text, message))
+    .collect::<Result<Vec<_>>>()?;
+    Ok(Some(SummarySources {
+        root: root_source(conn, rich_text, &thread)?,
+        sources,
+        source_ids: req.source_ids.clone(),
+        fingerprint,
+    }))
 }
 
-pub fn fingerprint_matches_live(
-    conn: &Connection,
-    rich_text: &dyn RichText,
-    req: &SummaryRequest,
-) -> Result<bool> {
-    Ok(live_sources_for_request(conn, rich_text, req)?
-        .is_some_and(|sources| sources.fingerprint == req.source_fingerprint))
+/// Whether every message `req` covers is still as it was. Replies posted since don't count.
+pub fn fingerprint_matches_live(conn: &Connection, req: &SummaryRequest) -> Result<bool> {
+    let Some(thread) = live_thread(conn, req)? else {
+        return Ok(false);
+    };
+    Ok(source_fingerprint(conn, &thread, &req.source_ids)?
+        .is_some_and(|fingerprint| fingerprint == req.source_fingerprint))
+}
+
+/// Tells open panes to read a thread's shared summaries again after `message`, one of its
+/// replies or its root, was posted, edited or deleted.
+pub(crate) fn thread_message_changed(tx: &mut Tx<'_>, message: &Message) -> Result<()> {
+    let summarized = query_one(
+        tx.conn(),
+        "SELECT room_id, thread_id FROM summary_requests
+         WHERE thread_id = COALESCE(?1, (SELECT id FROM channel_threads WHERE parent_message_id = ?2))
+           AND scope IN ('thread', 'block') AND status IN ('pending', 'ready')
+         LIMIT 1",
+        params![message.thread_id, message.id],
+        |r| {
+            Ok(ThreadSummariesChanged {
+                room_id: r.get(0)?,
+                thread_id: r.get(1)?,
+            })
+        },
+    )?;
+    if let Some(changed) = summarized {
+        tx.broadcast_after_commit_once(&changed);
+    }
+    Ok(())
 }
 
 impl SummaryRequest {
@@ -840,7 +871,6 @@ impl SummaryRequest {
 
     fn find_matching_cache(
         conn: &Connection,
-        rich_text: &dyn RichText,
         cache_key: &str,
         now: Timestamp,
     ) -> Result<Option<Self>> {
@@ -857,7 +887,7 @@ impl SummaryRequest {
             if req.status == SummaryStatus::Pending && req.expires_at <= now {
                 continue;
             }
-            if fingerprint_matches_live(conn, rich_text, &req)? {
+            if fingerprint_matches_live(conn, &req)? {
                 return Ok(Some(req));
             }
         }
@@ -892,7 +922,7 @@ impl SummaryRequest {
             Self::from_row,
         )?;
         for req in remaining {
-            if !fingerprint_matches_live(tx.conn(), tx.rich_text(), &req)? {
+            if !fingerprint_matches_live(tx.conn(), &req)? {
                 tx.conn().execute(
                     "UPDATE summary_requests SET status = 'invalidated', updated_at = ?1, completed_at = ?1 WHERE id = ?2 AND status = 'pending'",
                     params![now, req.id],
@@ -986,13 +1016,18 @@ impl SummaryRequest {
             agent_candidate.id,
             &instructions,
         );
+        let through_message_id = match input.scope {
+            SummaryScope::Thread => sources.source_ids.iter().copied().max(),
+            SummaryScope::Block | SummaryScope::SpinOffDraft => input.through_message_id,
+        };
         let now = tx.now();
 
         if !input.refresh
             && input.scope != SummaryScope::SpinOffDraft
-            && let Some(cached) =
-                Self::find_matching_cache(tx.conn(), tx.rich_text(), &cache_key, now)?
+            && let Some(cached) = Self::find_matching_cache(tx.conn(), &cache_key, now)?
         {
+            // Nothing was dispatched, so the key stays free: a retry reuses again, or asks once
+            // the thread has moved on.
             return Ok(CreateSummaryOutcome::Reused(cached));
         }
 
@@ -1043,7 +1078,7 @@ impl SummaryRequest {
                 agent_candidate.id,
                 input.scope.as_str(),
                 scope_key,
-                input.through_message_id,
+                through_message_id,
                 source_ids_json,
                 sources.fingerprint,
                 cache_key,
@@ -1132,7 +1167,7 @@ impl SummaryRequest {
             agent_id: agent_candidate.id,
             scope: input.scope,
             scope_key: final_scope_key,
-            through_message_id: input.through_message_id,
+            through_message_id,
             source_ids: sources.source_ids,
             source_fingerprint: sources.fingerprint,
             cache_key,
@@ -1187,16 +1222,19 @@ impl SummaryRequest {
     /// source fingerprints on read.
     pub fn list_shared_for_thread(
         conn: &Connection,
-        rich_text: &dyn RichText,
         thread_id: i64,
         now: Timestamp,
     ) -> Result<Vec<SharedSummaryEntry>> {
         let rows = query_all(
             conn,
-            "SELECT * FROM summary_requests
-             WHERE thread_id = ?1 AND scope IN ('thread', 'block')
+            "SELECT * FROM (
+                 SELECT *,
+                        ROW_NUMBER() OVER (PARTITION BY scope_key ORDER BY id DESC) AS recency,
+                        ROW_NUMBER() OVER (PARTITION BY scope_key, status ORDER BY id DESC) AS status_recency
+                 FROM summary_requests WHERE thread_id = ?1 AND scope IN ('thread', 'block'))
+             WHERE recency = 1 OR (status = 'ready' AND status_recency <= ?2)
              ORDER BY id DESC",
-            [thread_id],
+            params![thread_id, MAX_READY_CANDIDATES],
             Self::from_row,
         )?;
         let mut grouped: Vec<(String, Vec<SummaryRequest>)> = Vec::new();
@@ -1208,44 +1246,31 @@ impl SummaryRequest {
             }
         }
 
-        let thread = ChannelThread::find_by_id(conn, thread_id)?;
-        let root_id = thread.as_ref().and_then(|t| t.parent_message_id);
-
         let mut entries = Vec::with_capacity(grouped.len());
         for (scope_key, bucket) in grouped {
-            let latest = bucket[0].clone();
-            let latest_effective_status = effective_status(conn, rich_text, &latest, now)?;
-            let mut ready = None;
-            for candidate in &bucket {
-                if candidate.status == SummaryStatus::Ready
-                    && fingerprint_matches_live(conn, rich_text, candidate)?
-                {
-                    ready = Some(candidate.clone());
-                    break;
+            let mut bucket = bucket.into_iter();
+            let Some(latest) = bucket.next() else {
+                continue;
+            };
+            let latest_effective_status = effective_status(conn, &latest, now)?;
+            let mut ready =
+                (latest_effective_status == SummaryStatus::Ready).then(|| latest.clone());
+            while ready.is_none()
+                && let Some(candidate) = bucket.next()
+            {
+                if fingerprint_matches_live(conn, &candidate)? {
+                    ready = Some(candidate);
                 }
             }
             let newer_count = if latest.scope == SummaryScope::Thread {
-                let reference = ready.as_ref().unwrap_or(&latest);
-                let last_reply_id = reference
-                    .source_ids
-                    .iter()
-                    .copied()
-                    .filter(|id| Some(*id) != root_id)
-                    .max();
-                match last_reply_id {
-                    Some(last_id) => conn.query_row(
-                        "SELECT COUNT(*) FROM messages
-                         WHERE thread_id = ?1 AND system_note = 0 AND streaming = 0 AND id > ?2",
-                        params![thread_id, last_id],
-                        |r| r.get(0),
-                    )?,
-                    None => conn.query_row(
-                        "SELECT COUNT(*) FROM messages
-                         WHERE thread_id = ?1 AND system_note = 0 AND streaming = 0",
-                        [thread_id],
-                        |r| r.get(0),
-                    )?,
-                }
+                let covered = &ready.as_ref().unwrap_or(&latest).source_ids;
+                conn.query_row_cached(
+                    "SELECT COUNT(*) FROM messages
+                     WHERE thread_id = ?1 AND system_note = 0 AND streaming = 0
+                       AND id NOT IN (SELECT value FROM json_each(?2))",
+                    params![thread_id, serde_json::json!(covered).to_string()],
+                    |r| r.get(0),
+                )?
             } else {
                 0
             };
@@ -1400,7 +1425,7 @@ impl SummaryRequest {
             return Ok(SubmitResultOutcome::Expired);
         }
 
-        if !fingerprint_matches_live(tx.conn(), tx.rich_text(), &req)? {
+        if !fingerprint_matches_live(tx.conn(), &req)? {
             tx.conn().execute(
                 "UPDATE summary_requests SET status = 'invalidated', updated_at = ?1, completed_at = ?1 WHERE id = ?2",
                 params![now, id],
@@ -1458,7 +1483,6 @@ impl SummaryRequest {
 
 pub fn effective_status(
     conn: &Connection,
-    rich_text: &dyn RichText,
     req: &SummaryRequest,
     now: Timestamp,
 ) -> Result<SummaryStatus> {
@@ -1466,7 +1490,7 @@ pub fn effective_status(
         return Ok(SummaryStatus::Expired);
     }
     if matches!(req.status, SummaryStatus::Pending | SummaryStatus::Ready)
-        && !fingerprint_matches_live(conn, rich_text, req)?
+        && !fingerprint_matches_live(conn, req)?
     {
         return Ok(SummaryStatus::Invalidated);
     }

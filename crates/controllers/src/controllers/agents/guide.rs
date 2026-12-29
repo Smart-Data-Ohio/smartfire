@@ -109,8 +109,9 @@ When a person asks for a summary, you receive a DM identifying `Summary request 
 - Follow `instructions` if present, stay concise, and cite source messages clearly.
 - When `expects_title_and_brief` is `true`, put a single-line title on line 1 (no markdown heading) and the brief on the lines below.
 - Submit once via `POST {url}/agents/summary_requests/<id>/result` with `{{"body": "...", "model": "..."}}` or `{{"error": "..."}}` (MCP: `submit_summary_result`). Max body is 8,000 characters; max error is 500 characters. Do not duplicate the summary in chat.
-- A `409 Conflict` means the request expired, was cancelled, or its source messages changed; stop cleanly without retrying with a new payload.
-- Spin off a conversation with `POST {url}/rooms/<room_id>/agents/spin_offs` (MCP: `create_spin_off`).
+- A `409 Conflict` from either call means the request expired, was cancelled, or its source messages were edited or deleted; stop cleanly without retrying with a new payload. New replies don't change a request: summarize the `sources` you were given.
+- Spin off a conversation with `POST {url}/rooms/<room_id>/agents/spin_offs` and `{{"source_message_id": <id>}}`, plus optional `title`, `body` and `client_message_id` (MCP: `create_spin_off`). It counts toward your daily message cap. Repeating a `client_message_id` returns the spin-off it made.
+- You are asked to draft a spin-off's title and brief only when a person spins off a message that is in a public thread or has one.
 
 ## Rate limits and budgets
 

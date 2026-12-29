@@ -3,12 +3,16 @@
 //! - `POST /agents/summary_requests/:id/result` (MCP: `submit_summary_result`)
 //! - `POST /rooms/:room_id/agents/spin_offs` (MCP: `create_spin_off`)
 
+use std::collections::HashMap;
+
 use campfire_db::models::agent_access;
+use campfire_db::models::agent_posting::{self, PostingCheck};
 use campfire_db::models::spin_off::{CreateSpinOffInput, CreateSpinOffOutcome, ThreadSpinOff};
 use campfire_db::models::summary::{
-    SubmitResultOutcome, SummaryRequest, SummaryScope, live_sources_for_request,
+    SubmitResultOutcome, SummaryRequest, SummaryScope, SummarySourceMessage, SummaryStatus,
+    effective_status, live_sources_for_request,
 };
-use campfire_db::{Agent, ChannelThread, Room};
+use campfire_db::{Agent, ChannelThread, User};
 use campfire_kit::{Ctx, Result};
 use serde_json::{Value, json};
 
@@ -89,20 +93,40 @@ fn request_summary_json(req: &SummaryRequest) -> Value {
     })
 }
 
+fn source_json(message: &SummarySourceMessage, authors: &HashMap<i64, String>) -> Value {
+    json!({
+        "id": message.id,
+        "author": authors.get(&message.creator_id).map_or("Unknown", String::as_str),
+        "body": message.body,
+        "created_at": message.created_at.to_wire(),
+    })
+}
+
 pub(super) async fn show_operation(
     c: &Ctx,
     agent_id: i64,
     request_id: i64,
 ) -> Result<ServiceResult> {
     let rich_text = c.app().db.env().rich_text.clone();
+    let now = campfire_db::Timestamp::from_jiff(c.now());
     c.app()
         .db
-        .read(move |conn| {
+        .read_snapshot(move |conn| {
             let Some((req, _agent, _thread)) =
                 SummaryRequest::authorized_for_agent(conn, request_id, agent_id)?
             else {
                 return Ok(ServiceResult::fail("Summary request not found", 404));
             };
+            let status = effective_status(conn, &req, now)?;
+            if matches!(
+                status,
+                SummaryStatus::Cancelled | SummaryStatus::Expired | SummaryStatus::Invalidated
+            ) {
+                return Ok(ServiceResult::fail(
+                    format!("Summary request is {}", status.as_str()),
+                    409,
+                ));
+            }
             let sources = live_sources_for_request(conn, rich_text.as_ref(), &req)?;
             let expects_title_and_brief = if req.scope == SummaryScope::SpinOffDraft {
                 ThreadSpinOff::find_by_draft_request(conn, req.id)?
@@ -110,36 +134,18 @@ pub(super) async fn show_operation(
             } else {
                 false
             };
-            let (root_message, source_rows) = match sources {
-                Some(snapshot) => {
-                    let root = snapshot.root.map(|m| {
-                        json!({
-                            "id": m.id,
-                            "author": m.author_name,
-                            "body": m.body,
-                            "created_at": m.created_at.to_wire(),
-                        })
-                    });
-                    let rows: Vec<Value> = snapshot
-                        .sources
-                        .into_iter()
-                        .map(|m| {
-                            json!({
-                                "id": m.id,
-                                "author": m.author_name,
-                                "body": m.body,
-                                "created_at": m.created_at.to_wire(),
-                            })
-                        })
-                        .collect();
-                    (root, rows)
-                }
-                None => (None, Vec::new()),
-            };
+            let (root, rows) = sources.map_or((None, Vec::new()), |s| (s.root, s.sources));
+            let author_ids: Vec<i64> = root.iter().chain(&rows).map(|m| m.creator_id).collect();
+            let authors: HashMap<i64, String> = User::where_ids(conn, &author_ids)?
+                .into_iter()
+                .map(|user| (user.id, user.display_name().to_owned()))
+                .collect();
+            let root_message = root.map(|m| source_json(&m, &authors));
+            let source_rows: Vec<Value> = rows.iter().map(|m| source_json(m, &authors)).collect();
             Ok(ServiceResult::ok(
                 json!({
                     "id": req.id,
-                    "status": req.status.as_str(),
+                    "status": status.as_str(),
                     "scope": req.scope.as_str(),
                     "scope_key": req.scope_key,
                     "room_id": req.room_id,
@@ -269,6 +275,11 @@ pub(super) async fn create_spin_off_operation(
                     403,
                 ));
             }
+            let Some(dest_room) = agent_access::find_room(tx.conn(), &agent, destination_room_id)?
+                .filter(|room| room.deleted_at.is_none())
+            else {
+                return Ok(ServiceResult::fail("Room not found", 404));
+            };
             let Some(source_message) =
                 campfire_db::Message::find_by_id(tx.conn(), source_message_id)?
             else {
@@ -295,21 +306,25 @@ pub(super) async fn create_spin_off_operation(
             {
                 return Ok(ServiceResult::fail("Source message not found", 404));
             }
-            let Some(dest_room) = Room::find_by_id(tx.conn(), destination_room_id)? else {
-                return Ok(ServiceResult::fail("Room not found", 404));
-            };
-            if dest_room.deleted_at.is_some()
-                || !agent_access::capability_for_agent(
-                    tx.conn(),
-                    agent.id,
-                    "post_messages",
-                    Some(dest_room.id),
-                )?
-            {
+            if !agent_access::capability_for_agent(
+                tx.conn(),
+                agent.id,
+                "post_messages",
+                Some(dest_room.id),
+            )? {
                 return Ok(ServiceResult::fail(
                     "Forbidden: agent lacks post_messages capability",
                     403,
                 ));
+            }
+            match agent_posting::prepare(tx, agent.id, dest_room.id, client_message_id.as_deref()) {
+                // `ThreadSpinOff::create` answers a replay with the spin-off it made.
+                Ok(PostingCheck::Allowed | PostingCheck::Replay(_)) => {}
+                Ok(PostingCheck::Budget(payload)) => return Ok(ServiceResult::budget(payload)),
+                Err(campfire_db::Error::PostingRestricted(mode)) => {
+                    return Ok(ServiceResult::fail(mode.refusal(), 403));
+                }
+                Err(error) => return Err(error),
             }
             match ThreadSpinOff::create(
                 tx,
@@ -327,9 +342,10 @@ pub(super) async fn create_spin_off_operation(
                     spin_off,
                     child_message,
                     copied_source,
+                    replayed,
                     ..
-                } => Ok(ServiceResult::ok(
-                    json!({
+                } => {
+                    let payload = json!({
                         "id": spin_off.id,
                         "source_room_id": spin_off.source_room_id,
                         "source_thread_id": spin_off.source_thread_id,
@@ -338,9 +354,13 @@ pub(super) async fn create_spin_off_operation(
                         "child_message_id": child_message.id,
                         "title": spin_off.title,
                         "copied_source": copied_source,
-                    }),
-                    201,
-                )),
+                    });
+                    Ok(if replayed {
+                        ServiceResult::replayed(payload)
+                    } else {
+                        ServiceResult::ok(payload, 201)
+                    })
+                }
                 CreateSpinOffOutcome::NotFound => Ok(ServiceResult::fail(
                     "Source or destination room not found",
                     404,

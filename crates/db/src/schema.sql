@@ -1358,6 +1358,9 @@ CREATE INDEX "index_summary_requests_on_cache_key_status"
     ON "summary_requests" ("cache_key", "status");
 CREATE INDEX "index_summary_requests_on_requester_status"
     ON "summary_requests" ("requester_id", "status");
+CREATE INDEX "index_summary_requests_on_dm_message_id"
+    ON "summary_requests" ("dm_message_id")
+    WHERE "dm_message_id" IS NOT NULL;
 CREATE TABLE "thread_spin_offs" (
     "id" integer PRIMARY KEY AUTOINCREMENT NOT NULL,
     "source_room_id" integer NOT NULL REFERENCES "rooms" ("id") ON DELETE CASCADE,

@@ -121,7 +121,13 @@ export function menuSections(context: MenuContext): readonly (readonly MenuEntry
 
   if (permissions.forward) {
     keep.push(entry("forward", "Forward…", "forward", shortcutKeys("message-forward")));
+  }
+
+  if (permissions.spinOff) {
     keep.push(entry("spin-off", "Spin off thread", "arrow-up-right"));
+  }
+
+  if (permissions.forward) {
     keep.push(entry("spin-off-to", "Spin off to…", "arrow-up-right"));
   }
 

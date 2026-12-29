@@ -105,6 +105,7 @@ import type { ThreadIndicator } from "../gen/ThreadIndicator.ts";
 import type { ThreadIndicatorChanged } from "../gen/ThreadIndicatorChanged.ts";
 import type { ThreadRead } from "../gen/ThreadRead.ts";
 import type { ThreadRemoved } from "../gen/ThreadRemoved.ts";
+import type { ThreadSpinOffsUpdated } from "../gen/ThreadSpinOffsUpdated.ts";
 import type { ThreadSummariesUpdated } from "../gen/ThreadSummariesUpdated.ts";
 import type { ThreadUnread } from "../gen/ThreadUnread.ts";
 import type { Typing } from "../gen/Typing.ts";
@@ -888,6 +889,10 @@ export const payloads = {
     updatedAt: nullableString,
   }),
   "thread_summaries.updated": fieldsOf<ThreadSummariesUpdated>({
+    roomId: isInt,
+    threadId: isInt,
+  }),
+  "thread_spin_offs.updated": fieldsOf<ThreadSpinOffsUpdated>({
     roomId: isInt,
     threadId: isInt,
   }),

@@ -54,6 +54,8 @@ export interface MessagePermissions {
   readonly thread: boolean;
   /** Mark the room unread from it (root timeline only). */
   readonly markUnread: boolean;
+  /** Post a message in this room that starts a conversation from it. */
+  readonly spinOff: boolean;
   /** Creating a Fizzy card also posts its link in this room. */
   readonly fizzy: boolean;
   /**
@@ -93,6 +95,7 @@ export function messagePermissions(
     reply: canPost && !note && !locked,
     thread: human && !note && (message.thread !== null || (root && canPost)),
     markUnread: human && root,
+    spinOff: canPost && !note,
     fizzy: canPost && !note,
     publish:
       (own || admin) &&

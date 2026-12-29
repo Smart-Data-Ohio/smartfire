@@ -31,13 +31,20 @@ export function DefaultSummaryAgentForm({ workspace }: { readonly workspace: Wor
     );
   }, [workspace.defaultSummaryAgentId]);
 
+  // The saved agent stays listed once it's paused or suspended, so the form shows what's set.
   const workspaceAgents = Object.values(rows)
-    .filter((row) => row.kind === "workspace" && !row.paused && !row.suspended)
+    .filter(
+      (row) =>
+        String(row.agentId) === value ||
+        (row.kind === "workspace" && !row.paused && !row.suspended),
+    )
     .map((row) => ({
       id: row.agentId,
       name: users[row.userId]?.name ?? `Agent ${row.agentId}`,
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
+
+  const listed = value === "" || workspaceAgents.some((agent) => String(agent.id) === value);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -72,6 +79,7 @@ export function DefaultSummaryAgentForm({ workspace }: { readonly workspace: Wor
           onChange={(event) => setValue(event.target.value)}
         >
           <option value="">None</option>
+          {listed ? null : <option value={value}>{`Agent ${value}`}</option>}
           {workspaceAgents.map((agent) => (
             <option key={agent.id} value={String(agent.id)}>
               {agent.name}
@@ -85,7 +93,7 @@ export function DefaultSummaryAgentForm({ workspace }: { readonly workspace: Wor
         loading={busy("summary-agent")}
         disabled={busy("summary-agent") || !dirty}
       >
-        Save
+        Save summary agent
       </Button>
     </form>
   );

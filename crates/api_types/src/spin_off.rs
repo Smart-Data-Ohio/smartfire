@@ -96,3 +96,11 @@ pub struct SpinOffShared {
     pub source_thread_id: i64,
     pub message_id: i64,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ThreadSpinOffsUpdated {
+    pub room_id: i64,
+    pub thread_id: i64,
+}

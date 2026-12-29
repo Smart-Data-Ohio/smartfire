@@ -23,8 +23,11 @@ import {
 } from "../json.ts";
 import { escapeHtml, renderMarkdown } from "../markdown.ts";
 import { BOT_ID, timestamp, VIEWER_ID } from "../seed.ts";
+import type { Outgoing } from "../sync.ts";
 import { firstId, type Route, route, type S2Context } from "./context.ts";
 import { buildMessage, locate, plainDraft } from "./model.ts";
+
+type SharedScope = Exclude<SummaryScope, "spin_off_draft">;
 
 interface StoredSummary {
   id: number;
@@ -32,13 +35,15 @@ interface StoredSummary {
   threadId: number;
   requesterId: number;
   agentId: number;
-  scope: SummaryScope;
+  scope: SharedScope;
   scopeKey: string;
   status: SummaryStatus;
   body: string | null;
   errorMessage: string | null;
   modelLabel: string | null;
   sourceIds: number[];
+  /** What the covered messages said when it was requested. */
+  fingerprint: string | null;
   idempotencyKey: string | null;
   requestKey: string;
   createdAt: string;
@@ -57,7 +62,7 @@ interface StoredSpinOff {
   childThreadId: number | null;
   creatorId: number;
   title: string;
-  titleRenamed: boolean;
+  clientMessageId: string | null;
   createdAt: string;
 }
 
@@ -65,6 +70,8 @@ export interface MockSummaries {
   readonly routes: readonly Route[];
   readonly reset: () => void;
   readonly summarySettings: () => SummarySettings;
+  /** What a thread's open panes hear after these events, as the server tells them. */
+  readonly changedBy: (events: readonly Outgoing[]) => Outgoing[];
   readonly complete: (
     requestId: number,
     body: string | null,
@@ -83,26 +90,8 @@ function authorOf(user: User | undefined, id: number): RoomDocAuthor {
   };
 }
 
-function parseScope(raw: string | null): SummaryScope {
-  switch (raw) {
-    case "block":
-      return "block";
-    case "spin_off_draft":
-      return "spin_off_draft";
-    default:
-      return "thread";
-  }
-}
-
-function makeScopeKey(scope: SummaryScope, messageIds: readonly number[], nextId: number): string {
-  switch (scope) {
-    case "block":
-      return `block:${messageIds[0] ?? 0}`;
-    case "thread":
-      return "thread";
-    case "spin_off_draft":
-      return `spin_off_draft:${nextId}`;
-  }
+function makeScopeKey(scope: SharedScope, messageIds: readonly number[]): string {
+  return scope === "block" ? `block:${messageIds[0] ?? 0}` : "thread";
 }
 
 function numberArrayField(body: JsonRecord, key: string): number[] {
@@ -126,6 +115,8 @@ export function createSummaries(ctx: S2Context): MockSummaries {
   let nextSpinOffId = 1;
   let requests: StoredSummary[] = [];
   let spinOffs: StoredSpinOff[] = [];
+  /** The message each `<spin-off>-<reply>` was shared as. */
+  let shares = new Map<string, number>();
 
   let pref: SummarySettings = {
     summaryAgentId: null,
@@ -157,14 +148,88 @@ export function createSummaries(ctx: S2Context): MockSummaries {
     };
   };
 
-  const emitSummariesUpdated = (roomId: number, threadId: number) => {
-    ctx.publish([
-      {
-        topic: `thread:${threadId}`,
-        type: "thread_summaries.updated",
-        data: { roomId, threadId },
-      },
-    ]);
+  const findMessage = (id: number): MessageDTO | undefined => locate(ctx.world(), id)?.message;
+
+  const summariesUpdated = ({ roomId, threadId }: StoredSummary): Outgoing => ({
+    topic: `thread:${threadId}`,
+    type: "thread_summaries.updated",
+    data: { roomId, threadId },
+  });
+
+  /** The thread a spin-off came from: the one its source is in, or began. */
+  const sourceThreadOf = (row: StoredSpinOff) =>
+    row.sourceThreadId === null
+      ? [...ctx.world().threads.values()].find(
+          (thread) => thread.parentMessageId === row.sourceMessageId,
+        )
+      : ctx.world().threads.get(row.sourceThreadId);
+
+  const spinOffsUpdated = (row: StoredSpinOff): Outgoing[] => {
+    const thread = sourceThreadOf(row);
+
+    return thread === undefined
+      ? []
+      : [
+          {
+            topic: `thread:${thread.id}`,
+            type: "thread_spin_offs.updated",
+            data: { roomId: row.sourceRoomId, threadId: thread.id },
+          },
+        ];
+  };
+
+  const changedBy = (events: readonly Outgoing[]): Outgoing[] => {
+    const changed: Outgoing[] = [];
+
+    for (const event of events) {
+      if (
+        event.type !== "message.created" &&
+        event.type !== "message.updated" &&
+        event.type !== "message.removed"
+      ) {
+        continue;
+      }
+
+      const { id: messageId, threadId } = event.data;
+
+      const summarized = requests.find(
+        (row) =>
+          row.threadId === threadId ||
+          ctx.world().threads.get(row.threadId)?.parentMessageId === messageId,
+      );
+
+      if (summarized !== undefined) changed.push(summariesUpdated(summarized));
+
+      if (event.type === "message.removed") {
+        const gone = spinOffs.filter(
+          (row) => row.childMessageId === messageId || row.sourceMessageId === messageId,
+        );
+
+        changed.push(...gone.flatMap(spinOffsUpdated));
+        spinOffs = spinOffs.filter((row) => !gone.includes(row));
+      }
+    }
+
+    return changed;
+  };
+
+  /** `null` once a covered message is gone. */
+  const fingerprintOf = (sourceIds: readonly number[]): string | null => {
+    const sources = sourceIds.map(findMessage);
+
+    return sources.includes(undefined)
+      ? null
+      : JSON.stringify(sources.map((source) => [source?.markdownSource, source?.bodyHtml]));
+  };
+
+  const effectiveStatus = (row: StoredSummary): SummaryStatus => {
+    if (row.status !== "pending" && row.status !== "ready") return row.status;
+
+    if (row.status === "pending" && Date.parse(row.expiresAt) <= ctx.now()) return "expired";
+
+    return row.fingerprint !== null && fingerprintOf(row.sourceIds) === row.fingerprint
+      ? row.status
+      : "invalidated";
   };
 
   const toRequestState = (row: StoredSummary): SummaryRequestState => ({
@@ -173,7 +238,7 @@ export function createSummaries(ctx: S2Context): MockSummaries {
     threadId: row.threadId,
     scope: row.scope,
     scopeKey: row.scopeKey,
-    status: row.status,
+    status: effectiveStatus(row),
     agent: agentAuthor(),
     requesterId: row.requesterId,
     body: row.body,
@@ -206,8 +271,6 @@ export function createSummaries(ctx: S2Context): MockSummaries {
       lastReplyAt: childThread?.lastActivityAt ?? null,
     };
   };
-
-  const findMessage = (id: number): MessageDTO | undefined => locate(ctx.world(), id)?.message;
 
   const canCopy = (sourceRoomId: number, sourceThreadId: number | null, destRoomId: number) => {
     const world = ctx.world();
@@ -242,7 +305,7 @@ export function createSummaries(ctx: S2Context): MockSummaries {
       const grouped = new Map<string, StoredSummary[]>();
 
       for (const row of [...requests].reverse()) {
-        if (row.threadId !== threadId || row.scope === "spin_off_draft") continue;
+        if (row.threadId !== threadId) continue;
 
         const bucket = grouped.get(row.scopeKey) ?? [];
 
@@ -254,24 +317,32 @@ export function createSummaries(ctx: S2Context): MockSummaries {
 
       for (const [scopeKey, bucket] of grouped) {
         const latest = bucket[0]!;
-        const ready = bucket.find((row) => row.status === "ready") ?? null;
+        const ready = bucket.find((row) => effectiveStatus(row) === "ready") ?? null;
         const display = ready ?? latest;
+        const latestStatus = effectiveStatus(latest);
+        const status = latestStatus === "invalidated" && ready !== null ? "ready" : latestStatus;
+        const requested = latest.requesterId === VIEWER_ID;
+
+        const newerCount =
+          latest.scope === "thread"
+            ? thread.messages.filter((message) => !display.sourceIds.includes(message.id)).length
+            : 0;
 
         summaries.push({
           scope: latest.scope,
           scopeKey,
-          status: latest.status,
+          status,
           requestId: latest.id,
           requesterId: latest.requesterId,
-          canCancel: latest.requesterId === VIEWER_ID && latest.status === "pending",
+          canCancel: requested && status === "pending",
           agent: agentAuthor(),
           body: ready?.body ?? null,
           bodyHtml: ready?.body ? renderSummaryHtml(ready.body) : null,
           modelLabel: ready?.modelLabel ?? null,
-          errorMessage: latest.status === "failed" ? latest.errorMessage : null,
+          errorMessage: requested && status === "failed" ? latest.errorMessage : null,
           sourceIds: display.sourceIds,
-          newerCount: 0,
-          stale: false,
+          newerCount,
+          stale: newerCount > 0,
           updatedAt: latest.updatedAt,
           completedAt: ready?.completedAt ?? null,
           expiresAt: latest.expiresAt,
@@ -299,7 +370,16 @@ export function createSummaries(ctx: S2Context): MockSummaries {
       }
 
       const body = isRecord(req.body) ? req.body : {};
-      const scope = parseScope(stringField(body, "scope"));
+      const scope = stringField(body, "scope");
+
+      if (scope !== "thread" && scope !== "block") {
+        throw validation("scope", "must be thread or block");
+      }
+
+      if (intField(body, "throughMessageId") !== null) {
+        throw validation("throughMessageId", "is not accepted for this scope");
+      }
+
       const messageIds = numberArrayField(body, "messageIds");
       const refresh = booleanField(body, "refresh") ?? false;
       const requestKey = JSON.stringify([threadId, scope, messageIds, refresh]);
@@ -316,16 +396,24 @@ export function createSummaries(ctx: S2Context): MockSummaries {
         throw conflict("Idempotency-Key was already used with a different summary request");
       }
 
-      const scopeKey = makeScopeKey(scope, messageIds, nextSummaryId);
+      const scopeKey = makeScopeKey(scope, messageIds);
 
-      if (!refresh && scope !== "spin_off_draft") {
+      const sourceIds =
+        scope === "block"
+          ? messageIds
+          : [thread.parentMessageId, ...thread.messages.map((m) => m.id)].filter(isNumber);
+
+      const fingerprint = fingerprintOf(sourceIds);
+
+      if (!refresh) {
         const cached = [...requests]
           .reverse()
           .find(
             (r) =>
               r.threadId === threadId &&
               r.scopeKey === scopeKey &&
-              (r.status === "ready" || r.status === "pending"),
+              r.sourceIds.join() === sourceIds.join() &&
+              ["ready", "pending"].includes(effectiveStatus(r)),
           );
 
         if (cached !== undefined) {
@@ -335,7 +423,6 @@ export function createSummaries(ctx: S2Context): MockSummaries {
 
       const nowMs = ctx.now();
       const createdAt = timestamp(nowMs);
-      const sourceIds = scope === "block" ? messageIds : thread.messages.map((m) => m.id);
 
       const row: StoredSummary = {
         id: nextSummaryId++,
@@ -350,6 +437,7 @@ export function createSummaries(ctx: S2Context): MockSummaries {
         errorMessage: null,
         modelLabel: null,
         sourceIds,
+        fingerprint,
         idempotencyKey,
         requestKey,
         createdAt,
@@ -359,10 +447,7 @@ export function createSummaries(ctx: S2Context): MockSummaries {
       };
 
       requests.push(row);
-
-      if (scope !== "spin_off_draft") {
-        emitSummariesUpdated(row.roomId, row.threadId);
-      }
+      ctx.publish([summariesUpdated(row)]);
 
       return ok(toRequestState(row), 201);
     }),
@@ -389,9 +474,7 @@ export function createSummaries(ctx: S2Context): MockSummaries {
       row.updatedAt = now;
       row.completedAt = now;
 
-      if (row.scope !== "spin_off_draft") {
-        emitSummariesUpdated(row.roomId, row.threadId);
-      }
+      ctx.publish([summariesUpdated(row)]);
 
       return ok(toRequestState(row));
     }),
@@ -415,6 +498,37 @@ export function createSummaries(ctx: S2Context): MockSummaries {
       if (source === undefined) throw notFound("Not found");
 
       const copiedSource = canCopy(source.roomId, source.threadId, destRoomId);
+      const clientMessageId = stringField(body, "clientMessageId");
+
+      const made = (record: StoredSpinOff, message: MessageDTO): SpinOffCreated => ({
+        id: record.id,
+        sourceRoomId: record.sourceRoomId,
+        sourceThreadId: record.sourceThreadId,
+        sourceMessageId: record.sourceMessageId,
+        childRoomId: record.childRoomId,
+        childMessageId: record.childMessageId,
+        childThreadId: record.childThreadId,
+        title: record.title,
+        copiedSource,
+        draftRequestId: null,
+        message,
+      });
+
+      const earlier = spinOffs.find(
+        (row) =>
+          clientMessageId !== null &&
+          row.clientMessageId === clientMessageId &&
+          row.childRoomId === destRoomId &&
+          row.sourceMessageId === source.id,
+      );
+
+      const earlierMessage =
+        earlier === undefined ? undefined : findMessage(earlier.childMessageId);
+
+      if (earlier !== undefined && earlierMessage !== undefined) {
+        return ok(made(earlier, earlierMessage));
+      }
+
       const explicitTitle = stringField(body, "title")?.trim() ?? "";
       const explicitBody = stringField(body, "body")?.trim() ?? "";
 
@@ -451,11 +565,7 @@ export function createSummaries(ctx: S2Context): MockSummaries {
         childId,
         destRoomId,
         null,
-        plainDraft(
-          VIEWER_ID,
-          childText,
-          stringField(body, "clientMessageId") ?? `spin-off-${spinOffId}`,
-        ),
+        plainDraft(VIEWER_ID, childText, clientMessageId ?? `spin-off-${spinOffId}`),
         now,
         ctx.mentionables(),
       );
@@ -473,28 +583,17 @@ export function createSummaries(ctx: S2Context): MockSummaries {
         childThreadId: null,
         creatorId: VIEWER_ID,
         title,
-        titleRenamed: explicitTitle !== "",
+        clientMessageId,
         createdAt: now,
       };
 
       spinOffs.push(record);
-      ctx.publish([{ topic: `room:${destRoomId}`, type: "message.created", data: childMessage }]);
+      ctx.publish([
+        { topic: `room:${destRoomId}`, type: "message.created", data: childMessage },
+        ...spinOffsUpdated(record),
+      ]);
 
-      const result: SpinOffCreated = {
-        id: record.id,
-        sourceRoomId: record.sourceRoomId,
-        sourceThreadId: record.sourceThreadId,
-        sourceMessageId: record.sourceMessageId,
-        childRoomId: record.childRoomId,
-        childMessageId: record.childMessageId,
-        childThreadId: null,
-        title: record.title,
-        copiedSource,
-        draftRequestId: null,
-        message: childMessage,
-      };
-
-      return ok(result, 201);
+      return ok(made(record, childMessage), 201);
     }),
 
     route("GET", /^\/threads\/(\d+)\/spin_offs$/, (req) => {
@@ -540,14 +639,16 @@ export function createSummaries(ctx: S2Context): MockSummaries {
       }
 
       row.title = rawTitle;
-      row.titleRenamed = true;
 
       const msg = findMessage(childMessageId);
 
       if (msg !== undefined && msg.spunOffFrom !== undefined) {
         msg.spunOffFrom = { ...msg.spunOffFrom, spinOffTitle: rawTitle };
         msg.updatedAt = timestamp(ctx.now());
-        ctx.publish([{ topic: `room:${row.childRoomId}`, type: "message.updated", data: msg }]);
+        ctx.publish([
+          { topic: `room:${row.childRoomId}`, type: "message.updated", data: msg },
+          ...spinOffsUpdated(row),
+        ]);
       }
 
       return ok(toSpinOffItem(row));
@@ -569,15 +670,19 @@ export function createSummaries(ctx: S2Context): MockSummaries {
 
       if (reply === undefined || reply.threadId === null) throw notFound("Not found");
 
-      const sourceThreadId = row.sourceThreadId ?? 0;
+      const sourceThread = sourceThreadOf(row);
 
-      if (sourceThreadId === 0) {
+      if (sourceThread === undefined) {
         throw validation("messageId", "parent thread not available");
       }
 
-      const sourceThread = world.threads.get(sourceThreadId);
+      const sourceThreadId = sourceThread.id;
+      const shareKey = `${spinOffId}-${replyId}`;
+      const shared = shares.get(shareKey);
 
-      if (sourceThread === undefined) throw notFound("Not found");
+      if (shared !== undefined && findMessage(shared) !== undefined) {
+        return ok({ sourceRoomId: row.sourceRoomId, sourceThreadId, messageId: shared });
+      }
 
       const link = `/app/r/${row.childRoomId}/t/${reply.threadId}?m=${reply.id}`;
       const postedId = world.nextMessageId++;
@@ -589,12 +694,13 @@ export function createSummaries(ctx: S2Context): MockSummaries {
         plainDraft(
           VIEWER_ID,
           `Shared from spin-off [${row.title}](${link})`,
-          `share-${spinOffId}-${replyId}-${postedId}`,
+          `spin-off-share-${shareKey}`,
         ),
         timestamp(ctx.now()),
         ctx.mentionables(),
       );
 
+      shares.set(shareKey, posted.id);
       sourceThread.messages.push(posted);
       sourceThread.lastActivityAt = posted.createdAt;
       ctx.publish([{ topic: `thread:${sourceThreadId}`, type: "message.created", data: posted }]);
@@ -618,7 +724,7 @@ export function createSummaries(ctx: S2Context): MockSummaries {
   ): SummaryRequestState | null => {
     const row = requests.find((r) => r.id === requestId);
 
-    if (row === undefined) return null;
+    if (row === undefined || effectiveStatus(row) !== "pending") return null;
 
     const now = timestamp(ctx.now());
 
@@ -635,9 +741,7 @@ export function createSummaries(ctx: S2Context): MockSummaries {
     row.updatedAt = now;
     row.completedAt = now;
 
-    if (row.scope !== "spin_off_draft") {
-      emitSummariesUpdated(row.roomId, row.threadId);
-    }
+    ctx.publish([summariesUpdated(row)]);
 
     return toRequestState(row);
   };
@@ -649,9 +753,11 @@ export function createSummaries(ctx: S2Context): MockSummaries {
       nextSpinOffId = 1;
       requests = [];
       spinOffs = [];
+      shares = new Map();
       pref = { summaryAgentId: null, summaryPrompt: "", maxPromptChars: 2000 };
     },
     summarySettings: () => pref,
+    changedBy,
     complete,
   };
 }

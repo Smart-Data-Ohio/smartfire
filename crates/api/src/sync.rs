@@ -756,6 +756,7 @@ fn event_thread_id(event: &api::SyncEvent) -> Option<i64> {
         api::SyncPayload::PollBallot(ballot) => ballot.thread_id,
         api::SyncPayload::AgentSteps(steps) => steps.thread_id,
         api::SyncPayload::ThreadSummariesUpdated(updated) => Some(updated.thread_id),
+        api::SyncPayload::ThreadSpinOffsUpdated(updated) => Some(updated.thread_id),
         api::SyncPayload::ActivityItem(change) => {
             change.item.as_ref().and_then(|item| item.source.thread_id)
         }
@@ -799,6 +800,7 @@ fn event_thread_id(event: &api::SyncEvent) -> Option<i64> {
 #[derive(Default)]
 struct ViewerAccess {
     messages: campfire_db::models::announcement::ReplayAccess,
+    spin_offs: HashMap<i64, api::SpinOffOrigin>,
     readable: BTreeSet<i64>,
     pins: HashMap<i64, (i64, i64)>,
     scheduled: HashMap<i64, api::ScheduledMessage>,
@@ -808,6 +810,8 @@ struct ViewerAccess {
 struct BatchIds {
     rooms: BTreeSet<i64>,
     copies: BTreeSet<i64>,
+    /// Root messages, any of which may be a spin-off.
+    roots: BTreeSet<i64>,
     threads: BTreeSet<i64>,
     pins: BTreeSet<i64>,
     scheduled: BTreeSet<i64>,
@@ -816,6 +820,7 @@ struct BatchIds {
 impl BatchIds {
     fn rooms_only(&self) -> bool {
         self.copies.is_empty()
+            && self.roots.is_empty()
             && self.threads.is_empty()
             && self.pins.is_empty()
             && self.scheduled.is_empty()
@@ -850,6 +855,8 @@ impl ViewerAccess {
             }
             access
         };
+        let roots: Vec<i64> = ids.roots.into_iter().collect();
+        let spin_offs = dto::spin_off_origins_by_message(conn, &roots, viewer)?;
         let readable = if ids.threads.is_empty() {
             BTreeSet::new()
         } else {
@@ -915,6 +922,7 @@ impl ViewerAccess {
         };
         Ok(Self {
             messages,
+            spin_offs,
             readable,
             pins,
             scheduled,
@@ -968,6 +976,9 @@ impl SyncSession for Session {
                 ids.rooms.insert(message.room_id);
                 if message.announcement_copy || message.announcement_source.is_some() {
                     ids.copies.insert(message.id);
+                }
+                if message.thread_id.is_none() {
+                    ids.roots.insert(message.id);
                 }
                 if let Some(indicator) = &message.thread {
                     ids.threads.insert(indicator.thread_id);
@@ -1046,10 +1057,15 @@ impl SyncSession for Session {
                                 room_name: source.room_name.clone(),
                             }
                         });
-                        if !hide_thread && message.announcement_source == source {
+                        let spun_off_from = access.spin_offs.get(&message.id).cloned();
+                        if !hide_thread
+                            && message.announcement_source == source
+                            && message.spun_off_from == spun_off_from
+                        {
                             return Some(original);
                         }
                         message.announcement_source = source;
+                        message.spun_off_from = spun_off_from;
                         serde_json::to_string(&event).ok().map(Cow::Owned)
                     }
                     _ => Some(original),

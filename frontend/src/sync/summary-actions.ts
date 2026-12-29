@@ -27,7 +27,3 @@ export function summariesUpdatedFor(events: readonly SyncEvent[], threadId: numb
 
   return false;
 }
-
-export function resyncsThreadSummaries(topics: readonly string[], threadId: number): boolean {
-  return topics.includes(`thread:${threadId}`);
-}

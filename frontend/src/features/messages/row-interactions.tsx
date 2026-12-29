@@ -183,6 +183,8 @@ export function useRowInteractions(
   const rowRef = useRef<HTMLElement | null>(null);
   const hoverTimer = useRef(0);
   const pressTimer = useRef(0);
+  /** The id of the spin-off on its way, or that failed: sending it again never makes two. */
+  const spinOffAttempt = useRef<string | null>(null);
   const pressStart = useRef<{ x: number; y: number } | null>(null);
   const popupCount = useRef(0);
   const popupRelease = useRef<(() => void) | null>(null);
@@ -354,9 +356,14 @@ export function useRowInteractions(
 
         return;
       case "spin-off":
-        if (permissions.forward) {
-          void actions.spinOffs.create(message.roomId, { sourceMessageId: message.id }).then(
+        if (permissions.spinOff) {
+          spinOffAttempt.current ??= crypto.randomUUID();
+
+          const body = { sourceMessageId: message.id, clientMessageId: spinOffAttempt.current };
+
+          void actions.spinOffs.create(message.roomId, body).then(
             (created) => {
+              spinOffAttempt.current = null;
               void navigate({
                 to: "/r/$roomId/m/$messageId",
                 params: { roomId: created.childRoomId, messageId: created.childMessageId },

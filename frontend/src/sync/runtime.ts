@@ -84,6 +84,7 @@ import type { SubscribeGithubRepository } from "../gen/SubscribeGithubRepository
 import type { SudoSubmission } from "../gen/SudoSubmission.ts";
 import type { SummaryAgentList } from "../gen/SummaryAgentList.ts";
 import type { SummaryRequestState } from "../gen/SummaryRequestState.ts";
+import type { SyncEvent } from "../gen/SyncEvent.ts";
 import type { TaskActionResult } from "../gen/TaskActionResult.ts";
 import type { ThreadAccessMembers } from "../gen/ThreadAccessMembers.ts";
 import type { ThreadFilter } from "../gen/ThreadFilter.ts";
@@ -838,6 +839,30 @@ const roomDoc = {
   },
 };
 
+/** Calls back when a batch says the thread changed, and when the thread's topic starts over. */
+function watchThread(
+  threadId: number,
+  changes: (events: readonly SyncEvent[], threadId: number) => boolean,
+  onUpdated: () => void,
+): () => void {
+  const stopEvents = onSyncEvents((applied) => {
+    if (changes(applied, threadId)) {
+      onUpdated();
+    }
+  });
+
+  const stopResyncs = onResync((topics) => {
+    if (topics.includes(`thread:${threadId}`)) {
+      onUpdated();
+    }
+  });
+
+  return () => {
+    stopEvents();
+    stopResyncs();
+  };
+}
+
 const summaries = {
   agents: (scope?: {
     readonly roomId?: number | null;
@@ -854,24 +879,8 @@ const summaries = {
     runAction(summaryActions.request(threadId, body, idempotencyKey)),
   cancel: (requestId: number): Promise<SummaryRequestState> =>
     runAction(summaryActions.cancel(requestId)),
-  watch(threadId: number, onUpdated: () => void): () => void {
-    const stopEvents = onSyncEvents((applied) => {
-      if (summaryActions.summariesUpdatedFor(applied, threadId)) {
-        onUpdated();
-      }
-    });
-
-    const stopResyncs = onResync((topics) => {
-      if (summaryActions.resyncsThreadSummaries(topics, threadId)) {
-        onUpdated();
-      }
-    });
-
-    return () => {
-      stopEvents();
-      stopResyncs();
-    };
-  },
+  watch: (threadId: number, onUpdated: () => void): (() => void) =>
+    watchThread(threadId, summaryActions.summariesUpdatedFor, onUpdated),
 };
 
 const spinOffs = {
@@ -883,6 +892,8 @@ const spinOffs = {
     runAction(spinOffActions.forMessage(messageId)),
   rename: (messageId: number, title: string): Promise<SpinOffItem> =>
     runAction(spinOffActions.rename(messageId, title)),
+  watch: (threadId: number, onUpdated: () => void): (() => void) =>
+    watchThread(threadId, spinOffActions.spinOffsUpdatedFor, onUpdated),
   shareToParent: (spinOffId: number, messageId: number): Promise<SpinOffShared> =>
     runAction(spinOffActions.shareToParent(spinOffId, messageId)),
 };

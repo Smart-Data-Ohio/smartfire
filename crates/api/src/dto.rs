@@ -2094,25 +2094,41 @@ pub(crate) fn spin_off_origins(
     if root_ids.is_empty() {
         return Ok(());
     }
-    let origins = campfire_db::ThreadSpinOff::origins_for_viewer(conn, &root_ids, viewer)?;
+    let mut origins = spin_off_origins_by_message(conn, &root_ids, viewer)?;
+    for message in messages {
+        if let Some(origin) = origins.remove(&message.id) {
+            message.spun_off_from = Some(origin);
+        }
+    }
+    Ok(())
+}
+
+/// Where each of these root messages was spun off from, for those whose source the viewer reads.
+pub(crate) fn spin_off_origins_by_message(
+    conn: &Connection,
+    message_ids: &[i64],
+    viewer: i64,
+) -> Result<HashMap<i64, api::SpinOffOrigin>> {
+    let origins = campfire_db::ThreadSpinOff::origins_for_viewer(conn, message_ids, viewer)?;
     if origins.is_empty() {
-        return Ok(());
+        return Ok(HashMap::new());
     }
     let is_admin = User::find_by_id(conn, viewer)?.is_some_and(|user| user.is_administrator());
-    for message in messages {
-        if let Some(origin) = origins.get(&message.id) {
-            message.spun_off_from = Some(api::SpinOffOrigin {
+    Ok(origins
+        .into_iter()
+        .map(|(message_id, origin)| {
+            let origin = api::SpinOffOrigin {
                 id: origin.id,
                 source_message_id: origin.source_message_id,
                 source_room_id: origin.source_room_id,
                 source_thread_id: origin.source_thread_id,
-                title: origin.title.clone(),
-                spin_off_title: origin.spin_off_title.clone(),
+                title: origin.title,
+                spin_off_title: origin.spin_off_title,
                 can_rename: is_admin || origin.creator_id == viewer,
-            });
-        }
-    }
-    Ok(())
+            };
+            (message_id, origin)
+        })
+        .collect())
 }
 
 pub(crate) fn device_class(class: api::DeviceClass) -> campfire_db::DeviceClass {

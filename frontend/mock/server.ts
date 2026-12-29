@@ -1357,7 +1357,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     world: () => world,
     now,
     scheduler,
-    publish: (events) => hub.publish(events),
+    publish: (events) => hub.publish([...events, ...summaries.changedBy(events)]),
     uuid: () => seededUuid(random),
     hex: (length) => Array.from({ length }, () => random.int(0, 15).toString(16)).join(""),
     roomOr404,

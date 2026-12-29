@@ -17,7 +17,7 @@ export function SummaryPreferencesGroup() {
     maxPromptChars: MAX_PROMPT_CHARS,
   };
 
-  const [agents, setAgents] = useState<readonly SummaryAgent[]>([]);
+  const [agents, setAgents] = useState<readonly SummaryAgent[] | null>(null);
 
   const [agentId, setAgentId] = useState<string>(
     current.summaryAgentId === null ? "" : String(current.summaryAgentId),
@@ -47,7 +47,9 @@ export function SummaryPreferencesGroup() {
       (list) => {
         if (active) setAgents(list.agents);
       },
-      () => undefined,
+      () => {
+        if (active) setAgents([]);
+      },
     );
 
     return () => {
@@ -77,6 +79,8 @@ export function SummaryPreferencesGroup() {
       .finally(() => setSaving(false));
   };
 
+  const listed = agentId === "" || agents?.some((agent) => String(agent.id) === agentId) === true;
+
   const dirty =
     agentId !== (current.summaryAgentId === null ? "" : String(current.summaryAgentId)) ||
     prompt !== current.summaryPrompt;
@@ -94,8 +98,11 @@ export function SummaryPreferencesGroup() {
             value={agentId}
             onChange={(event) => setAgentId(event.target.value)}
           >
-            <option value="">Workspace default</option>
-            {agents.map((agent) => (
+            <option value="">Automatic</option>
+            {listed ? null : (
+              <option value={agentId}>{agents === null ? "Loading…" : "Unavailable agent"}</option>
+            )}
+            {agents?.map((agent) => (
               <option key={agent.id} value={String(agent.id)}>
                 {agent.name}
                 {agent.source === "workspace_default" ? " (workspace)" : ""}
