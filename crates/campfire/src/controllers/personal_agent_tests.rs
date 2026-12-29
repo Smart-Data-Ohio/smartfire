@@ -12,7 +12,7 @@ use rusqlite::params;
 use serde_json::{Value, json};
 const DESIGNERS: i64 = 654632876;
 
-async fn personal() -> TestApp {
+pub(super) async fn personal() -> TestApp {
     let a = setup().await.without_job_runner().await;
     a.db()
         .write(|tx| {
@@ -70,7 +70,7 @@ async fn rpc(a: &TestApp, method: &str, params: Value) -> Value {
     assert_eq!(r.status.as_u16(), 200, "{}", r.text());
     serde_json::from_slice(&r.body).unwrap()
 }
-async fn tool(a: &TestApp, name: &str, args: Value) -> Value {
+pub(super) async fn tool(a: &TestApp, name: &str, args: Value) -> Value {
     rpc(a, "tools/call", json!({"name":name,"arguments":args})).await
 }
 

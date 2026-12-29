@@ -99,6 +99,9 @@ pub struct NewMessage {
     pub system_note: bool,
     /// Generated announcements can name a human creator without being authored messages.
     pub suppress_group_mentions: bool,
+    /// Copied here on someone else's behalf, whose right to post the caller has checked. The
+    /// room's posting mode doesn't apply to the named creator.
+    pub relayed: bool,
     /// Text another service wrote: it names people and groups without mentioning them.
     /// Incoming webhook posts always count as such.
     pub outside_text: bool,
@@ -599,6 +602,14 @@ impl Message {
         loaded_associations: bool,
     ) -> Result<Self> {
         let importing = imported_time.is_some();
+        // Imports keep history and system notes aren't posts; every authored post is checked.
+        if !importing
+            && !attributes.system_note
+            && !attributes.relayed
+            && let Some(room) = Room::find_by_id(tx.conn(), attributes.room_id)?
+        {
+            room.check_poster(tx.conn(), attributes.creator_id)?;
+        }
         if attributes.outside_text
             || matches!(
                 attributes.webhook,
@@ -611,18 +622,26 @@ impl Message {
                 .as_deref()
                 .map(campfire_richtext::markdown::literal_person_mentions);
         }
-        let groups_enabled = !importing
+        let authored = !importing
             && !attributes.suppress_group_mentions
             && !attributes.system_note
             && attributes.webhook.is_none()
             && attributes.forwarded_from_message_id.is_none()
-            && attributes.forwarded_at.is_none()
-            && super::message_group_mentions::person(tx.conn(), attributes.creator_id)?;
+            && attributes.forwarded_at.is_none();
+        let author = if authored {
+            super::message_group_mentions::author(tx.conn(), attributes.creator_id)?
+        } else {
+            super::message_group_mentions::Author::Other
+        };
+        let groups_enabled = author != super::message_group_mentions::Author::Other;
         let mut prepared = Self::rendered_body(tx, &attributes)?;
-        if (!groups_enabled || attributes.markdown_source.is_none())
-            && let Some(body) = &mut prepared
-        {
-            body.html = campfire_richtext::markdown::literal_group_mentions(&body.html);
+        if let Some(body) = &mut prepared {
+            let kept = match attributes.markdown_source {
+                Some(_) => author.kinds(),
+                None => &[],
+            };
+            body.html =
+                campfire_richtext::markdown::literal_group_mentions_except(&body.html, kept);
         }
         let body = prepared.as_ref().map(|body| body.html.as_str());
         Self::validate_with_associations(tx.conn(), &attributes, true, loaded_associations)?
@@ -783,6 +802,21 @@ impl Message {
             ChannelThread::close_stale_in(tx, Some(message.room_id))?;
         }
         if !importing {
+            // Naming your own agent in a 1:1 brings it in, before it can be woken.
+            if author == super::message_group_mentions::Author::Person
+                && let Some(body) = body
+            {
+                let named = tx
+                    .rich_text()
+                    .try_mentioned_user_ids(tx.conn(), body)
+                    .map_err(crate::Error::Other)?;
+                super::direct_room_agent::add_mentioned(
+                    tx,
+                    message.room_id,
+                    message.creator_id,
+                    &named,
+                )?;
+            }
             crate::models::agent_delivery::enqueue_for_message(tx, &message)?;
             // Read the final counter after commit. Rails sends unread, push, then indicator.
             tx.after_commit(move |tx| {
@@ -1274,13 +1308,15 @@ impl Message {
             _ => changes.body.clone(),
         };
         let groups_enabled = super::message_group_mentions::enabled(conn, self.id)?;
-        let body = body.map(|body| {
-            if groups_enabled && markdown_source.is_some() {
-                body
-            } else {
-                campfire_richtext::markdown::literal_group_mentions(&body)
-            }
-        });
+        let kept = if !groups_enabled || markdown_source.is_none() {
+            &[][..]
+        } else if crate::Agent::for_user(conn, self.creator_id)?.is_some() {
+            super::message_group_mentions::Author::Agent.kinds()
+        } else {
+            super::message_group_mentions::Author::Person.kinds()
+        };
+        let body =
+            body.map(|body| campfire_richtext::markdown::literal_group_mentions_except(&body, kept));
         let body = body
             .as_deref()
             .map(|body| {
@@ -1364,6 +1400,7 @@ impl Message {
             thread_id: self.thread_id,
             system_note: self.system_note,
             suppress_group_mentions: !groups_enabled,
+            relayed: false,
             outside_text: false,
             streaming: self.streaming,
             markdown_source: markdown_source.clone(),

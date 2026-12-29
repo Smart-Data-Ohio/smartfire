@@ -1,6 +1,7 @@
 //! Admin-only, file-based workspace structure transfer. No stored template or migration.
 use crate::{
     admin::administrator,
+    dto,
     error::{fail, validation},
     room_management::{broadcast, create_in_transaction},
 };
@@ -190,6 +191,7 @@ fn export_room(conn: &Connection, id: i64) -> campfire_db::Result<api::TemplateR
         announcement: room.announcement,
         voice_bitrate: room.voice_bitrate,
         voice_user_limit: room.voice_user_limit,
+        posting_mode: dto::posting_mode(room.posting_mode),
     })
 }
 
@@ -546,6 +548,7 @@ fn create_room(
     room.update_voice_bitrate(tx, input.voice_bitrate)?;
     room.update_voice_user_limit(tx, input.voice_user_limit)?;
     room = announcement::set_flag(tx, room.id, input.announcement)?;
+    room.update_posting_mode(tx, dto::room_posting_mode(input.posting_mode))?;
     AuditLog::record(
         tx,
         NewAuditLog {

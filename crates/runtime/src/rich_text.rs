@@ -24,43 +24,74 @@ pub struct AppRichText {
 }
 
 /// The room's active members by id and name, read when the text first names someone: most messages
-/// don't.
+/// don't. In a 1:1 between two people it also holds the personal agents either could bring in.
 struct RoomMentions<'a> {
     conn: &'a Connection,
     room_id: i64,
-    members: OnceCell<rusqlite::Result<Vec<(i64, String)>>>,
+    members: OnceCell<campfire_db::Result<Vec<Mentionable>>>,
     resolver: DbResolver<'a>,
 }
 
+struct Mentionable {
+    id: i64,
+    name: String,
+    guest: bool,
+}
+
 impl RoomMentions<'_> {
-    fn members(&self) -> &[(i64, String)] {
+    fn members(&self) -> &[Mentionable] {
         self.members
-            .get_or_init(|| {
-                self.conn
-                    .prepare_cached("SELECT users.id,COALESCE(users.nickname,users.name) FROM users JOIN memberships ON memberships.user_id=users.id WHERE memberships.room_id=? AND users.status=0")?
-                    .query_map([self.room_id], |row| Ok((row.get(0)?, row.get(1)?)))?
-                    .collect()
-            })
+            .get_or_init(|| self.load_members())
             .as_deref()
             .unwrap_or_default()
+    }
+
+    fn load_members(&self) -> campfire_db::Result<Vec<Mentionable>> {
+        let mut members = self
+            .conn
+            .prepare_cached("SELECT users.id,COALESCE(users.nickname,users.name) FROM users JOIN memberships ON memberships.user_id=users.id WHERE memberships.room_id=? AND users.status=0")?
+            .query_map([self.room_id], |row| {
+                Ok(Mentionable {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    guest: false,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for id in campfire_db::models::direct_room_agent::mentionable_user_ids(
+            self.conn,
+            self.room_id,
+        )? {
+            let name = self.conn.query_row(
+                "SELECT COALESCE(nickname,name) FROM users WHERE id=?",
+                [id],
+                |row| row.get(0),
+            )?;
+            members.push(Mentionable {
+                id,
+                name,
+                guest: true,
+            });
+        }
+        Ok(members)
     }
 }
 
 impl MentionResolver for RoomMentions<'_> {
     fn unique_active_member(&self, name: &str) -> Option<MentionUser> {
-        let mut matches = self
-            .members()
-            .iter()
-            .filter(|(_, member_name)| member_name == name);
-        let (id, _) = matches.next()?;
+        let named = || self.members().iter().filter(|member| member.name == name);
+        // A member wins over an agent of the same name who isn't one.
+        let guest = named().all(|member| member.guest);
+        let mut matches = named().filter(|member| member.guest == guest);
+        let found = matches.next()?;
         if matches.next().is_some() {
             return None;
         }
-        self.active_member(*id)
+        self.active_member(found.id)
     }
 
     fn active_member(&self, id: i64) -> Option<MentionUser> {
-        if !self.members().iter().any(|(member_id, _)| *member_id == id) {
+        if !self.members().iter().any(|member| member.id == id) {
             return None;
         }
         match self.resolver.find_gid(&format!("gid://campfire/User/{id}")) {

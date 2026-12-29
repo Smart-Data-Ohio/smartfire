@@ -452,6 +452,9 @@ pub fn post(
         return Ok(Routed::WaitingForRenderer);
     }
     let (creator, member) = creator(tx, &room, email, config)?;
+    if !room.allows_poster(tx.conn(), creator.id)? {
+        return Ok(Routed::Bounced);
+    }
     let Some(source) = email.source(member) else {
         return Ok(Routed::Dropped);
     };

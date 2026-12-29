@@ -11,6 +11,7 @@ pub struct RoomChanges {
     pub topic: Option<Option<String>>,
     pub voice_bitrate: Option<Option<i64>>,
     pub voice_user_limit: Option<Option<i64>>,
+    pub posting_mode: Option<campfire_db::PostingMode>,
 }
 
 pub enum RoomTypeUpdate {
@@ -66,6 +67,7 @@ pub async fn update(
             topic: None,
             voice_bitrate: None,
             voice_user_limit: None,
+            posting_mode: None,
         },
         kind.map_or(RoomTypeUpdate::Keep, RoomTypeUpdate::Set),
     )
@@ -113,6 +115,9 @@ pub async fn update_with_topic(
             }
             if let Some(limit) = changes.voice_user_limit {
                 room.update_voice_user_limit(tx, limit)?;
+            }
+            if let Some(mode) = changes.posting_mode {
+                room.update_posting_mode(tx, mode)?;
             }
             Ok(room)
         })

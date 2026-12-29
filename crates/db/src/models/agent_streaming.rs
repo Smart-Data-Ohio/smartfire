@@ -70,6 +70,9 @@ pub fn start(tx: &mut Tx<'_>, agent_id: i64, mut a: NewMessage) -> Result<PostRe
         PostingCheck::Budget(p) => return Ok(PostResult::Denied(ServiceResult::budget(p))),
         PostingCheck::Allowed => {}
     }
+    if let Some(refusal) = agent_posting::posting_mode_refusal(tx.conn(), agent_id, a.room_id)? {
+        return Ok(PostResult::Denied(refusal));
+    }
     a.creator_id =
         tx.conn()
             .query_row("SELECT user_id FROM agents WHERE id=?", [agent_id], |r| {
@@ -123,6 +126,11 @@ fn find_own(tx: &Tx<'_>, agent_id: i64, id: i64, streaming_only: bool) -> Result
             "Forbidden: agent lacks post_messages capability",
             403,
         )));
+    }
+    if let Some(refusal) =
+        agent_posting::posting_mode_refusal(tx.conn(), agent_id, message.room_id)?
+    {
+        return Ok(PostResult::Denied(refusal));
     }
     if streaming_only && !message.streaming {
         return Ok(PostResult::Denied(ServiceResult::fail(

@@ -87,6 +87,7 @@ pub async fn update_room(
             topic: None,
             voice_bitrate: None,
             voice_user_limit: None,
+            posting_mode: None,
         },
         Some(ids),
         has_remaining_ids,
@@ -109,6 +110,7 @@ pub async fn update_room_with_topic(
         topic,
         voice_bitrate,
         voice_user_limit,
+        posting_mode,
     } = changes;
     let ids: Option<HashSet<i64>> = ids.map(|ids| ids.into_iter().collect());
     let app = c.app().clone();
@@ -134,6 +136,7 @@ pub async fn update_room_with_topic(
         if let Some(topic)=topic { room.update_topic(tx,topic.as_deref())?; }
         if let Some(bitrate)=voice_bitrate { room.update_voice_bitrate(tx,bitrate)?; }
         if let Some(limit)=voice_user_limit { room.update_voice_user_limit(tx,limit)?; }
+        if let Some(mode)=posting_mode { room.update_posting_mode(tx,mode)?; }
         let Some(ids) = ids else { return Ok(Ok(room)); };
         let before=room.user_ids(tx.conn())?;
         let granted=existing_user_ids(tx.conn(),&ids.iter().copied().collect::<Vec<_>>())?;

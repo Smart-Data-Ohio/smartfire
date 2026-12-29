@@ -277,6 +277,7 @@ impl ScheduledMessage {
         }
         Self::validate_with_attachments(tx.conn(), &attrs, tx.now(), true, blob_ids.len())?
             .into_result()?;
+        Room::find(tx.conn(), attrs.room_id)?.check_poster(tx.conn(), attrs.user_id)?;
         let id = tx.conn().query_row_cached(
             "INSERT INTO scheduled_messages (user_id, room_id, thread_id, reply_to_message_id, markdown_source, send_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
             params![attrs.user_id, attrs.room_id, attrs.thread_id, attrs.reply_to_message_id, attrs.markdown_source, attrs.send_at, tx.now(), tx.now()], |r| r.get(0))?;
@@ -381,6 +382,7 @@ impl ScheduledMessage {
             files.len(),
         )?
         .into_result()?;
+        Room::find(tx.conn(), self.room_id)?.check_poster(tx.conn(), self.user_id)?;
         if source != self.markdown_source
             || send_at != self.send_at
             || reply_to_message_id != self.reply_to_message_id
@@ -808,6 +810,11 @@ impl ScheduledMessage {
                 .filter(Room::deleted)
                 .map(|_| "its room was deleted");
             scheduled.drop(tx, reason, now)?;
+            return Ok(false);
+        }
+        let room = Room::find(tx.conn(), scheduled.room_id)?;
+        if !room.allows_poster(tx.conn(), scheduled.user_id)? {
+            scheduled.drop(tx, Some(room.posting_mode.refusal()), now)?;
             return Ok(false);
         }
         let thread = scheduled

@@ -10,6 +10,9 @@ pub enum Error {
     HuddleRoomFull,
     #[error("Stage audience is full")]
     StageAudienceFull,
+    /// The room's posting mode doesn't allow this poster.
+    #[error("{}", .0.refusal())]
+    PostingRestricted(crate::models::room::PostingMode),
     #[error("Invalid slash command options")]
     FieldValidation(campfire_slash_schema::FieldErrors),
     /// `Google::SignIn::Rejected`: safe stable reason, never raw claims or credentials.

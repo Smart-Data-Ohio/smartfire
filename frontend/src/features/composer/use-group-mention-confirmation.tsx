@@ -27,10 +27,10 @@ interface Pending {
 
 const CHECK_TIMEOUT_MS = 3000;
 
-const GROUP_WORD = /(?<![\w\\@])@(channel|here|everyone)\b/;
+const GROUP_WORD = /(?<![\w\\@])@(channel|here|everyone|agents|humans|myagents)\b/;
 
 /** A reminder's text can start right after its time (`tomorrow@here`), so any one may count. */
-const REMINDER_GROUP_WORD = /@(channel|here|everyone)\b/;
+const REMINDER_GROUP_WORD = /@(channel|here|everyone|agents|humans|myagents)\b/;
 
 /** Only a lexical prefilter: the server owns Markdown parsing and the notification threshold. */
 export const hasGroupMention = (source: string): boolean => GROUP_WORD.test(source);

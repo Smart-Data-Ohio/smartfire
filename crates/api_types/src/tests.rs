@@ -226,6 +226,7 @@ fn room_and_membership_round_trip() {
         voice_bitrate: None,
         voice_user_limit: None,
         announcement: false,
+        posting_mode: PostingMode::Normal,
     };
     assert_wire(
         &room,
@@ -241,6 +242,7 @@ fn room_and_membership_round_trip() {
             "voiceBitrate": null,
             "voiceUserLimit": null,
             "announcement": false,
+            "postingMode": "normal",
         }),
     );
     for (kind, wire) in [
@@ -607,6 +609,7 @@ fn room() -> Room {
         voice_bitrate: None,
         voice_user_limit: None,
         announcement: false,
+        posting_mode: PostingMode::Normal,
     }
 }
 
@@ -662,6 +665,7 @@ fn room_detail_round_trips() {
         }),
         note_to_self: None,
         group_capable: None,
+        dm_agents: None,
     };
     let wire = serde_json::to_value(&detail).unwrap();
     assert_eq!(wire["room"], serde_json::to_value(room()).unwrap());

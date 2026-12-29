@@ -2,7 +2,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
-use crate::{Involvement, Room, RoomDetail, RoomKind, SidebarRow, StageRole, User};
+use crate::{Involvement, PostingMode, Room, RoomDetail, RoomKind, SidebarRow, StageRole, User};
 
 /// `GET /api/v1/rooms/new?type=...` and `GET /api/v1/rooms/:id/edit`.
 /// Existing forms are membership-scoped even for administrators and creators.
@@ -40,6 +40,8 @@ pub struct RoomForm {
     pub voice_bitrate: Option<i64>,
     /// Maximum distinct huddle users; null means unlimited. Room administrators bypass it.
     pub voice_user_limit: Option<i64>,
+    /// Who may post; `normal` for new rooms and direct messages.
+    pub posting_mode: PostingMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -73,24 +75,36 @@ pub enum CreateRoom {
         #[ts(optional)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         add_everyone: Option<bool>,
+        #[ts(optional)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        posting_mode: Option<PostingMode>,
     },
     Closed {
         client_room_id: String,
         name: Option<String>,
         icon_name: Option<String>,
         user_ids: Vec<i64>,
+        #[ts(optional)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        posting_mode: Option<PostingMode>,
     },
     Voice {
         client_room_id: String,
         name: Option<String>,
         icon_name: Option<String>,
         user_ids: Vec<i64>,
+        #[ts(optional)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        posting_mode: Option<PostingMode>,
     },
     Stage {
         client_room_id: String,
         name: Option<String>,
         icon_name: Option<String>,
         user_ids: Vec<i64>,
+        #[ts(optional)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        posting_mode: Option<PostingMode>,
     },
 }
 
@@ -111,6 +125,8 @@ enum CreateRoomFields {
         user_ids: Vec<i64>,
         #[serde(default, deserialize_with = "present_non_null")]
         add_everyone: Option<bool>,
+        #[serde(default, deserialize_with = "present_non_null")]
+        posting_mode: Option<PostingMode>,
     },
     Closed {
         #[serde(default)]
@@ -118,6 +134,8 @@ enum CreateRoomFields {
         name: Option<String>,
         icon_name: Option<String>,
         user_ids: Vec<i64>,
+        #[serde(default, deserialize_with = "present_non_null")]
+        posting_mode: Option<PostingMode>,
     },
     Voice {
         #[serde(default)]
@@ -125,6 +143,8 @@ enum CreateRoomFields {
         name: Option<String>,
         icon_name: Option<String>,
         user_ids: Vec<i64>,
+        #[serde(default, deserialize_with = "present_non_null")]
+        posting_mode: Option<PostingMode>,
     },
     Stage {
         #[serde(default)]
@@ -132,6 +152,8 @@ enum CreateRoomFields {
         name: Option<String>,
         icon_name: Option<String>,
         user_ids: Vec<i64>,
+        #[serde(default, deserialize_with = "present_non_null")]
+        posting_mode: Option<PostingMode>,
     },
 }
 
@@ -144,51 +166,68 @@ impl<'de> Deserialize<'de> for CreateRoom {
                 icon_name,
                 user_ids,
                 add_everyone,
+                posting_mode,
             } => Self::Open {
                 client_room_id,
                 name,
                 icon_name,
                 user_ids,
                 add_everyone,
+                posting_mode,
             },
             CreateRoomFields::Closed {
                 client_room_id,
                 name,
                 icon_name,
                 user_ids,
+                posting_mode,
             } => Self::Closed {
                 client_room_id,
                 name,
                 icon_name,
                 user_ids,
+                posting_mode,
             },
             CreateRoomFields::Voice {
                 client_room_id,
                 name,
                 icon_name,
                 user_ids,
+                posting_mode,
             } => Self::Voice {
                 client_room_id,
                 name,
                 icon_name,
                 user_ids,
+                posting_mode,
             },
             CreateRoomFields::Stage {
                 client_room_id,
                 name,
                 icon_name,
                 user_ids,
+                posting_mode,
             } => Self::Stage {
                 client_room_id,
                 name,
                 icon_name,
                 user_ids,
+                posting_mode,
             },
         })
     }
 }
 
 impl CreateRoom {
+    pub fn posting_mode(&self) -> PostingMode {
+        match self {
+            Self::Open { posting_mode, .. }
+            | Self::Closed { posting_mode, .. }
+            | Self::Voice { posting_mode, .. }
+            | Self::Stage { posting_mode, .. } => posting_mode.unwrap_or_default(),
+        }
+    }
+
     /// Viewer-scoped operation key; the client reuses it when a response is lost.
     pub fn client_room_id(&self) -> &str {
         match self {
@@ -228,6 +267,9 @@ pub enum UpdateRoom {
         #[ts(optional)]
         #[serde(skip_serializing_if = "Option::is_none")]
         voice_user_limit: Option<Option<i64>>,
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        posting_mode: Option<PostingMode>,
     },
     Closed {
         #[ts(optional)]
@@ -248,6 +290,9 @@ pub enum UpdateRoom {
         #[ts(optional)]
         #[serde(skip_serializing_if = "Option::is_none")]
         voice_user_limit: Option<Option<i64>>,
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        posting_mode: Option<PostingMode>,
     },
     Voice {
         #[ts(optional)]
@@ -268,6 +313,9 @@ pub enum UpdateRoom {
         #[ts(optional)]
         #[serde(skip_serializing_if = "Option::is_none")]
         voice_user_limit: Option<Option<i64>>,
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        posting_mode: Option<PostingMode>,
     },
     Stage {
         #[ts(optional)]
@@ -288,7 +336,22 @@ pub enum UpdateRoom {
         #[ts(optional)]
         #[serde(skip_serializing_if = "Option::is_none")]
         voice_user_limit: Option<Option<i64>>,
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        posting_mode: Option<PostingMode>,
     },
+}
+
+impl UpdateRoom {
+    /// The posting mode to set; `None` retains it.
+    pub fn posting_mode(&self) -> Option<PostingMode> {
+        match self {
+            Self::Open { posting_mode, .. }
+            | Self::Closed { posting_mode, .. }
+            | Self::Voice { posting_mode, .. }
+            | Self::Stage { posting_mode, .. } => *posting_mode,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -310,6 +373,8 @@ enum UpdateRoomFields {
         voice_bitrate: Option<Option<i64>>,
         #[serde(default, deserialize_with = "present")]
         voice_user_limit: Option<Option<i64>>,
+        #[serde(default, deserialize_with = "present_non_null")]
+        posting_mode: Option<PostingMode>,
     },
     Closed {
         #[serde(default, deserialize_with = "present")]
@@ -324,6 +389,8 @@ enum UpdateRoomFields {
         voice_bitrate: Option<Option<i64>>,
         #[serde(default, deserialize_with = "present")]
         voice_user_limit: Option<Option<i64>>,
+        #[serde(default, deserialize_with = "present_non_null")]
+        posting_mode: Option<PostingMode>,
     },
     Voice {
         #[serde(default, deserialize_with = "present")]
@@ -338,6 +405,8 @@ enum UpdateRoomFields {
         voice_bitrate: Option<Option<i64>>,
         #[serde(default, deserialize_with = "present")]
         voice_user_limit: Option<Option<i64>>,
+        #[serde(default, deserialize_with = "present_non_null")]
+        posting_mode: Option<PostingMode>,
     },
     Stage {
         #[serde(default, deserialize_with = "present")]
@@ -352,6 +421,8 @@ enum UpdateRoomFields {
         voice_bitrate: Option<Option<i64>>,
         #[serde(default, deserialize_with = "present")]
         voice_user_limit: Option<Option<i64>>,
+        #[serde(default, deserialize_with = "present_non_null")]
+        posting_mode: Option<PostingMode>,
     },
 }
 
@@ -364,12 +435,14 @@ impl<'de> Deserialize<'de> for UpdateRoom {
                 topic,
                 voice_bitrate,
                 voice_user_limit,
+                posting_mode,
             } => Self::Open {
                 name,
                 icon_name,
                 topic,
                 voice_bitrate,
                 voice_user_limit,
+                posting_mode,
             },
             UpdateRoomFields::Closed {
                 name,
@@ -378,6 +451,7 @@ impl<'de> Deserialize<'de> for UpdateRoom {
                 topic,
                 voice_bitrate,
                 voice_user_limit,
+                posting_mode,
             } => Self::Closed {
                 name,
                 icon_name,
@@ -385,6 +459,7 @@ impl<'de> Deserialize<'de> for UpdateRoom {
                 topic,
                 voice_bitrate,
                 voice_user_limit,
+                posting_mode,
             },
             UpdateRoomFields::Voice {
                 name,
@@ -393,6 +468,7 @@ impl<'de> Deserialize<'de> for UpdateRoom {
                 topic,
                 voice_bitrate,
                 voice_user_limit,
+                posting_mode,
             } => Self::Voice {
                 name,
                 icon_name,
@@ -400,6 +476,7 @@ impl<'de> Deserialize<'de> for UpdateRoom {
                 topic,
                 voice_bitrate,
                 voice_user_limit,
+                posting_mode,
             },
             UpdateRoomFields::Stage {
                 name,
@@ -408,6 +485,7 @@ impl<'de> Deserialize<'de> for UpdateRoom {
                 topic,
                 voice_bitrate,
                 voice_user_limit,
+                posting_mode,
             } => Self::Stage {
                 name,
                 icon_name,
@@ -415,6 +493,7 @@ impl<'de> Deserialize<'de> for UpdateRoom {
                 topic,
                 voice_bitrate,
                 voice_user_limit,
+                posting_mode,
             },
         })
     }

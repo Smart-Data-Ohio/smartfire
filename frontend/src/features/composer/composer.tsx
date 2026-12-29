@@ -288,6 +288,43 @@ function fitHeight(textarea: HTMLTextAreaElement): void {
 /** The commands that post what the author typed after them (`/remind` after its time). */
 const POSTING_COMMANDS: ReadonlySet<string> = new Set(["me", "remind", "shrug"]);
 
+export function Composer(props: ComposerProps) {
+  const closed = usePostingRefusal(props.roomId);
+
+  if (closed !== null) {
+    return (
+      <div className="composer">
+        <p className="composer-closed" role="status">
+          {closed}
+        </p>
+      </div>
+    );
+  }
+
+  return <ComposerForm {...props} />;
+}
+
+/** Why the viewer can't post in this room (its posting mode), or `null` when they can. */
+function usePostingRefusal(roomId: number): string | null {
+  return useStore((state) => {
+    const room = state.rooms[roomId]?.detail?.room ?? state.sidebar.rows[roomId]?.room;
+
+    switch (room?.postingMode) {
+      case "agent_only":
+        return "Only agents can post in this channel.";
+      case "admin_only":
+        // Before the viewer's role is known, the server is left to refuse.
+        return (state.me?.user.role ?? "administrator") === "administrator"
+          ? null
+          : "Only administrators can post in this channel.";
+      case "human_only":
+      case "normal":
+      case undefined:
+        return null;
+    }
+  });
+}
+
 /**
  * The Markdown composer grows with its text to half the viewport. It sends by button on mobile
  * and supports desktop shortcuts. It formats with the toolbar or the chords, completes `@` `:` `/`
@@ -295,7 +332,7 @@ const POSTING_COMMANDS: ReadonlySet<string> = new Set(["me", "remind", "shrug"])
  * previews, and schedules. It keeps a per-conversation draft and tells the room you're typing.
  * While an agent replies here, its border carries the beam.
  */
-export function Composer({
+function ComposerForm({
   roomId,
   threadId = null,
   newThread,

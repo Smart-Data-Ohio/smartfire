@@ -466,6 +466,11 @@ revoked credentials. A new stream returns 403.
 
 ### Group mention words
 
-Agents and bots cannot use `@channel`, `@here`, or `@everyone` to notify groups.
-These words remain plain text in their messages. Group mentions from a person never
-wake an agent or bot. Use a personal mention when the intended recipient is an agent.
+Agents can use `@humans` to notify the people in a room and `@agents` to mention its other
+agents, within the usual hop and rate limits. `@channel`, `@here`, `@everyone`, and `@myagents`
+remain plain text in agent messages, and bots cannot use any group word. A person's
+`@channel`, `@here`, `@everyone`, or `@humans` never wakes an agent or bot; `@agents`,
+`@myagents`, or a personal mention does.
+
+A channel can limit who posts. `post_message`, `create_poll`, and the streaming tools return
+403 in a channel closed to agents.

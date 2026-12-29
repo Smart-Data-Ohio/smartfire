@@ -41,7 +41,9 @@ pub fn authorized_sql(event: &str, message: &str) -> String {
     let capability =
         super::agent_access::event_capability_sql(&format!("{event}.agent_id"), &room, &cap);
     let thread = thread_readable_sql(event, message, &user);
-    format!("({capability}) AND ({thread}) AND (({room}) IS NULL OR EXISTS (SELECT 1 FROM memberships event_member WHERE event_member.room_id=({room}) AND event_member.user_id={user})) AND (
+    // An agent taking part in a 1:1 gets its events without being a member there.
+    let participating = super::direct_room_agent::participating_sql("guest", &room);
+    format!("({capability}) AND ({thread}) AND (({room}) IS NULL OR EXISTS (SELECT 1 FROM memberships event_member WHERE event_member.room_id=({room}) AND event_member.user_id={user}) OR EXISTS (SELECT 1 FROM agents guest WHERE guest.id={event}.agent_id AND {participating})) AND (
         ({event}.event_type IN ('mention','direct_message','reply') AND {message}.id IS NOT NULL)
         OR ({event}.event_type = 'slash_command' AND {event}.room_id IS NOT NULL)
         OR ({completion} AND EXISTS (SELECT 1 FROM agent_approvals event_approval WHERE event_approval.id={approval} AND event_approval.agent_id={event}.agent_id))

@@ -49,6 +49,7 @@ pub mod call_moderation;
 pub mod channel_thread;
 pub mod channel_webhook;
 pub mod direct_room;
+pub mod direct_room_agent;
 pub mod first_run;
 pub mod forwarder;
 pub mod google_identity;
@@ -123,7 +124,7 @@ pub use push_subscription::{
     MAX_PAYLOAD_BODY_BYTES, MAX_PAYLOAD_TITLE_BYTES, PushPayload, PushSubscription,
 };
 pub use rich_text_record::RichTextRecord;
-pub use room::{CreateRoomOptions, OpenRoomGrants, Room, RoomType};
+pub use room::{CreateRoomOptions, OpenRoomGrants, PostingMode, Room, RoomType};
 pub use room_category::RoomCategory;
 pub use saved_item::{NewSavedItem, SavedItem, SavedItemChanges};
 pub use scheduled_message::{NewScheduledMessage, ScheduledMessage};

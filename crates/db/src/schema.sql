@@ -1098,14 +1098,6 @@ BEGIN
   WHERE room_id IN (SELECT room_id FROM memberships WHERE user_id = NEW.id)
      OR agent_id IN (SELECT id FROM agents WHERE user_id = NEW.id);
 END;
-CREATE TABLE message_group_mentions (
-  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK(kind IN ('channel', 'here', 'everyone')),
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  added_by_edit boolean NOT NULL DEFAULT 0,
-  PRIMARY KEY (message_id, kind, user_id)
-);
-CREATE INDEX index_message_group_mentions_on_user_id ON message_group_mentions(user_id);
 CREATE INDEX index_agent_approvals_on_agent_id_and_id ON agent_approvals (agent_id, id);
 CREATE INDEX index_agent_approvals_on_pending_expires_at ON agent_approvals (expires_at, id) WHERE status = 'pending';
 CREATE INDEX index_agent_events_on_agent_id_event_type_and_id ON agent_events (agent_id, event_type, id);
@@ -1130,7 +1122,8 @@ CREATE TABLE "rooms" (
     announcement INTEGER NOT NULL DEFAULT 0,
     voice_bitrate INTEGER,
     voice_user_limit INTEGER
-);
+, posting_mode varchar NOT NULL DEFAULT 'normal'
+  CHECK (posting_mode IN ('normal', 'human_only', 'agent_only', 'admin_only')));
 CREATE UNIQUE INDEX "index_rooms_on_direct_member_key" ON "rooms" ("direct_member_key") WHERE direct_member_key IS NOT NULL AND deleted_at IS NULL;
 CREATE UNIQUE INDEX "index_rooms_on_inbound_email_token" ON "rooms" ("inbound_email_token");
 CREATE UNIQUE INDEX "index_rooms_on_creator_id_and_client_room_id" ON "rooms" ("creator_id", "client_room_id") WHERE client_room_id IS NOT NULL;
@@ -1188,3 +1181,20 @@ WHEN NEW.kind='personal' AND OLD.kind!='personal' AND EXISTS (
  SELECT 1 FROM agent_grants g LEFT JOIN rooms r ON r.id=g.room_id WHERE g.agent_id=NEW.id
  AND (g.capability NOT IN ('read_messages','post_messages','react') OR g.room_id IS NULL OR r.type='Rooms::Direct'))
 BEGIN SELECT RAISE(ABORT, 'Personal agent has incompatible grants'); END;
+CREATE TABLE direct_room_agents (
+  room_id integer NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  agent_id integer NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  added_by_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at datetime(6) NOT NULL,
+  removed_at datetime(6),
+  PRIMARY KEY (room_id, agent_id)
+);
+CREATE INDEX index_direct_room_agents_on_agent_id ON direct_room_agents (agent_id);
+CREATE TABLE "message_group_mentions" (
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('channel', 'here', 'everyone', 'agents', 'humans', 'myagents')),
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  added_by_edit boolean NOT NULL DEFAULT 0,
+  PRIMARY KEY (message_id, kind, user_id)
+);
+CREATE INDEX index_message_group_mentions_on_user_id ON message_group_mentions(user_id);

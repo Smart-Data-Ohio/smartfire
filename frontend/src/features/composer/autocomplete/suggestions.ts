@@ -8,6 +8,7 @@ import type { SlashCommand } from "../../../gen/SlashCommand.ts";
 import type { Subcommand } from "../../../gen/Subcommand.ts";
 import type { User } from "../../../gen/User.ts";
 import type { SidebarState } from "../../../store/state.ts";
+import { store } from "../../../store/store.ts";
 import { composerActions } from "../../../sync/composer-actions.ts";
 import { filterCommands, type PickedValue } from "../slash.ts";
 import { roomLink, type TriggerKind } from "./trigger.ts";
@@ -20,6 +21,8 @@ export type Suggestion =
       readonly user: User;
       /** `<@123>`; older servers may return a name token or `null` (shown disabled). */
       readonly insert: string | null;
+      /** An agent not in this 1:1 yet: tagging it brings it in. */
+      readonly joins: boolean;
     }
   | { readonly kind: "emoji"; readonly key: string; readonly icon: Icon; readonly insert: string }
   | {
@@ -95,13 +98,46 @@ export function clearCommandCache(): void {
   commandCache.clear();
 }
 
-function groupHint(online: boolean, inThread: boolean): string {
-  if (inThread)
-    return online
-      ? "Notify this thread's followers who are online"
-      : "Notify this thread's followers";
+type GroupWord = "channel" | "here" | "everyone" | "agents" | "humans" | "myagents";
 
-  return `Notify ${online ? "people online" : "everyone"} in this room`;
+const GROUP_WORDS: readonly GroupWord[] = [
+  "channel",
+  "here",
+  "everyone",
+  "agents",
+  "humans",
+  "myagents",
+];
+
+function groupHint(word: GroupWord, inThread: boolean): string {
+  switch (word) {
+    case "here":
+      return inThread
+        ? "Notify this thread's followers who are online"
+        : "Notify people online in this room";
+    case "channel":
+    case "everyone":
+      return inThread ? "Notify this thread's followers" : "Notify everyone in this room";
+    case "humans":
+      return inThread ? "Notify this thread's followers" : "Notify the people in this room";
+    case "agents":
+      return "Notify the agents in this room";
+    case "myagents":
+      return "Notify your agents in this room";
+  }
+}
+
+/** `@myagents` is left out of a 1:1 between two people where none of yours take part. */
+function groupWordsFor(roomId: number): readonly GroupWord[] {
+  const state = store.getState();
+  const agents = state.rooms[roomId]?.detail?.dmAgents;
+  const viewerId = state.me?.user.id ?? state.boot?.user.id;
+
+  if (agents === undefined || agents.participating.some((agent) => agent.ownerId === viewerId)) {
+    return GROUP_WORDS;
+  }
+
+  return GROUP_WORDS.filter((word) => word !== "myagents");
 }
 
 export async function mentionSuggestions(
@@ -115,13 +151,13 @@ export async function mentionSuggestions(
 
   const typed = query.trim().toLowerCase();
 
-  for (const name of ["channel", "here", "everyone"]) {
+  for (const name of groupWordsFor(roomId)) {
     if (!name.startsWith(typed)) continue;
     groups.push({
       kind: "group",
       key: `group-${name}`,
       insert: `@${name}`,
-      hint: groupHint(name === "here", inThread),
+      hint: groupHint(name, inThread),
     });
   }
 
@@ -136,6 +172,7 @@ export async function mentionSuggestions(
       key: `user-${entry.user.id}`,
       user: entry.user,
       insert: entry.mentionToken,
+      joins: entry.joinsOnMention === true,
     })),
     ...groups,
   ];
@@ -255,6 +292,7 @@ export async function personSuggestions(
     key: `user-${entry.user.id}`,
     user: entry.user,
     insert: String(entry.user.id),
+    joins: false,
   }));
 }
 

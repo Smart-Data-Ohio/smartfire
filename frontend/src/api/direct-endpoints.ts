@@ -41,6 +41,28 @@ export const renameDirect = Effect.fn("api.renameDirect")(function* (
   );
 });
 
+/** `POST /rooms/:id/dm_agents`: brings one of your agents into a 1:1 between two people. */
+export const addDirectAgent = Effect.fn("api.addDirectAgent")(function* (
+  roomId: number,
+  agentId: number,
+) {
+  return yield* call(
+    { method: "POST", path: `/rooms/${roomId}/dm_agents`, body: { agentId } },
+    wire<RoomDetail>(),
+  );
+});
+
+/** `DELETE /rooms/:id/dm_agents/:agentId`: takes an agent out of a 1:1. */
+export const removeDirectAgent = Effect.fn("api.removeDirectAgent")(function* (
+  roomId: number,
+  agentId: number,
+) {
+  return yield* call(
+    { method: "DELETE", path: `/rooms/${roomId}/dm_agents/${agentId}` },
+    wire<RoomDetail>(),
+  );
+});
+
 /**
  * `POST /directs/:id/close`: takes a DM out of the viewer's sidebar (and marks it read). They stay
  * in it: a new message brings it back. Your note-to-self can't be closed (a 422).

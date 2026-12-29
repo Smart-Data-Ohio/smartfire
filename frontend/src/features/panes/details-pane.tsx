@@ -21,6 +21,7 @@ import { preloadRoomSettings, settingsOverState } from "../rooms/room-settings-h
 import { RoomTopic } from "../rooms/room-topic.tsx";
 import { useNotificationTarget } from "../sidebar/notifications-button.tsx";
 import { NotificationItems } from "../sidebar/room-menu.tsx";
+import { DirectAgentsList } from "./direct-agents.tsx";
 import { PaneFrame, RoomName } from "./pane-frame.tsx";
 import { PaneListSkeleton } from "./pane-states.tsx";
 import { usePaneNavigation } from "./use-right-pane.ts";
@@ -283,6 +284,9 @@ export function DetailsPane({ roomId }: { readonly roomId: number }) {
             </Link>
           </li>
         </ul>
+        {detail.dmAgents === undefined ? null : (
+          <DirectAgentsList roomId={roomId} agents={detail.dmAgents} />
+        )}
         {direct.actions.length === 0 && isDirect ? null : (
           <ul className="details-rows" aria-label="Manage this conversation">
             {direct.actions.map((action) => (

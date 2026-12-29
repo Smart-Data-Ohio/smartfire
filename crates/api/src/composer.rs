@@ -2,8 +2,11 @@
 //! each one): direct uploads, autocomplete, slash commands, preview and scheduled messages.
 //! Each reuses the classic action's lookup or write, so the classic pages see the same frames.
 
+use std::collections::HashSet;
+
 use campfire_api_types as api;
 use campfire_app::app::AppCtx;
+use campfire_db::models::direct_room_agent;
 use campfire_db::models::message_group_mentions::{self, Audience, CONFIRMATION_THRESHOLD};
 use campfire_db::{
     ChannelThread, Message, NewScheduledMessage, Room, ScheduledMessage, UserStatusSettings,
@@ -160,8 +163,19 @@ async fn index_user_suggestions(c: &mut Ctx) -> Result {
                 return Ok(None);
             }
             let room = room.flatten().map(|room| room.id);
-            let (users, _) =
+            let (mut users, _) =
                 autocomplete_users::page(conn, room, query.as_deref(), 0, USER_SUGGESTIONS)?;
+            let mut joining = HashSet::new();
+            if let Some(room) = room {
+                for (agent, joins) in
+                    direct_room_agent::suggestions(conn, room, viewer, query.as_deref())?
+                {
+                    if joins {
+                        joining.insert(agent.id);
+                    }
+                    users.push(agent);
+                }
+            }
             let ids = users.iter().map(|user| user.id).collect::<Vec<_>>();
             let settings = UserStatusSettings::for_ids(conn, &ids)?;
             let extras = dto::UserExtras::load(conn, users.iter())?;
@@ -175,6 +189,7 @@ async fn index_user_suggestions(c: &mut Ctx) -> Result {
                             mention_token: Some(campfire_richtext::markdown::user_mention_token(
                                 user.id,
                             )),
+                            joins_on_mention: joining.contains(&user.id),
                         })
                     })
                     .collect::<Vec<_>>(),

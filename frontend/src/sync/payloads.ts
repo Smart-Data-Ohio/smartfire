@@ -627,6 +627,7 @@ const room = fieldsOf<Room>({
   voiceBitrate: nullableInt,
   voiceUserLimit: nullableInt,
   announcement: optional(isBoolean),
+  postingMode: optional(literal(["normal", "human_only", "agent_only", "admin_only"])),
 });
 
 export const membership = fieldsOf<Membership>({

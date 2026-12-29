@@ -159,7 +159,7 @@ pub async fn deliver_webhook_with_network(
         false,
     )
     .await?;
-    let message = match delivery.reply {
+    let reply = match delivery.reply {
         WebhookReply::None => return Ok(Outcome::Done),
         WebhookReply::Text(text) => {
             create_text_reply(
@@ -170,11 +170,24 @@ pub async fn deliver_webhook_with_network(
                 text,
                 None,
             )
-            .await?
+            .await
         }
         WebhookReply::Attachment(attachment) => {
-            create_attachment_reply(app, &room, &bot, trigger, attachment).await?
+            create_attachment_reply(app, &room, &bot, trigger, attachment).await
         }
+    };
+    let message = match reply {
+        Ok(message) => message,
+        // Retrying the delivery couldn't change the room's posting mode.
+        Err(error)
+            if matches!(
+                error.downcast_ref::<campfire_db::Error>(),
+                Some(campfire_db::Error::PostingRestricted(_))
+            ) =>
+        {
+            return Ok(Outcome::Done);
+        }
+        Err(error) => return Err(error.into()),
     };
     broadcast_create(app, &room, &message).await?;
     Ok(Outcome::Done)

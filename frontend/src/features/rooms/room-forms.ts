@@ -4,6 +4,7 @@
  * room's `iconName`. Pure, so it is tested apart from the dialogs.
  */
 import type { CreateRoom } from "../../gen/CreateRoom.ts";
+import type { PostingMode } from "../../gen/PostingMode.ts";
 import type { RoomForm } from "../../gen/RoomForm.ts";
 import type { RoomKind } from "../../gen/RoomKind.ts";
 import type { UpdateRoom } from "../../gen/UpdateRoom.ts";
@@ -105,6 +106,14 @@ export function kbps(bitrate: number): string {
   return `${Math.round(bitrate / 1000)} kbps`;
 }
 
+/** Who may post in a room, in the order the selector lists them. */
+export const POSTING_OPTIONS: readonly { readonly value: PostingMode; readonly label: string }[] = [
+  { value: "normal", label: "Everyone" },
+  { value: "human_only", label: "Humans only" },
+  { value: "agent_only", label: "Agents only" },
+  { value: "admin_only", label: "Admins only" },
+];
+
 /** The fields a person edits. `name` as typed; `iconName` normalised, `null` for none. */
 export interface RoomDraft {
   readonly name: string;
@@ -118,6 +127,8 @@ export interface RoomDraft {
   readonly voiceBitrate?: number | null;
   /** Settings only; `null` means no limit. Absent leaves it alone. */
   readonly voiceUserLimit?: number | null;
+  /** Absent means everyone on create, and leaves it alone in settings. */
+  readonly postingMode?: PostingMode;
 }
 
 /** A blank name takes the kind's default (the form's `name`), as the classic form pre-fills. */
@@ -125,6 +136,14 @@ function nameOrDefault(name: string, fallback: string | null): string | null {
   const trimmed = name.trim();
 
   return trimmed === "" ? fallback : trimmed;
+}
+
+/** What every kind of new room is asked for. */
+interface CreateBase {
+  readonly clientRoomId: string;
+  readonly name: string | null;
+  readonly iconName: string | null;
+  postingMode?: PostingMode;
 }
 
 export function createBody(
@@ -135,23 +154,25 @@ export function createBody(
 ): CreateRoom {
   const name = nameOrDefault(draft.name, defaultName);
   const userIds = [...new Set(draft.userIds)];
-  const { iconName } = draft;
+  const { iconName, postingMode } = draft;
+
+  const base: CreateBase = { clientRoomId, name, iconName };
+
+  if (postingMode !== undefined && postingMode !== "normal") base.postingMode = postingMode;
 
   switch (kind) {
     case "open":
       if (draft.addEveryone === true) {
-        return { type: "open", clientRoomId, name, iconName, addEveryone: true };
+        return { type: "open", ...base, addEveryone: true };
       }
 
-      return userIds.length > 0
-        ? { type: "open", clientRoomId, name, iconName, userIds }
-        : { type: "open", clientRoomId, name, iconName };
+      return userIds.length > 0 ? { type: "open", ...base, userIds } : { type: "open", ...base };
     case "closed":
-      return { type: "closed", clientRoomId, name, iconName, userIds };
+      return { type: "closed", ...base, userIds };
     case "voice":
-      return { type: "voice", clientRoomId, name, iconName, userIds };
+      return { type: "voice", ...base, userIds };
     case "stage":
-      return { type: "stage", clientRoomId, name, iconName, userIds };
+      return { type: "stage", ...base, userIds };
   }
 }
 
@@ -190,12 +211,18 @@ export function updateBody(form: RoomForm, kind: ManagedKind, draft: RoomDraft):
       ? {}
       : { voiceUserLimit: draft.voiceUserLimit };
 
+  const postingChange =
+    draft.postingMode === undefined || draft.postingMode === form.postingMode
+      ? {}
+      : { postingMode: draft.postingMode };
+
   const changes = {
     ...nameChange,
     ...iconChange,
     ...topicChange,
     ...bitrateChange,
     ...limitChange,
+    ...postingChange,
   };
 
   const members =
@@ -260,6 +287,8 @@ export function isDirty(form: RoomForm, kind: RoomKind, draft: RoomDraft): boole
 
   if (draft.voiceUserLimit !== undefined && draft.voiceUserLimit !== form.voiceUserLimit)
     return true;
+
+  if (draft.postingMode !== undefined && draft.postingMode !== form.postingMode) return true;
 
   return hasMemberList(kind) && membersChanged(form.userIds, draft.userIds);
 }

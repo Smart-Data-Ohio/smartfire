@@ -142,6 +142,7 @@ pub fn claim_slack_placeholder(tx: &mut Tx<'_>, target: &User, placeholder: &Use
         ("agent_approvals", "decided_by_id"),
         ("agent_events", "actor_id"),
         ("thread_access_memberships", "added_by_id"),
+        ("direct_room_agents", "added_by_id"),
     ] {
         conn.execute(
             &format!("UPDATE {table} SET {column} = ?2 WHERE {column} = ?1"),

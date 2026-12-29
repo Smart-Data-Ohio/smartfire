@@ -250,6 +250,10 @@ async fn form(c: &Ctx, kind: api::RoomKind, room: Option<Room>) -> Result<api::R
                 topic: room.as_ref().and_then(|room| room.topic.clone()),
                 voice_bitrate: room.as_ref().and_then(|room| room.voice_bitrate),
                 voice_user_limit: room.as_ref().and_then(|room| room.voice_user_limit),
+                posting_mode: room
+                    .as_ref()
+                    .map(|room| dto::posting_mode(room.posting_mode))
+                    .unwrap_or_default(),
             })
         })
         .await
@@ -458,6 +462,7 @@ fn update_fields(input: api::UpdateRoom) -> UpdateFields {
             topic,
             voice_bitrate,
             voice_user_limit,
+            ..
         } => (
             api::RoomKind::Open,
             name,
@@ -474,6 +479,7 @@ fn update_fields(input: api::UpdateRoom) -> UpdateFields {
             topic,
             voice_bitrate,
             voice_user_limit,
+            ..
         } => (
             api::RoomKind::Closed,
             name,
@@ -490,6 +496,7 @@ fn update_fields(input: api::UpdateRoom) -> UpdateFields {
             topic,
             voice_bitrate,
             voice_user_limit,
+            ..
         } => (
             api::RoomKind::Voice,
             name,
@@ -506,6 +513,7 @@ fn update_fields(input: api::UpdateRoom) -> UpdateFields {
             topic,
             voice_bitrate,
             voice_user_limit,
+            ..
         } => (
             api::RoomKind::Stage,
             name,
@@ -552,6 +560,7 @@ fn call_invalid(c: &mut Ctx, messages: Vec<String>) -> Error {
 }
 
 async fn replay_creation(c: &mut Ctx, room: Room, input: api::CreateRoom) -> Result {
+    let posting_mode = dto::room_posting_mode(input.posting_mode());
     let fields = create_fields(input);
     let icon = if matches!(fields.kind, api::RoomKind::Voice | api::RoomKind::Stage) {
         call_icon(fields.icon)
@@ -563,6 +572,7 @@ async fn replay_creation(c: &mut Ctx, room: Room, input: api::CreateRoom) -> Res
     if room.room_type != room_type(fields.kind)
         || room.name != fields.name
         || room.icon_name != icon
+        || room.posting_mode != posting_mode
     {
         return Err(creation_conflict(c));
     }
@@ -638,6 +648,7 @@ async fn create_room(c: &mut Ctx) -> Result {
     }
     #[cfg(feature = "test-support")]
     crate::test_hooks::after_duplicate_check(&key).await;
+    let posting_mode = dto::room_posting_mode(input.posting_mode());
     let fields = create_fields(input.clone());
     Room::validate_name(fields.name.as_deref(), None).map_err(db_error)?;
     let app = c.app().clone();
@@ -673,7 +684,7 @@ async fn create_room(c: &mut Ctx) -> Result {
                     OpenRoomGrants::AfterCommit,
                 )
             };
-            let room = create_in_transaction_with_grants(
+            let mut room = create_in_transaction_with_grants(
                 tx,
                 &app,
                 room_type(fields.kind),
@@ -687,6 +698,7 @@ async fn create_room(c: &mut Ctx) -> Result {
                 "UPDATE rooms SET client_room_id=? WHERE id=?",
                 rusqlite::params![key, room.id],
             )?;
+            room.update_posting_mode(tx, posting_mode)?;
             AuditLog::record(
                 tx,
                 NewAuditLog {
@@ -728,10 +740,18 @@ async fn update_room(c: &mut Ctx) -> Result {
     before_actions(c).await?;
     let (_, room) = set_room(c).await?;
     if room.direct() {
+        let input: api::UpdateRoom = body(c).await?;
+        if input.posting_mode().is_some_and(|mode| mode != api::PostingMode::Normal) {
+            return Err(fail(
+                c,
+                validation("postingMode", "can't be set on a direct message"),
+            ));
+        }
         return Err(Error::NotFound);
     }
     rooms::ensure_can_administer(c, &room)?;
-    let input = body(c).await?;
+    let input: api::UpdateRoom = body(c).await?;
+    let posting_mode = input.posting_mode().map(dto::room_posting_mode);
     let (kind, name, icon, ids, topic, voice_bitrate, voice_user_limit) = update_fields(input);
     if let Some(name) = &name {
         Room::validate_name(name.as_deref(), room.name.as_deref()).map_err(db_error)?;
@@ -767,6 +787,7 @@ async fn update_room(c: &mut Ctx) -> Result {
                 topic,
                 voice_bitrate,
                 voice_user_limit,
+                posting_mode,
             },
             ids,
             has_remaining_ids,
@@ -792,6 +813,7 @@ async fn update_room(c: &mut Ctx) -> Result {
                 topic,
                 voice_bitrate,
                 voice_user_limit,
+                posting_mode,
             },
             type_update,
         )

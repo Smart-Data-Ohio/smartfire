@@ -1,3 +1,4 @@
+import type { DirectAgents } from "../../gen/DirectAgents.ts";
 import { useStore } from "../../store/store.ts";
 import { Badge } from "../../ui/badge.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
@@ -7,6 +8,11 @@ import { raisedHandsLabel, StageButton, useRaisedHands } from "../huddle/stage-b
 import { AvatarGroup } from "../threads/avatar-group.tsx";
 import { isPaneShowing } from "./pane-selection.ts";
 import { usePaneNavigation } from "./use-right-pane.ts";
+
+/** Whether a 1:1 has agents to show or to add. */
+function hasAgents(agents: DirectAgents | undefined): boolean {
+  return agents !== undefined && agents.participating.length + agents.addable.length > 0;
+}
 
 /** The member stack as a button: faces and the count; it opens the Members pane. */
 function MembersButton({
@@ -93,6 +99,16 @@ export function PaneButtons({ roomId }: { readonly roomId: number }) {
         aria-pressed={isPaneShowing(view, "files")}
         onClick={() => toggle("files")}
       />
+      {hasAgents(detail.dmAgents) ? (
+        <IconButton
+          icon="bot"
+          label="Agents"
+          tooltipPlacement="bottom"
+          className="pane-button"
+          aria-pressed={isPaneShowing(view, "details")}
+          onClick={() => toggle("details")}
+        />
+      ) : null}
       {direct ? null : (
         <MembersButton
           ids={detail.memberPreviewIds}
@@ -133,6 +149,11 @@ export function PaneMenuItems({ roomId }: { readonly roomId: number }) {
               <Badge count={hands} label={raisedHandsLabel(hands)} />
             </span>
           ) : null}
+        </MenuItem>
+      ) : null}
+      {hasAgents(detail.dmAgents) ? (
+        <MenuItem icon="bot" onSelect={() => toggle("details")}>
+          Agents
         </MenuItem>
       ) : null}
       {direct ? null : (

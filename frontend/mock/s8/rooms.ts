@@ -1,3 +1,4 @@
+import type { PostingMode } from "../../src/gen/PostingMode.ts";
 import type { RoomForm } from "../../src/gen/RoomForm.ts";
 import type { RoomKind } from "../../src/gen/RoomKind.ts";
 import type { RoomMutation } from "../../src/gen/RoomMutation.ts";
@@ -9,6 +10,8 @@ import { firstId, type Route, route, type S2Context } from "../s2/context.ts";
 import { lookupIcon } from "../s2/emoji.ts";
 import type { Huddles } from "../s5/huddles.ts";
 import { inSidebar, type RoomRecord, timestamp, VIEWER_ID } from "../seed.ts";
+
+const POSTING_MODES = ["normal", "human_only", "agent_only", "admin_only"] as const;
 
 const TYPES: readonly RoomKind[] = ["open", "closed", "direct", "voice", "stage"];
 
@@ -176,6 +179,7 @@ export function createRoomManagement(
       topic: record?.room.topic ?? null,
       voiceBitrate: record?.room.voiceBitrate ?? null,
       voiceUserLimit: record?.room.voiceUserLimit ?? null,
+      postingMode: record?.room.postingMode ?? "normal",
     };
   };
 
@@ -198,6 +202,17 @@ export function createRoomManagement(
     throw validation("voiceUserLimit", "must be between 1 and 99");
   };
 
+  const postingMode = (body: Json | undefined): PostingMode | undefined => {
+    const value = field(body, "postingMode");
+
+    if (value === undefined) return value;
+
+    const mode = POSTING_MODES.find((mode) => mode === value);
+
+    if (mode !== undefined) return mode;
+    throw validation("postingMode", "is not included in the list");
+  };
+
   const parse = (body: Json | undefined, creating: boolean) => {
     if (!isRecord(body)) throw validation("base", "Invalid room body");
     const type = roomType(field(body, "type"));
@@ -213,7 +228,7 @@ export function createRoomManagement(
           ? ["type", "name", "iconName", "userIds", "clientRoomId"]
           : ["type", "name", "iconName", "userIds", "topic", "voiceBitrate", "voiceUserLimit"];
 
-    if (Object.keys(body).some((key) => !keys.includes(key)))
+    if (Object.keys(body).some((key) => key !== "postingMode" && !keys.includes(key)))
       throw validation("base", "Unknown room field");
 
     const rawAddEveryone = field(body, "addEveryone");
@@ -262,6 +277,7 @@ export function createRoomManagement(
       topic: creating ? undefined : nullableString(body, "topic", false),
       voiceBitrate: creating ? undefined : voiceBitrate(body),
       voiceUserLimit: creating ? undefined : voiceUserLimit(body),
+      postingMode: postingMode(body),
     };
   };
 
@@ -391,6 +407,7 @@ export function createRoomManagement(
         topic: null,
         voiceBitrate: null,
         voiceUserLimit: null,
+        postingMode: input.postingMode ?? "normal",
       },
       memberIds,
       membership: {
@@ -475,6 +492,7 @@ export function createRoomManagement(
         input.voiceBitrate === undefined ? record.room.voiceBitrate : input.voiceBitrate,
       voiceUserLimit:
         input.voiceUserLimit === undefined ? record.room.voiceUserLimit : input.voiceUserLimit,
+      postingMode: input.postingMode ?? record.room.postingMode ?? "normal",
     };
     record.memberIds =
       input.type === "open" ? record.memberIds : input.membersSent ? input.ids : record.memberIds;

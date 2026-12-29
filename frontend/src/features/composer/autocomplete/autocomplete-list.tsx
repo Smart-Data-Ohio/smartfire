@@ -129,6 +129,8 @@ function SuggestionRow({ item }: { readonly item: Suggestion }) {
           <AgentBadgeFor user={item.user} />
           {item.insert === null ? (
             <span className="autocomplete-detail">Duplicate name — type as plain text</span>
+          ) : item.joins ? (
+            <span className="autocomplete-detail">Joins when tagged</span>
           ) : null}
         </>
       );

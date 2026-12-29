@@ -83,8 +83,19 @@ const BLOCK_TAGS: &[&str] = &[
     "tr",
     "ul",
 ];
+/// The words that mention a group, in any case (only lowercase ones do).
+macro_rules! group_words {
+    () => {
+        "(?i:channel|here|everyone|agents|humans|myagents)"
+    };
+}
 static MENTION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"@\[([^\[\]\r\n]+)\]|<@([1-9][0-9]*)>|@(?i:channel|here|everyone)\b").unwrap()
+    Regex::new(concat!(
+        r"@\[([^\[\]\r\n]+)\]|<@([1-9][0-9]*)>|@",
+        group_words!(),
+        r"\b"
+    ))
+    .unwrap()
 });
 static PERSON_MENTION_START_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"@\[|<@[0-9]").unwrap());
@@ -552,6 +563,9 @@ pub enum GroupMention {
     Channel,
     Here,
     Everyone,
+    Agents,
+    Humans,
+    MyAgents,
 }
 
 impl GroupMention {
@@ -560,6 +574,9 @@ impl GroupMention {
             Self::Channel => "channel",
             Self::Here => "here",
             Self::Everyone => "everyone",
+            Self::Agents => "agents",
+            Self::Humans => "humans",
+            Self::MyAgents => "myagents",
         }
     }
     fn from_word(word: &str) -> Option<Self> {
@@ -567,6 +584,9 @@ impl GroupMention {
             "channel" => Some(Self::Channel),
             "here" => Some(Self::Here),
             "everyone" => Some(Self::Everyone),
+            "agents" => Some(Self::Agents),
+            "humans" => Some(Self::Humans),
+            "myagents" => Some(Self::MyAgents),
             _ => None,
         }
     }
@@ -631,6 +651,11 @@ pub fn literal_person_mentions(source: &str) -> String {
 
 /// Non-person and imported messages retain literal words through render and later edits.
 pub fn literal_group_mentions(html: &str) -> String {
+    literal_group_mentions_except(html, &[])
+}
+
+/// [`literal_group_mentions`] for an author who may still mention the `kept` groups.
+pub fn literal_group_mentions_except(html: &str, kept: &[GroupMention]) -> String {
     if !html.to_ascii_lowercase().contains("data-group-mention") {
         return html.to_owned();
     }
@@ -639,7 +664,9 @@ pub fn literal_group_mentions(html: &str) -> String {
         return html.to_owned();
     };
     for node in dom.descendants(root) {
-        if dom.has_attr(node, "data-group-mention") {
+        if let Some(kind) = dom.attr(node, "data-group-mention")
+            && !kept.iter().any(|group| group.name() == kind)
+        {
             let literal = dom.text_content(node);
             let text = dom.create_text(&literal);
             dom.replace_with_nodes(node, &[text]);
@@ -745,7 +772,8 @@ fn protect_mentions(source: &str) -> (String, Vec<regex::Match<'_>>, Option<Rege
     // Compiling it costs more than rendering a short message, and most messages name no one.
     let pattern = (cursor > 0).then(|| {
         Regex::new(&format!(
-            "{prefix}(?:([0-9]+)TOKEN|((?i:channel|here|everyone))END)"
+            concat!("{}(?:([0-9]+)TOKEN|(", group_words!(), ")END)"),
+            prefix
         ))
         .unwrap()
     });
@@ -1433,6 +1461,30 @@ mod group_mention_tests {
             assert_eq!(literal_person_mentions(source), literal);
             assert_eq!(literal_person_mentions(literal), literal);
             assert!(!MENTION_RE.is_match(literal), "{literal}");
+        }
+    }
+
+    #[test]
+    fn agent_and_human_group_words_follow_the_same_rules() {
+        assert_eq!(
+            group_mentions("@agents, @humans and (@myagents)").unwrap(),
+            [
+                GroupMention::Agents,
+                GroupMention::Humans,
+                GroupMention::MyAgents
+            ]
+        );
+        for source in [
+            r"\@agents",
+            "`@humans`",
+            "```\n@myagents\n```",
+            "ops@agents.dev",
+            "https://example.com/@humans",
+            "[@myagents](https://example.com)",
+            "@agentsmith",
+            "@Agents",
+        ] {
+            assert!(group_mentions(source).unwrap().is_empty(), "{source}");
         }
     }
 

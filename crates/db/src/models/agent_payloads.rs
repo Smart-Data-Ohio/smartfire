@@ -207,8 +207,15 @@ pub fn build(
                 .and_then(serde_json::Value::as_i64)
         });
     if let Some(id) = thread_id {
+        // An agent taking part in a 1:1 reads its threads without being a member there.
+        let guest = crate::Agent::find(conn, event.agent_id)?;
         match ChannelThread::find_by_id(conn, id)? {
-            Some(thread) if !thread.readable_by(conn, user_id)? => {
+            Some(thread)
+                if !match &guest {
+                    Some(agent) => super::agent_access::thread_readable(conn, agent, &thread)?,
+                    None => thread.readable_by(conn, user_id)?,
+                } =>
+            {
                 return Ok(Payload::Unavailable("Thread access removed".into()));
             }
             None if event

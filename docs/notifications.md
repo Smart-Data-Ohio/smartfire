@@ -173,7 +173,8 @@ in memory.
 
 ## Group mentions
 
-People can type or select `@channel` or `@everyone` to notify eligible human room members.
+People can type or select `@channel`, `@everyone`, or `@humans` to notify eligible human room
+members. Agents can use `@humans`.
 `@here` reaches eligible members who are Online when the message is sent. It skips people
 who are idle, offline, Invisible, out of office, or have turned on Do not disturb. Someone who
 is Online during their scheduled quiet hours still gets the mention in Activity, without push.
