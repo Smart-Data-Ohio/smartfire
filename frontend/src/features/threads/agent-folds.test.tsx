@@ -85,8 +85,13 @@ async function open(
   messages: readonly MessageDTO[],
   {
     focus = null,
+    replyCount = messages.length,
     timeline = {},
-  }: { readonly focus?: number | null; readonly timeline?: Partial<Timeline> } = {},
+  }: {
+    readonly focus?: number | null;
+    readonly replyCount?: number;
+    readonly timeline?: Partial<Timeline>;
+  } = {},
 ): Promise<void> {
   hold(messages, timeline);
 
@@ -96,7 +101,7 @@ async function open(
         <ThreadTimeline
           threadId={THREAD}
           parent={null}
-          replyCount={messages.length}
+          replyCount={replyCount}
           ready
           focusMessageId={focus}
         />
@@ -409,5 +414,35 @@ describe("agent replies in a thread", () => {
 
     await user.click(screen.getByRole("button", { name: "Show earlier replies" }));
     expect(loadOlder).toHaveBeenCalledTimes(3);
+  });
+
+  it("leave a trailing agent run unfolded while newer replies remain unloaded, and drop the earlier count", async () => {
+    layOut({ view: 600, content: 600 });
+    const loadOlder = vi.spyOn(actions.threads, "loadOlder").mockResolvedValue(undefined);
+    vi.spyOn(actions.threads, "loadNewer").mockResolvedValue(undefined);
+    const run = repliesBy(EMBER, EMBER, EMBER, EMBER, MAYA, SCOUT, SCOUT, SCOUT, SCOUT);
+
+    await open(run, {
+      replyCount: 50,
+      timeline: { before: 1, after: 9 },
+    });
+
+    // The earlier run folds, while the trailing run at the unloaded newer edge stays open.
+    expect(rows()).toEqual(["day", show(3), "4", "5", "6", "7", "8", "9"]);
+    await waitFor(() => expect(loadOlder).toHaveBeenCalledTimes(1));
+
+    act(() => hold(run, { before: 2, after: 9 }));
+    await waitFor(() => expect(loadOlder).toHaveBeenCalledTimes(2));
+
+    act(() => hold(run, { before: 3, after: 9 }));
+    expect(screen.getByRole("button", { name: "Show earlier replies" })).toBeTruthy();
+  });
+
+  it("keep a read reply visible if a human reply between two short runs is deleted", async () => {
+    await open(repliesBy(EMBER, EMBER, MAYA, SCOUT, SCOUT), { focus: 4 });
+    expect(rows()).toEqual(["day", "1", "2", "3", "4", "5"]);
+
+    act(() => hold([reply(1, EMBER), reply(2, EMBER), reply(4, SCOUT), reply(5, SCOUT)]));
+    expect(rows()).toEqual(["day", "1", "2", "4", "5"]);
   });
 });

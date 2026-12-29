@@ -80,6 +80,8 @@ interface FoldInput {
   readonly revealed: ReadonlySet<number>;
   /** The permalinked reply, when it has to open the fold it's in. */
   readonly focusId: number | null;
+  /** Leave a trailing run open while newer replies remain unloaded, so the bottom keeps moving away. */
+  readonly keepTrailing?: boolean;
 }
 
 /** How many of a run's replies go behind its line. */
@@ -97,12 +99,19 @@ function foldedCount(run: readonly MessageItem[], held: ReadonlySet<number>): nu
  */
 export function foldAgentReplies(
   rows: readonly TimelineItem[],
-  { foldable, held, revealed, focusId }: FoldInput,
+  { foldable, held, revealed, focusId, keepTrailing = false }: FoldInput,
 ): readonly TimelineItem[] {
   const items: TimelineItem[] = [];
   let run: MessageItem[] = [];
 
-  const flush = () => {
+  const flush = (trailing: boolean) => {
+    if (trailing && keepTrailing) {
+      items.push(...run);
+      run = [];
+
+      return;
+    }
+
     const count = foldedCount(run, held);
     const earlier = run.slice(0, count);
     const [latest, ...later] = run.slice(count);
@@ -134,16 +143,26 @@ export function foldAgentReplies(
     run = [];
   };
 
-  for (const row of rows) {
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index];
+
+    if (row === undefined) {
+      continue;
+    }
+
     if (row.kind === "message" && foldable.has(row.message.id)) {
       run.push(row);
     } else {
-      flush();
+      const trailing = rows
+        .slice(index)
+        .every((candidate) => candidate.kind === "loading" || candidate.kind === "pending");
+
+      flush(trailing);
       items.push(row);
     }
   }
 
-  flush();
+  flush(true);
 
   return items;
 }
@@ -153,6 +172,8 @@ interface AgentFoldsInput extends Omit<Reader, "agents"> {
   readonly rows: readonly TimelineItem[];
   readonly messages: Readonly<Record<number, MessageDTO>>;
   readonly focusMessageId: number | null;
+  /** Newer replies still exist past the loaded window's end. */
+  readonly hasNewer: boolean;
   /** Names the navigation, and the window placed on screen for it. */
   readonly navigation: string;
   readonly placement: string;
@@ -173,6 +194,7 @@ export function useAgentFolds({
   viewerId,
   ignores,
   focusMessageId,
+  hasNewer,
   navigation,
   placement,
   shownRef,
@@ -182,9 +204,15 @@ export function useAgentFolds({
   const reveal = useRunReveal(focusMessageId, navigation);
   const foldable = foldableReplies(rows, { agents, viewerId, ignores });
 
-  // What the reader is on is read from the screen as a run's replies change, before the change is
-  // drawn, and kept until the next: a fold never closes just because they looked or clicked away.
-  const members = [...foldable].join();
+  // What the reader is on is read from the screen as the rows or foldable set change, before the
+  // change is drawn, and kept until the next: a fold never closes just because they looked or
+  // clicked away.
+  const members = `${hasNewer ? "1" : "0"}|${rows
+    .map((row) =>
+      row.kind === "message" && foldable.has(row.message.id) ? `f:${row.message.id}` : row.key,
+    )
+    .join()}`;
+
   const [hold, setHold] = useState({ members: "", held: NO_REPLIES });
   let { held } = hold;
 
@@ -196,7 +224,13 @@ export function useAgentFolds({
   }
 
   const fold = (focusId: number | null) =>
-    foldAgentReplies(rows, { foldable, held, revealed: reveal.revealed, focusId });
+    foldAgentReplies(rows, {
+      foldable,
+      held,
+      revealed: reveal.revealed,
+      focusId,
+      keepTrailing: hasNewer,
+    });
 
   // A permalink opens the fold it lands in. One to a reply already in view leaves the folds alone,
   // then and when that reply is folded in its turn.

@@ -374,5 +374,36 @@ for (const [latest, markdown] of [
     // Nothing the reader did: a third page would have been asked for as the second landed.
     await page.waitForTimeout(500);
     expect(older).toHaveLength(2);
+
+    // Clicking the button asks for one more page, not two.
+    await log.getByRole("button", { name: /^Show \d+ earlier replies$/ }).click();
+    await expect(log.getByRole("button", { name: showEarlier(159) })).toBeAttached();
+    await page.waitForTimeout(400);
+    expect(older).toHaveLength(3);
   });
 }
+
+test("a permalink above a long agent run does not chain newer pages", async ({ page }) => {
+  const reply = await replier(page);
+  const target = await reply(USER_IDS.maya, "Permalink anchor");
+
+  for (let index = 1; index <= 10; index += 1) {
+    await reply(USER_IDS.maya, `Context line ${index}`);
+  }
+
+  await Promise.all(
+    Array.from({ length: 200 }, (_, index) => reply(USER_IDS.ember, `Trailing agent ${index}`)),
+  );
+
+  const newer: string[] = [];
+
+  page.on("request", (request) => {
+    if (request.url().includes("after=")) newer.push(request.url());
+  });
+
+  await openApp(page, `${THREAD}?m=${target}`);
+
+  await expect(replyRow(page, target)).toBeInViewport();
+  await page.waitForTimeout(600);
+  expect(newer.length).toBeLessThanOrEqual(1);
+});

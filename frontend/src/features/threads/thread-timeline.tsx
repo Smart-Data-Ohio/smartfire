@@ -242,6 +242,7 @@ export function ThreadTimeline({
     viewerId,
     ignores,
     focusMessageId,
+    hasNewer: timeline.after !== null,
     navigation,
     placement,
     shownRef,
@@ -372,7 +373,7 @@ export function ThreadTimeline({
     [threadId],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     readerMovedRef.current = false;
   }, [threadId]);
 
@@ -462,8 +463,11 @@ export function ThreadTimeline({
         return (
           <EarlierReplies
             key={item.key}
-            hidden={replyCount - timeline.ids.length}
-            onLoad={() => void actions.threads.loadOlder(threadId)}
+            hidden={timeline.after === null ? replyCount - timeline.ids.length : 0}
+            onLoad={() => {
+              readerMovedRef.current = false;
+              void actions.threads.loadOlder(threadId);
+            }}
           />
         );
       case "loading":
