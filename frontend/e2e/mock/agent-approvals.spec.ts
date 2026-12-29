@@ -207,7 +207,7 @@ test("the ledger skips unknown entries, keeps a short page's cursor, and links t
     await page.request.get(`/api/v1/agents/${EMBER}/events`)
   ).json();
 
-  expect(first.events).toHaveLength(48);
+  expect(first.events).toHaveLength(47);
   expect(first.nextCursor).not.toBeNull();
   expect(first.events.map((event) => event.eventType)).not.toContain("budget_threshold_crossed");
 

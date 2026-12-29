@@ -281,8 +281,8 @@ export function createLedger(ctx: S2Context, agents: Agents): Ledger {
       });
     };
 
-    few(AGENT_IDS.scout, 6000, [0, 4, 8, 15]);
-    few(AGENT_IDS.atlas, 7000, [2, 12]);
+    few(AGENT_IDS.scout, 6000, [0, 4, 7, 13]);
+    few(AGENT_IDS.atlas, 7000, [2, 10]);
   };
 
   const present = (record: LedgerRecord): AgentLedgerEvent | null => {
