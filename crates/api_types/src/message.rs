@@ -115,6 +115,10 @@ pub struct MessageDTO {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub announcement_source: Option<crate::AnnouncementSource>,
+    /// Spin-off lineage for a child root message when the viewer can read its source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub spun_off_from: Option<crate::SpinOffOrigin>,
     pub embeds: Option<Vec<crate::WebhookEmbed>>,
     pub webhook: Option<crate::MessageWebhook>,
 }

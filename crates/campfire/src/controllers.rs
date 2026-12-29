@@ -131,6 +131,8 @@ mod posting_mode_tests;
 #[cfg(test)]
 mod room_doc_tests;
 #[cfg(test)]
+mod summaries_spin_offs_tests;
+#[cfg(test)]
 mod writer_use_tests;
 
 /// Anything that can serve a route: every `async fn(&mut Ctx) -> Result` qualifies.
@@ -404,6 +406,9 @@ fn handler(endpoint: &str) -> Arc<dyn Action> {
         "agents/docs#show" => arc(agents::docs::show),
         "agents/docs#update" => arc(agents::docs::update),
         "agents/docs#versions" => arc(agents::docs::versions),
+        "agents/summaries#show" => arc(agents::summaries::show),
+        "agents/summaries#result" => arc(agents::summaries::result),
+        "agents/summaries#create_spin_off" => arc(agents::summaries::create_spin_off),
         "agents/fizzy/boards#index" => arc(agents::integrations::fizzy_boards),
         "agents/fizzy/boards#show" => arc(agents::integrations::fizzy_board),
         "agents/fizzy/cards#search" => arc(agents::integrations::fizzy_search),

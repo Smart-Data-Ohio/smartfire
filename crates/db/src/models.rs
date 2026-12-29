@@ -82,10 +82,12 @@ pub mod search;
 pub mod search_query;
 pub mod session;
 pub mod sound;
+pub mod spin_off;
 pub mod stage;
 pub mod stage_participation;
 pub mod stage_streams;
 pub mod stream;
+pub mod summary;
 pub mod task_item;
 pub mod thread_membership;
 pub mod two_factor;
@@ -135,6 +137,11 @@ pub use scheduled_message::{NewScheduledMessage, ScheduledMessage};
 pub use search::Search;
 pub use session::{NewSession, Session};
 pub use sound::Sound;
+pub use spin_off::{SpinOffChanged, SpinOffOriginInfo, ThreadSpinOff};
+pub use summary::{
+    SharedSummaryEntry, SummaryAgentCandidate, SummaryAgentSource, SummaryRequest, SummaryScope,
+    SummaryStatus, ThreadSummariesChanged, UserSummaryPreference,
+};
 pub use thread_membership::{ThreadInvolvement, ThreadMembership};
 pub use two_factor::{
     ChallengeFailure, TwoFactorBackupCode, TwoFactorCredential, TwoFactorRememberedDevice,

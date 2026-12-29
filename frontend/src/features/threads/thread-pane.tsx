@@ -1,5 +1,7 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { SharedSummary } from "../../gen/SharedSummary.ts";
+import type { SpinOffItem } from "../../gen/SpinOffItem.ts";
 import type { ThreadPermissions } from "../../store/model.ts";
 import { useStore } from "../../store/store.ts";
 import { THREAD_ACCESS_LOST } from "../../store/threads.ts";
@@ -23,6 +25,8 @@ import {
   useThreadAccess,
 } from "./thread-access.tsx";
 import { THREAD_STATUS_LABEL, threadTitle } from "./thread-format.ts";
+import { ThreadSpinOffsStrip } from "./thread-spin-offs-strip.tsx";
+import { newSummaryKey, ThreadSummaryPanel } from "./thread-summary-panel.tsx";
 import { foreignThreadHref } from "./thread-target.ts";
 import { ThreadTimeline } from "./thread-timeline.tsx";
 import "./threads.css";
@@ -627,10 +631,68 @@ export function ThreadPane({
   const [deleting, setDeleting] = useState(false);
   const [showingMembers, setShowingMembers] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [summaries, setSummaries] = useState<readonly SharedSummary[]>([]);
+  const [hasSummaryAgent, setHasSummaryAgent] = useState(false);
+  const [summaryBusy, setSummaryBusy] = useState<string | null>(null);
+  const [spinOffs, setSpinOffs] = useState<readonly SpinOffItem[]>([]);
   const navigate = useNavigate();
   const status = pane?.status ?? "loading";
   const secret = usePrivateThread(threadId);
   const access = useThreadAccess(threadId, secret && status === "ready");
+
+  const loadSummaries = useCallback(() => {
+    void actions.summaries.list(threadId).then(
+      (list) => {
+        setSummaries(list.summaries);
+        setHasSummaryAgent(list.hasEligibleAgent);
+      },
+      () => undefined,
+    );
+  }, [threadId]);
+
+  const loadSpinOffs = useCallback(() => {
+    void actions.spinOffs.forThread(threadId).then(
+      (list) => setSpinOffs(list.spinOffs),
+      () => undefined,
+    );
+  }, [threadId]);
+
+  useEffect(() => {
+    if (status !== "ready") {
+      return;
+    }
+
+    loadSummaries();
+    loadSpinOffs();
+
+    return actions.summaries.watch(threadId, loadSummaries);
+  }, [status, threadId, loadSummaries, loadSpinOffs]);
+
+  const requestThreadSummary = () => {
+    setSummaryBusy("req:thread");
+
+    void actions.summaries
+      .request(threadId, { scope: "thread" }, newSummaryKey())
+      .then(loadSummaries, (error: Error) =>
+        toast({ title: "Couldn't summarize", description: error.message, tone: "danger" }),
+      )
+      .finally(() => setSummaryBusy(null));
+  };
+
+  const requestBlockSummary = (messageIds: readonly number[]) => {
+    if (messageIds.length === 0) {
+      return;
+    }
+
+    setSummaryBusy(`req:block:${messageIds[0]}`);
+
+    void actions.summaries
+      .request(threadId, { scope: "block", messageIds: [...messageIds] }, newSummaryKey())
+      .then(loadSummaries, (error: Error) =>
+        toast({ title: "Couldn't summarize", description: error.message, tone: "danger" }),
+      )
+      .finally(() => setSummaryBusy(null));
+  };
 
   const rights = accessRights(viewerId, administrator, thread?.creatorId ?? null, access.members);
   // A reply's permalink: the pane opens around it and highlights it.
@@ -729,6 +791,14 @@ export function ThreadPane({
               />
             ) : null}
             <FollowButton threadId={threadId} />
+            {hasSummaryAgent ? (
+              <IconButton
+                icon="file-text"
+                label="Summarize"
+                disabled={summaryBusy !== null}
+                onClick={requestThreadSummary}
+              />
+            ) : null}
             <ThreadMenu
               roomId={roomId}
               threadId={threadId}
@@ -744,12 +814,21 @@ export function ThreadPane({
       }
       footer={<ThreadFooter roomId={roomId} threadId={threadId} />}
     >
+      <ThreadSummaryPanel
+        threadId={threadId}
+        summaries={summaries}
+        busyKey={summaryBusy}
+        onBusyChange={setSummaryBusy}
+        onRefresh={loadSummaries}
+      />
+      <ThreadSpinOffsStrip spinOffs={spinOffs} />
       <ThreadTimeline
         threadId={threadId}
         parent={parent}
         replyCount={thread?.replyCount ?? 0}
         ready={status === "ready"}
         focusMessageId={focusMessageId}
+        onSummarizeBlock={hasSummaryAgent ? requestBlockSummary : undefined}
       />
       <RenameDialog threadId={threadId} open={renaming} onOpenChange={setRenaming} />
       <AutoArchiveDialog threadId={threadId} open={archiving} onOpenChange={setArchiving} />

@@ -80,6 +80,7 @@ pub(crate) fn message() -> MessageDTO {
         published: false,
         announcement_copy: false,
         announcement_source: None,
+        spun_off_from: None,
         embeds: None,
         webhook: None,
     }

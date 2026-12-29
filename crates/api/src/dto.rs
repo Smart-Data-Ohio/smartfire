@@ -649,6 +649,7 @@ fn messages_and_fetches_inner(
                 published: published.contains(&message.id),
                 announcement_copy: copies.contains(&message.id),
                 announcement_source: None,
+                spun_off_from: None,
                 embeds,
                 webhook,
             })
@@ -1137,6 +1138,7 @@ pub(crate) fn messages_for_viewer(
     let mut dtos = self::messages(conn, app, &messages)?;
     mark_ignored(conn, viewer, &mut dtos)?;
     announcement_sources(conn, &mut dtos, viewer)?;
+    spin_off_origins(conn, &mut dtos, viewer)?;
     Ok(dtos)
 }
 
@@ -1150,6 +1152,7 @@ pub(crate) fn messages_and_fetches_for_viewer(
     let (mut dtos, fetches) = messages_and_fetches(conn, app, &messages)?;
     mark_ignored(conn, viewer, &mut dtos)?;
     announcement_sources(conn, &mut dtos, viewer)?;
+    spin_off_origins(conn, &mut dtos, viewer)?;
     Ok((dtos, fetches))
 }
 
@@ -1195,6 +1198,7 @@ pub(crate) fn message_for_viewer(
     let mut dto = self::message(conn, app, message)?;
     mark_ignored(conn, viewer, std::slice::from_mut(&mut dto))?;
     announcement_sources(conn, std::slice::from_mut(&mut dto), viewer)?;
+    spin_off_origins(conn, std::slice::from_mut(&mut dto), viewer)?;
     Ok(dto)
 }
 
@@ -2073,6 +2077,40 @@ pub(crate) fn announcement_sources(
             message_id: source.message_id,
             room_name: source.room_name,
         });
+    }
+    Ok(())
+}
+
+pub(crate) fn spin_off_origins(
+    conn: &Connection,
+    messages: &mut [api::MessageDTO],
+    viewer: i64,
+) -> Result<()> {
+    let root_ids: Vec<i64> = messages
+        .iter()
+        .filter(|message| message.thread_id.is_none())
+        .map(|message| message.id)
+        .collect();
+    if root_ids.is_empty() {
+        return Ok(());
+    }
+    let origins = campfire_db::ThreadSpinOff::origins_for_viewer(conn, &root_ids, viewer)?;
+    if origins.is_empty() {
+        return Ok(());
+    }
+    let is_admin = User::find_by_id(conn, viewer)?.is_some_and(|user| user.is_administrator());
+    for message in messages {
+        if let Some(origin) = origins.get(&message.id) {
+            message.spun_off_from = Some(api::SpinOffOrigin {
+                id: origin.id,
+                source_message_id: origin.source_message_id,
+                source_room_id: origin.source_room_id,
+                source_thread_id: origin.source_thread_id,
+                title: origin.title.clone(),
+                spin_off_title: origin.spin_off_title.clone(),
+                can_rename: is_admin || origin.creator_id == viewer,
+            });
+        }
     }
     Ok(())
 }

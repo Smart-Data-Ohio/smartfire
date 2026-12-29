@@ -19,6 +19,9 @@ import { readDurationMs } from "../../motion/durations.ts";
 import { prefersReducedMotion } from "../../motion/reduced-motion.ts";
 import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
 import type { MessageDTO } from "../../store/model.ts";
+import { useStore } from "../../store/store.ts";
+import { actions } from "../../sync/runtime.ts";
+import { toast } from "../../ui/toast-store.ts";
 import { startReply } from "../composer/reply-store.ts";
 import { useOpenFizzyCard } from "../fizzy/open-fizzy-card.ts";
 import {
@@ -50,6 +53,8 @@ import {
 import { useMessagePermissions, useSavedItemId } from "./use-message.ts";
 
 const ForwardDialog = lazy(() => import("./forward-dialog.tsx"));
+
+const SpinOffDialog = lazy(() => import("./spin-off-dialog.tsx"));
 
 const DeleteDialog = lazy(() => import("./delete-dialog.tsx"));
 
@@ -113,7 +118,7 @@ function withinPane(
     : permissions;
 }
 
-type DialogKind = "forward" | "delete";
+type DialogKind = "forward" | "spin-off" | "delete";
 
 interface DialogState {
   readonly kind: DialogKind;
@@ -164,6 +169,15 @@ export function useRowInteractions(
   const navigate = useNavigate();
   const openFizzyCard = useOpenFizzyCard();
   const permissions = withinPane(useMessagePermissions(message), message, inThread);
+
+  const parentSpinOff = useStore((state) => {
+    if (message.threadId === null) return null;
+
+    const parentId = state.threads[message.threadId]?.parentMessageId ?? null;
+
+    return parentId === null ? null : (state.messages[parentId]?.spunOffFrom ?? null);
+  });
+
   const saved = useSavedItemId(message.id) !== null;
   const editing = useEditingId() === message.id;
   const rowRef = useRef<HTMLElement | null>(null);
@@ -337,6 +351,43 @@ export function useRowInteractions(
         return;
       case "forward":
         if (permissions.forward) openDialog("forward");
+
+        return;
+      case "spin-off":
+        if (permissions.forward) {
+          void actions.spinOffs.create(message.roomId, { sourceMessageId: message.id }).then(
+            (created) => {
+              void navigate({
+                to: "/r/$roomId/m/$messageId",
+                params: { roomId: created.childRoomId, messageId: created.childMessageId },
+              });
+            },
+            (error: Error) =>
+              toast({
+                title: "Couldn't spin off message",
+                description: error.message,
+                tone: "danger",
+              }),
+          );
+        }
+
+        return;
+      case "spin-off-to":
+        if (permissions.forward) openDialog("spin-off");
+
+        return;
+      case "share-parent":
+        if (parentSpinOff !== null && permissions.reply) {
+          void actions.spinOffs.shareToParent(parentSpinOff.id, message.id).then(
+            () => toast({ title: "Shared to parent", tone: "success" }),
+            (error: Error) =>
+              toast({
+                title: "Couldn't share to parent",
+                description: error.message,
+                tone: "danger",
+              }),
+          );
+        }
 
         return;
       case "unread":
@@ -616,6 +667,39 @@ export function useRowInteractions(
     />
   ) : null;
 
+  const renderDialog = (current: DialogState) => {
+    switch (current.kind) {
+      case "forward":
+        return (
+          <ForwardDialog
+            key={current.key}
+            message={message}
+            open={current.open}
+            onOpenChange={closeDialog}
+          />
+        );
+      case "spin-off":
+        return (
+          <SpinOffDialog
+            key={current.key}
+            message={message}
+            open={current.open}
+            onOpenChange={closeDialog}
+          />
+        );
+      case "delete":
+        return (
+          <DeleteDialog
+            key={current.key}
+            message={message}
+            open={current.open}
+            onOpenChange={closeDialog}
+            onConfirm={confirmDelete}
+          />
+        );
+    }
+  };
+
   const overlays = (
     <>
       {popup === null ? null : (
@@ -626,31 +710,13 @@ export function useRowInteractions(
           permissions={permissions}
           saved={saved}
           inThread={inThread}
+          inSpinOffThread={parentSpinOff !== null}
           onCommand={run}
           onReact={react}
           onClosed={onPopupClosed}
         />
       )}
-      {dialog === null ? null : (
-        <Suspense fallback={null}>
-          {dialog.kind === "forward" ? (
-            <ForwardDialog
-              key={dialog.key}
-              message={message}
-              open={dialog.open}
-              onOpenChange={closeDialog}
-            />
-          ) : (
-            <DeleteDialog
-              key={dialog.key}
-              message={message}
-              open={dialog.open}
-              onOpenChange={closeDialog}
-              onConfirm={confirmDelete}
-            />
-          )}
-        </Suspense>
-      )}
+      {dialog === null ? null : <Suspense fallback={null}>{renderDialog(dialog)}</Suspense>}
     </>
   );
 

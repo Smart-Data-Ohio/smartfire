@@ -37,6 +37,7 @@ const workspace: Workspace = {
   agentGuidelines: "",
   vanitySlug: null,
   vanityUrl: null,
+  defaultSummaryAgentId: null,
 };
 
 function sound(id: number, name: string, emoji: string | null, volume = 1): SoundboardSound {

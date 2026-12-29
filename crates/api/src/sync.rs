@@ -755,6 +755,7 @@ fn event_thread_id(event: &api::SyncEvent) -> Option<i64> {
         api::SyncPayload::PollUpdated(poll) => poll.thread_id,
         api::SyncPayload::PollBallot(ballot) => ballot.thread_id,
         api::SyncPayload::AgentSteps(steps) => steps.thread_id,
+        api::SyncPayload::ThreadSummariesUpdated(updated) => Some(updated.thread_id),
         api::SyncPayload::ActivityItem(change) => {
             change.item.as_ref().and_then(|item| item.source.thread_id)
         }

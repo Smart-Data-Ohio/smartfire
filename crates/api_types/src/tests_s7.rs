@@ -10,6 +10,7 @@ use crate::*;
 fn settings() -> Settings {
     Settings {
         revision: 3,
+        summary: None,
         evaluated_at: "2026-10-10T12:00:00.000000000Z".into(),
         profile: ProfileSettings {
             user_id: 7,

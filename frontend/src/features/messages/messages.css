@@ -1198,4 +1198,47 @@
       opacity: 1;
     }
   }
+
+  .message-spin-off {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    margin-bottom: 2px;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+  }
+
+  .message-spin-off-icon {
+    flex-shrink: 0;
+  }
+
+  .message-spin-off-title {
+    color: var(--text);
+    font-weight: var(--weight-medium);
+  }
+
+  .message-spin-off-link {
+    color: var(--text-muted);
+    text-decoration: none;
+  }
+
+  .message-spin-off-link:hover {
+    text-decoration: underline;
+  }
+
+  .message-spin-off-rename {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+
+  .message-spin-off-form {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
 }

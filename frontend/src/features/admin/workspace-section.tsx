@@ -9,6 +9,7 @@ import { Toggle } from "../../ui/toggle.tsx";
 import { SettingsGroup, SettingsPage, useBusy } from "../settings/settings-parts.tsx";
 import { adminFailure, useAdmin } from "./admin-parts.tsx";
 import { AfkPolicyForm } from "./afk-policy-form.tsx";
+import { DefaultSummaryAgentForm } from "./default-summary-agent-form.tsx";
 import { WelcomeEditor } from "./welcome-editor.tsx";
 import { agentGuidelinesError, descriptionError, vanitySlugError } from "./workspace-identity.ts";
 import { WorkspaceProfile } from "./workspace-profile.tsx";
@@ -481,6 +482,11 @@ export function WorkspaceSection() {
       {workspace.canAdminister ? (
         <SettingsGroup title="Agent guidelines">
           <AgentGuidelinesForm key={workspace.agentGuidelines} workspace={workspace} />
+        </SettingsGroup>
+      ) : null}
+      {workspace.canAdminister ? (
+        <SettingsGroup title="Summaries">
+          <DefaultSummaryAgentForm workspace={workspace} />
         </SettingsGroup>
       ) : null}
       {workspace.canAdminister ? (

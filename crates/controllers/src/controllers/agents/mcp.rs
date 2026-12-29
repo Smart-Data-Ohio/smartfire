@@ -14,7 +14,7 @@ use crate::concerns::{CurrentAgent, agent_api};
 static METADATA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("mcp_metadata.json")).expect("vendored MCP metadata")
 });
-pub const PERSONAL_TOOLS: [&str; 24] = [
+pub const PERSONAL_TOOLS: [&str; 27] = [
     "get_guide",
     "list_rooms",
     "read_messages",
@@ -39,6 +39,9 @@ pub const PERSONAL_TOOLS: [&str; 24] = [
     "read_channel_doc",
     "update_channel_doc",
     "list_channel_doc_versions",
+    "get_summary_request",
+    "submit_summary_result",
+    "create_spin_off",
 ];
 pub const PERSONAL_DENIED_TOOLS: [&str; 13] = [
     "request_approval",
@@ -680,6 +683,36 @@ async fn execute(
                 room_id,
                 args.get("before_version").cloned(),
                 args.get("limit").cloned(),
+            )
+            .await?)
+        }
+        "get_summary_request" => {
+            let request_id = ruby_i64(required(&args, "request_id")?);
+            Ok(super::summaries::show_operation(c, agent_id, request_id).await?)
+        }
+        "submit_summary_result" => {
+            let request_id = ruby_i64(required(&args, "request_id")?);
+            Ok(super::summaries::result_operation(
+                c,
+                agent_id,
+                request_id,
+                args.get("body").cloned(),
+                args.get("model").cloned(),
+                args.get("error").cloned(),
+            )
+            .await?)
+        }
+        "create_spin_off" => {
+            let room_id = ruby_i64(required(&args, "room_id")?);
+            let source_message_id = required(&args, "source_message_id")?.clone();
+            Ok(super::summaries::create_spin_off_operation(
+                c,
+                agent_id,
+                room_id,
+                Some(source_message_id),
+                args.get("title").cloned(),
+                args.get("body").cloned(),
+                args.get("client_message_id").cloned(),
             )
             .await?)
         }

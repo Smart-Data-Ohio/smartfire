@@ -63,6 +63,7 @@ fn the_workspace_and_its_writes() {
             agent_guidelines: "Reply in thread.".into(),
             vanity_slug: Some("smart-data".into()),
             vanity_url: Some("https://chat.example/join/smart-data".into()),
+            default_summary_agent_id: None,
         },
         json!({
             "afkPolicy": {"roomId": null, "timeoutMinutes": 5},
@@ -84,7 +85,8 @@ fn the_workspace_and_its_writes() {
             "description": "Our community",
             "agentGuidelines": "Reply in thread.",
             "vanitySlug": "smart-data",
-            "vanityUrl": "https://chat.example/join/smart-data"
+            "vanityUrl": "https://chat.example/join/smart-data",
+            "defaultSummaryAgentId": null
         }),
     );
     assert_wire(
@@ -106,6 +108,7 @@ fn the_workspace_and_its_writes() {
             description: None,
             agent_guidelines: None,
             vanity_slug: None,
+            default_summary_agent_id: None,
         },
         json!({ "afkPolicy": null, "name": null, "restrictRoomCreationToAdministrators": true, "uploadLimitBytes": null, "stageAudienceBudget": null, "memberAgentsEnabled": null, "memberAgentLimit": null, "agentPingTrustDefault": null, "description": null, "agentGuidelines": null, "vanitySlug": null }),
     );

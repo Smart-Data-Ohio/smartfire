@@ -53,6 +53,7 @@ interface State {
   description: string;
   agentGuidelines: string;
   vanitySlug: string | null;
+  defaultSummaryAgentId: number | null;
   restrict: boolean;
   uploadLimitBytes: number;
   stageAudienceBudget: number;
@@ -149,6 +150,7 @@ function initialState(world: World, now: number): State {
     description: "",
     agentGuidelines: "",
     vanitySlug: null,
+    defaultSummaryAgentId: null,
     restrict: false,
     uploadLimitBytes: 100 * 1024 * 1024,
     stageAudienceBudget: 300,
@@ -420,6 +422,7 @@ export function createAdmin(
       agentGuidelines: held.agentGuidelines,
       vanitySlug: held.vanitySlug,
       vanityUrl: held.vanitySlug === null ? null : `http://127.0.0.1/join/${held.vanitySlug}`,
+      defaultSummaryAgentId: held.defaultSummaryAgentId,
     };
   };
 
@@ -649,6 +652,20 @@ export function createAdmin(
     }
 
     if (vanitySlug !== null) held.vanitySlug = vanitySlug.trim() === "" ? null : vanitySlug.trim();
+
+    if (isRecord(body) && "defaultSummaryAgentId" in body) {
+      if (body.defaultSummaryAgentId === null) {
+        held.defaultSummaryAgentId = null;
+      } else {
+        const parsed = intField(body, "defaultSummaryAgentId");
+
+        if (parsed === null || parsed <= 0) {
+          throw validation("defaultSummaryAgentId", "must be a positive integer or null");
+        }
+
+        held.defaultSummaryAgentId = parsed;
+      }
+    }
 
     return ok(workspace());
   };

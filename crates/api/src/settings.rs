@@ -69,6 +69,10 @@ pub fn routes() -> Router<Kit> {
             patch(unparsed_action(update_status)),
         )
         .route(
+            "/api/v1/settings/summary",
+            patch(unparsed_action(update_summary)),
+        )
+        .route(
             "/api/v1/settings/dnd_allowances/{user_id}",
             post(action(allow_through_dnd)).delete(action(disallow_through_dnd)),
         )
@@ -182,6 +186,10 @@ endpoint!(
 endpoint!(
     /// `PATCH /api/v1/settings/status`
     update_status => save_status
+);
+endpoint!(
+    /// `PATCH /api/v1/settings/summary`
+    update_summary => save_summary
 );
 endpoint!(
     /// `POST /api/v1/settings/dnd_allowances/:user_id`
@@ -332,34 +340,36 @@ pub(crate) async fn load(c: &mut Ctx, id: i64) -> Result<api::Settings> {
     let now = c.now();
     let secrets = c.app().secrets.clone();
     let storage = c.app().storage.clone();
-    let (user, status, sections, appearance, avatar_attached, banner, message_sound) = c
-        .app()
-        .db
-        .read_snapshot(move |conn| {
-            let user = User::find(conn, id)?;
-            let status = UserStatusSettings::find(conn, id)?;
-            let sections = profile_sections::load(conn, id, now)?;
-            let appearance = profile_settings::appearance(conn, id)?;
-            let attached = attachments::attached_blob(conn, "User", id, "avatar")?.is_some();
-            let banner = crate::dto::profile_banners(conn, &[id])?.remove(&id);
-            let message_sound = crate::notification_sounds::selected_sound(
-                conn,
-                &storage,
-                id,
-                status.notification_preferences.message_sound_id,
-            )?;
-            Ok((
-                user,
-                status,
-                sections,
-                appearance,
-                attached,
-                banner,
-                message_sound,
-            ))
-        })
-        .await
-        .map_err(db_error)?;
+    let (user, status, sections, appearance, avatar_attached, banner, message_sound, summary_pref) =
+        c.app()
+            .db
+            .read_snapshot(move |conn| {
+                let user = User::find(conn, id)?;
+                let status = UserStatusSettings::find(conn, id)?;
+                let sections = profile_sections::load(conn, id, now)?;
+                let appearance = profile_settings::appearance(conn, id)?;
+                let attached = attachments::attached_blob(conn, "User", id, "avatar")?.is_some();
+                let banner = crate::dto::profile_banners(conn, &[id])?.remove(&id);
+                let message_sound = crate::notification_sounds::selected_sound(
+                    conn,
+                    &storage,
+                    id,
+                    status.notification_preferences.message_sound_id,
+                )?;
+                let summary_pref = campfire_db::UserSummaryPreference::find(conn, id)?;
+                Ok((
+                    user,
+                    status,
+                    sections,
+                    appearance,
+                    attached,
+                    banner,
+                    message_sound,
+                    summary_pref,
+                ))
+            })
+            .await
+            .map_err(db_error)?;
     let integrations = integrations(c, id).await?;
     let now = campfire_db::Timestamp::from_jiff(now);
     let (banner_url, banner_still_url) = crate::dto::banner_paths(&secrets, id, banner);
@@ -487,6 +497,11 @@ pub(crate) async fn load(c: &mut Ctx, id: i64) -> Result<api::Settings> {
             push_to_talk_key: sections.push_to_talk_key.clone(),
         },
         integrations,
+        summary: Some(api::SummarySettings {
+            summary_agent_id: summary_pref.summary_agent_id,
+            summary_prompt: summary_pref.summary_prompt,
+            max_prompt_chars: campfire_db::models::summary::MAX_PROMPT_CHARS as u32,
+        }),
     })
 }
 
@@ -791,6 +806,29 @@ async fn attach_avatar(c: &mut Ctx) -> Result {
         return Err(fail(c, validation("signedId", "isn't an uploaded file")));
     }
     assign_avatar(c, user.id, Assignment::Signed(update.signed_id)).await
+}
+
+async fn save_summary(c: &mut Ctx) -> Result {
+    let user = viewer(c).await?;
+    let update: api::UpdateSummarySettings = body(c).await?;
+    let id = user.id;
+    let saved = c
+        .app()
+        .db
+        .write(move |tx| {
+            campfire_db::UserSummaryPreference::save(
+                tx,
+                id,
+                update.summary_agent_id,
+                &update.summary_prompt,
+            )
+        })
+        .await
+        .map_err(Error::internal)?;
+    if let Err((field, message)) = saved {
+        return Err(fail(c, validation(field, message)));
+    }
+    reply(c, id).await
 }
 
 async fn detach_avatar(c: &mut Ctx) -> Result {

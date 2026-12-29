@@ -34,6 +34,7 @@ import type { CreateFizzyCard } from "../gen/CreateFizzyCard.ts";
 import type { CreatePoll } from "../gen/CreatePoll.ts";
 import type { CreateRoom } from "../gen/CreateRoom.ts";
 import type { CreateScheduledMessage } from "../gen/CreateScheduledMessage.ts";
+import type { CreateSpinOff } from "../gen/CreateSpinOff.ts";
 import type { CreateUpload } from "../gen/CreateUpload.ts";
 import type { DirectUpload } from "../gen/DirectUpload.ts";
 import type { DriveFileList } from "../gen/DriveFileList.ts";
@@ -59,6 +60,7 @@ import type { MessageDTO } from "../gen/MessageDTO.ts";
 import type { MessagePage } from "../gen/MessagePage.ts";
 import type { MessageRead } from "../gen/MessageRead.ts";
 import type { PinList } from "../gen/PinList.ts";
+import type { RequestSummary } from "../gen/RequestSummary.ts";
 import type { Room } from "../gen/Room.ts";
 import type { RoomCategory } from "../gen/RoomCategory.ts";
 import type { RoomDoc } from "../gen/RoomDoc.ts";
@@ -73,18 +75,27 @@ import type { SavedFilter } from "../gen/SavedFilter.ts";
 import type { SavedItem } from "../gen/SavedItem.ts";
 import type { SavedStatus } from "../gen/SavedStatus.ts";
 import type { ScheduledMessage } from "../gen/ScheduledMessage.ts";
+import type { Settings } from "../gen/Settings.ts";
+import type { SpinOffCreated } from "../gen/SpinOffCreated.ts";
+import type { SpinOffItem } from "../gen/SpinOffItem.ts";
+import type { SpinOffList } from "../gen/SpinOffList.ts";
+import type { SpinOffShared } from "../gen/SpinOffShared.ts";
 import type { SubscribeGithubRepository } from "../gen/SubscribeGithubRepository.ts";
 import type { SudoSubmission } from "../gen/SudoSubmission.ts";
+import type { SummaryAgentList } from "../gen/SummaryAgentList.ts";
+import type { SummaryRequestState } from "../gen/SummaryRequestState.ts";
 import type { TaskActionResult } from "../gen/TaskActionResult.ts";
 import type { ThreadAccessMembers } from "../gen/ThreadAccessMembers.ts";
 import type { ThreadFilter } from "../gen/ThreadFilter.ts";
 import type { ThreadInvolvement } from "../gen/ThreadInvolvement.ts";
+import type { ThreadSummaryList } from "../gen/ThreadSummaryList.ts";
 import type { ThreadVisibility } from "../gen/ThreadVisibility.ts";
 import type { UpdateChannelWebhook } from "../gen/UpdateChannelWebhook.ts";
 import type { UpdateEvent } from "../gen/UpdateEvent.ts";
 import type { UpdateGithubSubscription } from "../gen/UpdateGithubSubscription.ts";
 import type { UpdateRoom } from "../gen/UpdateRoom.ts";
 import type { UpdateScheduledMessage } from "../gen/UpdateScheduledMessage.ts";
+import type { UpdateSummarySettings } from "../gen/UpdateSummarySettings.ts";
 import type { UpdateThread } from "../gen/UpdateThread.ts";
 import type { WorkspaceCategory } from "../gen/WorkspaceCategory.ts";
 import type { WorkspaceWelcome } from "../gen/WorkspaceWelcome.ts";
@@ -125,6 +136,8 @@ import * as session from "./session.ts";
 import { reloadForNewSignIn } from "./sign-in-change.ts";
 import { onResync, onSyncEvents } from "./signals.ts";
 import { SyncSocket } from "./socket.ts";
+import * as spinOffActions from "./spin-off-actions.ts";
+import * as summaryActions from "./summary-actions.ts";
 import * as taskActions from "./task-actions.ts";
 import * as threadActions from "./thread-actions.ts";
 import { prefetchMemberships } from "./thread-prefetch.ts";
@@ -825,6 +838,55 @@ const roomDoc = {
   },
 };
 
+const summaries = {
+  agents: (scope?: {
+    readonly roomId?: number | null;
+    readonly threadId?: number | null;
+  }): Promise<SummaryAgentList> => runAction(summaryActions.agents(scope)),
+  updateSettings: (body: UpdateSummarySettings): Promise<Settings> =>
+    runAction(summaryActions.updateSettings(body)),
+  list: (threadId: number): Promise<ThreadSummaryList> => runAction(summaryActions.list(threadId)),
+  request: (
+    threadId: number,
+    body: RequestSummary,
+    idempotencyKey: string,
+  ): Promise<SummaryRequestState> =>
+    runAction(summaryActions.request(threadId, body, idempotencyKey)),
+  cancel: (requestId: number): Promise<SummaryRequestState> =>
+    runAction(summaryActions.cancel(requestId)),
+  watch(threadId: number, onUpdated: () => void): () => void {
+    const stopEvents = onSyncEvents((applied) => {
+      if (summaryActions.summariesUpdatedFor(applied, threadId)) {
+        onUpdated();
+      }
+    });
+
+    const stopResyncs = onResync((topics) => {
+      if (summaryActions.resyncsThreadSummaries(topics, threadId)) {
+        onUpdated();
+      }
+    });
+
+    return () => {
+      stopEvents();
+      stopResyncs();
+    };
+  },
+};
+
+const spinOffs = {
+  create: (roomId: number, body: CreateSpinOff): Promise<SpinOffCreated> =>
+    runAction(spinOffActions.create(roomId, body)),
+  forThread: (threadId: number): Promise<SpinOffList> =>
+    runAction(spinOffActions.forThread(threadId)),
+  forMessage: (messageId: number): Promise<SpinOffList> =>
+    runAction(spinOffActions.forMessage(messageId)),
+  rename: (messageId: number, title: string): Promise<SpinOffItem> =>
+    runAction(spinOffActions.rename(messageId, title)),
+  shareToParent: (spinOffId: number, messageId: number): Promise<SpinOffShared> =>
+    runAction(spinOffActions.shareToParent(spinOffId, messageId)),
+};
+
 export const actions = {
   chatSounds: { listen: listenForChatSounds, play: playChatSound },
   messageChimes: { follow: followMessageChimes, view: holdChimeView },
@@ -854,6 +916,8 @@ export const actions = {
   workspaceLayout,
   rooms,
   roomDoc,
+  summaries,
+  spinOffs,
   announcements,
   cards,
   events,

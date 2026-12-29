@@ -1156,6 +1156,98 @@
         "agents/docs",
         "versions"
       ]
+    },
+    {
+      "name": "get_summary_request",
+      "description": "Fetch an assigned summary request and its bounded source message snapshot. Only the assigned agent may read it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "integer",
+            "description": "Summary request ID."
+          }
+        },
+        "required": [
+          "request_id"
+        ]
+      },
+      "throttle": [
+        120,
+        "agents/summaries",
+        "get"
+      ]
+    },
+    {
+      "name": "submit_summary_result",
+      "description": "Submit the completed summary body (or error) for an assigned summary request. Do not duplicate the summary in chat.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "integer",
+            "description": "Summary request ID."
+          },
+          "body": {
+            "type": "string",
+            "description": "Completed Markdown summary (max 8,000 characters). Mutually exclusive with error."
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional model label (max 128 characters)."
+          },
+          "error": {
+            "type": "string",
+            "description": "Short failure reason (max 500 characters). Mutually exclusive with body."
+          }
+        },
+        "required": [
+          "request_id"
+        ]
+      },
+      "throttle": [
+        60,
+        "agents/summaries",
+        "result"
+      ]
+    },
+    {
+      "name": "create_spin_off",
+      "description": "Spin off a new root message in a destination room linked to a readable source message. Respects cross-channel privacy boundaries.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "integer",
+            "description": "Destination room ID."
+          },
+          "source_message_id": {
+            "type": "integer",
+            "description": "Source message ID."
+          },
+          "title": {
+            "type": "string",
+            "description": "Optional single-line title (max 160 characters)."
+          },
+          "body": {
+            "type": "string",
+            "description": "Optional root message body."
+          },
+          "client_message_id": {
+            "type": "string",
+            "description": "Optional idempotency ID for the created root message."
+          }
+        },
+        "required": [
+          "room_id",
+          "source_message_id"
+        ]
+      },
+      "throttle": [
+        60,
+        "agents/summaries",
+        "spin_off"
+      ]
     }
   ]
 }

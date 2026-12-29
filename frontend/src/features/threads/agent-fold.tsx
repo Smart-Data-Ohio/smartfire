@@ -20,11 +20,13 @@ export function AgentFold({
   revealed,
   onToggle,
   onNavigate,
+  onSummarize,
 }: {
   readonly messages: readonly MessageDTO[];
   readonly revealed: boolean;
   readonly onToggle: () => void;
   readonly onNavigate: (allowEnd: boolean) => void;
+  readonly onSummarize?: (() => void) | undefined;
 }) {
   const authors = [...new Set(messages.map((message) => message.creatorId))];
 
@@ -80,6 +82,17 @@ export function AgentFold({
         <span className="tabular">{label}</span>
         <Icon name="chevron-down" size={12} className="agent-fold-chevron" />
       </Button>
+      {onSummarize === undefined ? null : (
+        <Button
+          variant="ghost"
+          size="sm"
+          icon="file-text"
+          className="agent-fold-summarize"
+          onClick={onSummarize}
+        >
+          Summarize
+        </Button>
+      )}
     </div>
   );
 }

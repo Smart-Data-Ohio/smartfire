@@ -21,6 +21,7 @@ mod polls;
 mod reactions;
 mod reads;
 pub mod runtime;
+pub mod summaries;
 pub mod tasks;
 
 use campfire_api_types::{AgentListens, ListenMode};

@@ -30,6 +30,9 @@ pub struct Settings {
     pub status: StatusSettings,
     pub calls: CallSettings,
     pub integrations: IntegrationSettings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub summary: Option<crate::SummarySettings>,
 }
 
 /// `GET /api/v1/settings/account`: the classic profile's lower panels for the signed-in person.

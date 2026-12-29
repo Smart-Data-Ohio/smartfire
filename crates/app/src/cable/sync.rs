@@ -1021,6 +1021,18 @@ pub fn room_doc_later(server: &Cable, slot: &RendererSlot, room_id: i64) {
     }));
 }
 
+/// `thread_summaries.updated` on the thread's topic: shared summaries changed.
+pub fn thread_summaries_changed(server: &Cable, room_id: i64, thread_id: i64) {
+    publish(
+        server,
+        Audience::Topic(thread_topic(thread_id)),
+        &SyncPayload::ThreadSummariesUpdated(campfire_api_types::ThreadSummariesUpdated {
+            room_id,
+            thread_id,
+        }),
+    );
+}
+
 /// `tasks.changed` on the owner's `user` topic. It says only that something changed, so it needs
 /// no renderer or read.
 pub fn tasks_changed(server: &Cable, owner_id: i64) {

@@ -59,6 +59,7 @@ function workspace(extra: Partial<Workspace> = {}): Workspace {
     agentGuidelines: "",
     vanitySlug: null,
     vanityUrl: null,
+    defaultSummaryAgentId: null,
     ...extra,
   };
 }

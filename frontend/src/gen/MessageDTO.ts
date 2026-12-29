@@ -9,6 +9,7 @@ import type { MessageSticker } from "./MessageSticker";
 import type { MessageWebhook } from "./MessageWebhook";
 import type { Poll } from "./Poll";
 import type { Reaction } from "./Reaction";
+import type { SpinOffOrigin } from "./SpinOffOrigin";
 import type { ThreadIndicator } from "./ThreadIndicator";
 import type { WebhookEmbed } from "./WebhookEmbed";
 
@@ -152,4 +153,8 @@ announcementCopy?: boolean,
 /**
  * Null when this is not a delivered copy or the viewer cannot see the source room.
  */
-announcementSource?: AnnouncementSource | null, embeds: Array<WebhookEmbed> | null, webhook: MessageWebhook | null, };
+announcementSource?: AnnouncementSource | null,
+/**
+ * Spin-off lineage for a child root message when the viewer can read its source.
+ */
+spunOffFrom?: SpinOffOrigin, embeds: Array<WebhookEmbed> | null, webhook: MessageWebhook | null, };

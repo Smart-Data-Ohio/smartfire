@@ -1766,6 +1766,14 @@ impl Message {
             body.delete(tx)?;
         }
         tx.conn().execute_cached(
+            r#"UPDATE "summary_requests" SET "status" = 'cancelled', "updated_at" = ?, "completed_at" = ?
+               WHERE "status" = 'pending' AND "id" IN (
+                 SELECT "draft_request_id" FROM "thread_spin_offs"
+                 WHERE "child_message_id" = ? AND "draft_request_id" IS NOT NULL
+               )"#,
+            params![now, now, self.id],
+        )?;
+        tx.conn().execute_cached(
             r#"DELETE FROM "messages" WHERE "messages"."id" = ?"#,
             [self.id],
         )?;

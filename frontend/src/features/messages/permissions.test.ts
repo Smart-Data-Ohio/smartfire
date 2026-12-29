@@ -141,7 +141,7 @@ describe("message menu", () => {
     ).toEqual([
       ["reply", "thread", "react", "boost"],
       ["edit", "copy-text", "copy-link"],
-      ["pin", "save", "forward", "unread", "fizzy"],
+      ["pin", "save", "forward", "spin-off", "spin-off-to", "unread", "fizzy"],
       ["delete"],
     ]);
   });

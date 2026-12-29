@@ -146,7 +146,7 @@ async fn check(names: &[&str]) {
                 guide["inputSchema"],
                 json!({"type":"object","properties":{}})
             );
-            // Tasks and channel docs came after the recording.
+            // Tasks, channel docs, summaries, and spin-offs came after the recording.
             tools.retain(|tool| {
                 !matches!(
                     tool["name"].as_str(),
@@ -156,6 +156,9 @@ async fn check(names: &[&str]) {
                             | "read_channel_doc"
                             | "update_channel_doc"
                             | "list_channel_doc_versions"
+                            | "get_summary_request"
+                            | "submit_summary_result"
+                            | "create_spin_off"
                     )
                 )
             });

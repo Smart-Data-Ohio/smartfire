@@ -1237,6 +1237,30 @@
     },
     {
       "verb": "GET",
+      "path": "/agents/summary_requests/:id(.:format)",
+      "endpoint": "agents/summaries#show",
+      "defaults": {
+        "format": "json"
+      }
+    },
+    {
+      "verb": "POST",
+      "path": "/agents/summary_requests/:id/result(.:format)",
+      "endpoint": "agents/summaries#result",
+      "defaults": {
+        "format": "json"
+      }
+    },
+    {
+      "verb": "POST",
+      "path": "/rooms/:room_id/agents/spin_offs(.:format)",
+      "endpoint": "agents/summaries#create_spin_off",
+      "defaults": {
+        "format": "json"
+      }
+    },
+    {
+      "verb": "GET",
       "path": "/rooms/:room_id/agents/posts(.:format)",
       "endpoint": "agents/posts#index",
       "defaults": {
@@ -5134,6 +5158,33 @@
       "verb": "GET",
       "path": "/rooms/1/agents/doc/versions",
       "endpoint": "agents/docs#versions",
+      "params": {
+        "format": "json",
+        "room_id": "1"
+      }
+    },
+    {
+      "verb": "GET",
+      "path": "/agents/summary_requests/1",
+      "endpoint": "agents/summaries#show",
+      "params": {
+        "format": "json",
+        "id": "1"
+      }
+    },
+    {
+      "verb": "POST",
+      "path": "/agents/summary_requests/1/result",
+      "endpoint": "agents/summaries#result",
+      "params": {
+        "format": "json",
+        "id": "1"
+      }
+    },
+    {
+      "verb": "POST",
+      "path": "/rooms/1/agents/spin_offs",
+      "endpoint": "agents/summaries#create_spin_off",
       "params": {
         "format": "json",
         "room_id": "1"

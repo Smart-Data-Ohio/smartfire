@@ -53,4 +53,8 @@ agentGuidelines: string,
 /**
  * The optional single-instance invite alias.
  */
-vanitySlug: string | null, vanityUrl: string | null, };
+vanitySlug: string | null, vanityUrl: string | null,
+/**
+ * Optional workspace fallback summary agent id.
+ */
+defaultSummaryAgentId: number | null, };

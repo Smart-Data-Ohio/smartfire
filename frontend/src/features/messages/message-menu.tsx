@@ -16,6 +16,9 @@ export type MenuCommand =
   | "pin"
   | "save"
   | "forward"
+  | "spin-off"
+  | "spin-off-to"
+  | "share-parent"
   | "unread"
   | "fizzy"
   | "publish"
@@ -40,6 +43,7 @@ interface MenuContext {
   readonly published?: boolean;
   readonly saved: boolean;
   readonly inThread: boolean;
+  readonly inSpinOffThread?: boolean;
 }
 
 function entry(
@@ -57,7 +61,15 @@ function entry(
  * so separators never double up.
  */
 export function menuSections(context: MenuContext): readonly (readonly MenuEntry[])[] {
-  const { permissions, pinned, saved, inThread, published = false } = context;
+  const {
+    permissions,
+    pinned,
+    saved,
+    inThread,
+    published = false,
+    inSpinOffThread = false,
+  } = context;
+
   const respond: MenuEntry[] = [];
   const share: MenuEntry[] = [];
   const keep: MenuEntry[] = [];
@@ -109,6 +121,12 @@ export function menuSections(context: MenuContext): readonly (readonly MenuEntry
 
   if (permissions.forward) {
     keep.push(entry("forward", "Forward…", "forward", shortcutKeys("message-forward")));
+    keep.push(entry("spin-off", "Spin off thread", "arrow-up-right"));
+    keep.push(entry("spin-off-to", "Spin off to…", "arrow-up-right"));
+  }
+
+  if (inSpinOffThread && permissions.reply) {
+    keep.push(entry("share-parent", "Share to parent", "corner-up-left"));
   }
 
   if (permissions.markUnread) {
@@ -131,6 +149,7 @@ interface MessageMenuItemsProps {
   readonly permissions: MessagePermissions;
   readonly saved: boolean;
   readonly inThread: boolean;
+  readonly inSpinOffThread?: boolean;
   readonly onCommand: (command: MenuCommand) => void;
 }
 
@@ -140,6 +159,7 @@ export function MessageMenuItems({
   permissions,
   saved,
   inThread,
+  inSpinOffThread = false,
   onCommand,
 }: MessageMenuItemsProps) {
   const sections = menuSections({
@@ -148,6 +168,7 @@ export function MessageMenuItems({
     published: message.published === true,
     saved,
     inThread,
+    inSpinOffThread,
   });
 
   return sections.map((section, index) => (

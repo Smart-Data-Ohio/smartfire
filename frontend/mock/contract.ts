@@ -97,6 +97,7 @@ export const isWorkspace = fieldsOf<Workspace>({
   agentGuidelines: isString,
   vanitySlug: nullableString,
   vanityUrl: nullableString,
+  defaultSummaryAgentId: nullableInt,
 });
 
 const person = fieldsOf<Person>({

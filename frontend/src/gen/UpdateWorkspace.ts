@@ -21,4 +21,8 @@ agentGuidelines: string | null,
 /**
  * An empty string removes the alias; null leaves it unchanged.
  */
-vanitySlug: string | null, };
+vanitySlug: string | null,
+/**
+ * Omitted leaves unchanged; null clears; integer selects workspace fallback summary agent.
+ */
+defaultSummaryAgentId?: number | null | null, };

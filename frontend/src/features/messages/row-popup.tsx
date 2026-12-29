@@ -189,6 +189,7 @@ interface RowPopupProps {
   readonly permissions: MessagePermissions;
   readonly saved: boolean;
   readonly inThread: boolean;
+  readonly inSpinOffThread?: boolean;
   readonly onCommand: (command: MenuCommand) => void;
   readonly onReact: (choice: EmojiChoice) => void;
   readonly onClosed: (id: number) => void;
@@ -201,6 +202,7 @@ export function RowPopup({
   permissions,
   saved,
   inThread,
+  inSpinOffThread = false,
   onCommand,
   onReact,
   onClosed,
@@ -233,6 +235,7 @@ export function RowPopup({
             permissions={permissions}
             saved={saved}
             inThread={inThread}
+            inSpinOffThread={inSpinOffThread}
             onCommand={onCommand}
           />
         </Menu>
