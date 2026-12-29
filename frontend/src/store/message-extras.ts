@@ -82,6 +82,19 @@ export function setPinState(state: State, change: PinState): State {
   return next;
 }
 
+/** A spin-off's new title, on the message it began with. */
+export function setSpinOffTitle(state: State, messageId: number, title: string): State {
+  const held = state.messages[messageId];
+
+  if (held?.spunOffFrom == null || held.spunOffFrom.spinOffTitle === title) {
+    return state;
+  }
+
+  const renamed = { ...held, spunOffFrom: { ...held.spunOffFrom, spinOffTitle: title } };
+
+  return { ...state, messages: { ...state.messages, [messageId]: renamed } };
+}
+
 /**
  * The reactions after the viewer toggles `content`, as the server will compute them: their id
  * leaves the reaction if it was there (the reaction goes when nobody's left), else joins it (a

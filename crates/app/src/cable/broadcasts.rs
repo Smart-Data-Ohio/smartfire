@@ -194,6 +194,16 @@ impl Broadcasts {
         sync::room_doc_later(&self.server, &self.sync, room_id);
     }
 
+    /// `thread_summaries.updated` on the thread's topic when shared summaries change.
+    pub fn sync_thread_summaries(&self, room_id: i64, thread_id: i64) {
+        sync::thread_summaries_changed(&self.server, room_id, thread_id);
+    }
+
+    /// `thread_spin_offs.updated` on the source thread's topic when its spin-offs change.
+    pub fn sync_thread_spin_offs(&self, room_id: i64, thread_id: i64) {
+        sync::thread_spin_offs_changed(&self.server, room_id, thread_id);
+    }
+
     /// `message.cards` for each of `messages`, for a card slot's replace a broadcast point
     /// outside this type sent.
     pub fn sync_message_cards(&self, conn: &Connection, messages: &[campfire_db::Message]) {

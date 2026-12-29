@@ -216,6 +216,7 @@ function initialState(world: World, now: number): State {
         calendarError: null,
       },
       calls: { voiceMode: "voice_activity", pushToTalkKey: "`" },
+      summary: { summaryAgentId: null, summaryPrompt: "", maxPromptChars: 2000 },
       integrations: {
         google: {
           signInConfigured: true,
@@ -1212,6 +1213,40 @@ export function createSettings(
       route("DELETE", /^\/settings\/banner$/, () => banner(undefined)),
       route("PATCH", /^\/settings\/appearance$/, ({ body }) => appearance(body)),
       route("PATCH", /^\/settings\/calls$/, ({ body }) => calls(body)),
+      route("PATCH", /^\/settings\/summary$/, ({ body }) => {
+        const held = current();
+        const rawAgent = field(body, "summaryAgentId");
+        let summaryAgentId: number | null;
+
+        if (rawAgent === null || rawAgent === undefined) {
+          summaryAgentId = null;
+        } else {
+          const parsed = intField(body, "summaryAgentId");
+
+          if (parsed === null || parsed <= 0) {
+            throw validation("summaryAgentId", "must be a valid agent id or null");
+          }
+
+          summaryAgentId = parsed;
+        }
+
+        const rawPrompt = (stringField(body, "summaryPrompt") ?? "").trim();
+
+        if (rawPrompt.includes("\0") || rawPrompt.length > 2000) {
+          throw validation("summaryPrompt", "is too long (maximum is 2000 characters)");
+        }
+
+        held.settings = {
+          ...held.settings,
+          summary: {
+            summaryAgentId,
+            summaryPrompt: rawPrompt,
+            maxPromptChars: 2000,
+          },
+        };
+
+        return ok(page());
+      }),
       route("GET", /^\/settings\/notification_sounds$/, () => ok(soundLibrary())),
       route("POST", /^\/settings\/notification_sounds$/, ({ body }) => addSound(body)),
       route("PATCH", /^\/settings\/notification_sounds\/(\d+)$/, (request) =>

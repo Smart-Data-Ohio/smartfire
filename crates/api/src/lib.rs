@@ -56,8 +56,10 @@ pub mod search;
 pub mod settings;
 pub mod slack;
 pub mod soundboard;
+pub mod spin_offs;
 pub mod stage;
 pub mod stickers;
+pub mod summaries;
 pub mod sync;
 pub mod tasks;
 pub mod templates;
@@ -101,6 +103,8 @@ pub fn routes(app: &AppState) -> Router<Kit> {
         .merge(oauth::routes(app.config.oauth_issuer().is_some()))
         .merge(tasks::routes())
         .merge(room_doc::routes())
+        .merge(summaries::routes())
+        .merge(spin_offs::routes())
         .route(
             "/api/v1/public_pages/{page}",
             get(action(public_pages::show_json)),

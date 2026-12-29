@@ -953,6 +953,36 @@
       "action": "defined"
     },
     {
+      "verb": "GET",
+      "spec": "/agents/summary_requests/:id(.:format)",
+      "endpoint": "agents/summaries#show",
+      "name": null,
+      "defaults": {
+        "format": "json"
+      },
+      "action": "defined"
+    },
+    {
+      "verb": "POST",
+      "spec": "/agents/summary_requests/:id/result(.:format)",
+      "endpoint": "agents/summaries#result",
+      "name": null,
+      "defaults": {
+        "format": "json"
+      },
+      "action": "defined"
+    },
+    {
+      "verb": "POST",
+      "spec": "/rooms/:room_id/agents/spin_offs(.:format)",
+      "endpoint": "agents/summaries#create_spin_off",
+      "name": null,
+      "defaults": {
+        "format": "json"
+      },
+      "action": "defined"
+    },
+    {
       "verb": "POST",
       "spec": "/rooms/:room_id/agents/github/pull_request_actions(.:format)",
       "endpoint": "agents/github/pull_request_actions#create",

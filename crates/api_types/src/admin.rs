@@ -52,6 +52,9 @@ pub struct Workspace {
     /// The optional single-instance invite alias.
     pub vanity_slug: Option<String>,
     pub vanity_url: Option<String>,
+    /// Optional workspace fallback summary agent id.
+    #[serde(default)]
+    pub default_summary_agent_id: Option<i64>,
 }
 
 /// `PATCH /api/v1/admin/workspace` (`accounts#update`). `null` leaves a key as it is.
@@ -74,6 +77,22 @@ pub struct UpdateWorkspace {
     pub agent_guidelines: Option<String>,
     /// An empty string removes the alias; null leaves it unchanged.
     pub vanity_slug: Option<String>,
+    /// Omitted leaves unchanged; null clears; integer selects workspace fallback summary agent.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_double_option"
+    )]
+    #[ts(optional = nullable)]
+    pub default_summary_agent_id: Option<Option<i64>>,
+}
+
+fn deserialize_double_option<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    Ok(Some(Option::<T>::deserialize(deserializer)?))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

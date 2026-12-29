@@ -5,6 +5,7 @@ import type { IntegrationSettings } from "./IntegrationSettings";
 import type { NotificationSettings } from "./NotificationSettings";
 import type { ProfileSettings } from "./ProfileSettings";
 import type { StatusSettings } from "./StatusSettings";
+import type { SummarySettings } from "./SummarySettings";
 
 /**
  * `GET /api/v1/settings`, and the answer to profile, appearance, notification and status writes.
@@ -17,4 +18,4 @@ revision: number,
 /**
  * The injected server clock used for expiry-dependent fields, in UTC with nanoseconds.
  */
-evaluatedAt: string, profile: ProfileSettings, appearance: AppearanceSettings, notifications: NotificationSettings, status: StatusSettings, calls: CallSettings, integrations: IntegrationSettings, };
+evaluatedAt: string, profile: ProfileSettings, appearance: AppearanceSettings, notifications: NotificationSettings, status: StatusSettings, calls: CallSettings, integrations: IntegrationSettings, summary?: SummarySettings, };

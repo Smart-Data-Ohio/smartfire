@@ -135,7 +135,7 @@ fn escape_html(text: &str) -> String {
 
 /// Renders channel doc Markdown safely without resolving mentions, activating group-mention
 /// chips, leaking room membership, or joining users.
-fn render_markdown_with_icons(source: &str, icons: &IconCatalog) -> String {
+pub(crate) fn render_markdown_with_icons(source: &str, icons: &IconCatalog) -> String {
     if source.trim().is_empty() {
         return String::new();
     }

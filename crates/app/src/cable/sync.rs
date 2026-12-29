@@ -13,7 +13,7 @@ use campfire_api_types::{
     Thread, ThreadIndicator, ThreadIndicatorChanged, ThreadRead, ThreadRemoved, ThreadUnread,
     Typing,
 };
-use campfire_cable::sync::{Audience, SyncPublication};
+use campfire_cable::sync::{Audience, Delivery, SyncPublication};
 use campfire_db::models::activity_item::{ActivityItemsRead, ActivityItemsRemoved};
 use campfire_db::{ChannelThread, Connection, Database, Membership, Message, Room, Snapshot};
 
@@ -335,6 +335,7 @@ fn publish_message(
 ) {
     // Resolve source references at delivery and replay, after recipient personalization.
     dto.announcement_source = None;
+    dto.spun_off_from = None;
     let payload = |dto| {
         if created {
             SyncPayload::MessageCreated(dto)
@@ -356,9 +357,23 @@ fn publish_message(
     let mut publication =
         SyncPublication::typed(Audience::Topic(message_topic(message)), &payload(dto));
     publication.personalized = personalized;
+    if message.thread_id.is_none() && is_spin_off(conn, message.id) {
+        // Only some of the room may read where it came from.
+        publication.delivery = Delivery::Inspect;
+    }
     server.sync_publish(publication);
     if let Some(thread_id) = message.thread_id {
         room_files_changed(server, conn, thread_id);
+    }
+}
+
+fn is_spin_off(conn: &Connection, message_id: i64) -> bool {
+    match campfire_db::ThreadSpinOff::find_by_child_message(conn, message_id) {
+        Ok(spin_off) => spin_off.is_some(),
+        Err(error) => {
+            tracing::warn!(%error, message_id, "sync: spin-off not read");
+            true
+        }
     }
 }
 
@@ -1019,6 +1034,30 @@ pub fn room_doc_later(server: &Cable, slot: &RendererSlot, room_id: i64) {
             Some(Err(error)) => tracing::warn!(%error, room_id, "sync: room doc not read"),
         }
     }));
+}
+
+/// `thread_summaries.updated` on the thread's topic: shared summaries changed.
+pub fn thread_summaries_changed(server: &Cable, room_id: i64, thread_id: i64) {
+    publish(
+        server,
+        Audience::Topic(thread_topic(thread_id)),
+        &SyncPayload::ThreadSummariesUpdated(campfire_api_types::ThreadSummariesUpdated {
+            room_id,
+            thread_id,
+        }),
+    );
+}
+
+/// `thread_spin_offs.updated` on the source thread's topic: its spin-offs changed.
+pub fn thread_spin_offs_changed(server: &Cable, room_id: i64, thread_id: i64) {
+    publish(
+        server,
+        Audience::Topic(thread_topic(thread_id)),
+        &SyncPayload::ThreadSpinOffsUpdated(campfire_api_types::ThreadSpinOffsUpdated {
+            room_id,
+            thread_id,
+        }),
+    );
 }
 
 /// `tasks.changed` on the owner's `user` topic. It says only that something changed, so it needs

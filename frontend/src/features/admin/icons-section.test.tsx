@@ -30,6 +30,7 @@ const workspace: Workspace = {
   agentGuidelines: "",
   vanitySlug: null,
   vanityUrl: null,
+  defaultSummaryAgentId: null,
 };
 
 const LIST: WorkspaceIconList = {

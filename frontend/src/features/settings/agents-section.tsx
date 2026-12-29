@@ -94,6 +94,7 @@ import {
   toastFailure,
   useBusy,
 } from "./settings-parts.tsx";
+import { SummaryPreferencesGroup } from "./summary-preferences.tsx";
 import { readWizardDraft } from "./wizard-recovery.ts";
 
 /** Whether this section's own first load is back; the list itself is `agentCache`'s. */
@@ -1344,6 +1345,7 @@ export function AgentsSection() {
           {list.enabled ? <AgentPreferences list={list} /> : null}
         </>
       ) : null}
+      <SummaryPreferencesGroup />
       {list === null ? null : (
         <>
           <EditDialog

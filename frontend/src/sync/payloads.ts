@@ -90,11 +90,13 @@ import type { Settings } from "../gen/Settings.ts";
 import type { SidebarLastMessage } from "../gen/SidebarLastMessage.ts";
 import type { SidebarRow } from "../gen/SidebarRow.ts";
 import type { SidebarRowRemoved } from "../gen/SidebarRowRemoved.ts";
+import type { SpinOffOrigin } from "../gen/SpinOffOrigin.ts";
 import type { StageMember } from "../gen/StageMember.ts";
 import type { StageState } from "../gen/StageState.ts";
 import type { StageStream } from "../gen/StageStream.ts";
 import type { StageStreamStopped } from "../gen/StageStreamStopped.ts";
 import type { StatusSettings } from "../gen/StatusSettings.ts";
+import type { SummarySettings } from "../gen/SummarySettings.ts";
 import type { SyncEvent } from "../gen/SyncEvent.ts";
 import type { TasksChanged } from "../gen/TasksChanged.ts";
 import type { Thread } from "../gen/Thread.ts";
@@ -103,6 +105,8 @@ import type { ThreadIndicator } from "../gen/ThreadIndicator.ts";
 import type { ThreadIndicatorChanged } from "../gen/ThreadIndicatorChanged.ts";
 import type { ThreadRead } from "../gen/ThreadRead.ts";
 import type { ThreadRemoved } from "../gen/ThreadRemoved.ts";
+import type { ThreadSpinOffsUpdated } from "../gen/ThreadSpinOffsUpdated.ts";
+import type { ThreadSummariesUpdated } from "../gen/ThreadSummariesUpdated.ts";
 import type { ThreadUnread } from "../gen/ThreadUnread.ts";
 import type { Typing } from "../gen/Typing.ts";
 import type { User } from "../gen/User.ts";
@@ -248,6 +252,16 @@ const messageWebhook = fieldsOf<MessageWebhook>({
  */
 const cards = arrayOf(isJson);
 
+const spinOffOrigin = fieldsOf<SpinOffOrigin>({
+  id: isInt,
+  sourceMessageId: isInt,
+  sourceRoomId: isInt,
+  sourceThreadId: nullableInt,
+  title: isString,
+  spinOffTitle: isString,
+  canRename: isBoolean,
+});
+
 /** A message as sync events and the send endpoints carry it. */
 export const isMessage = fieldsOf<MessageDTO>({
   id: isInt,
@@ -285,6 +299,7 @@ export const isMessage = fieldsOf<MessageDTO>({
   published: optional(isBoolean),
   announcementCopy: optional(isBoolean),
   announcementSource: optional(nullOr(announcementSource)),
+  spunOffFrom: optional(spinOffOrigin),
   embeds: nullOr(arrayOf(object)),
   webhook: nullOr(messageWebhook),
 });
@@ -607,6 +622,12 @@ export const integrationSettings = fieldsOf<IntegrationSettings>({
   slackImportPath: isString,
 });
 
+const summarySettings = fieldsOf<SummarySettings>({
+  summaryAgentId: nullableInt,
+  summaryPrompt: isString,
+  maxPromptChars: isInt,
+});
+
 const settings = fieldsOf<Settings>({
   revision: isInt,
   evaluatedAt: isString,
@@ -616,6 +637,7 @@ const settings = fieldsOf<Settings>({
   status: statusSettings,
   calls: callSettings,
   integrations: integrationSettings,
+  summary: optional(summarySettings),
 });
 
 const room = fieldsOf<Room>({
@@ -865,6 +887,14 @@ export const payloads = {
     bodyHtml: isString,
     updatedBy: nullOr(isRoomDocAuthor),
     updatedAt: nullableString,
+  }),
+  "thread_summaries.updated": fieldsOf<ThreadSummariesUpdated>({
+    roomId: isInt,
+    threadId: isInt,
+  }),
+  "thread_spin_offs.updated": fieldsOf<ThreadSpinOffsUpdated>({
+    roomId: isInt,
+    threadId: isInt,
   }),
   "room.read": fieldsOf<RoomRead>(roomOnly),
   "room.unread": fieldsOf<RoomUnread>({

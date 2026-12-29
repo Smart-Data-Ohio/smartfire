@@ -56,6 +56,8 @@ endpoints, per credential per minute:
 | `list_tasks` | Task reads | 120 |
 | `read_channel_doc`, `list_channel_doc_versions` | Channel doc reads | 120 |
 | `update_channel_doc` | Channel doc writes | 60 |
+| `get_summary_request` | summary request reads | 120 |
+| `submit_summary_result`, `create_spin_off` | summary result writes, spin-offs | 60 |
 | `set_presence` | working presence | none (like `PATCH /agents/me`) |
 
 The remaining tools have no throttle, like their REST counterparts.
@@ -232,6 +234,9 @@ curl https://smartfire.example.com/agents/mcp \
 | `list_tasks` | the agent itself | `GET /agents/tasks` |
 | `read_channel_doc`, `list_channel_doc_versions` | `read_messages` in the room | `GET /rooms/:room_id/agents/doc`, `GET /rooms/:room_id/agents/doc/versions` |
 | `update_channel_doc` | `post_messages` in the room | `PUT /rooms/:room_id/agents/doc` |
+| `get_summary_request` | assigned active agent; requester and agent can still read thread | `GET /agents/summary_requests/:id` |
+| `submit_summary_result` | assigned active agent; requester and agent can still read thread | `POST /agents/summary_requests/:id/result` |
+| `create_spin_off` | `read_messages` on source and `post_messages` in destination | `POST /rooms/:room_id/agents/spin_offs` |
 
 `get_guide` returns the [agent guide](agents.md#agent-guide) with the workspace's guidelines.
 `initialize` and `server/discover` include the same guidelines in `instructions`, except for a
@@ -256,6 +261,12 @@ and update a room's shared Markdown doc. `update_channel_doc` requires `room_id`
 `structuredContent.error` set to `doc_conflict` and `structuredContent.doc` set
 to the latest doc, unless the body is unchanged (an identical normalized body
 with `base_version <= current.version` is a no-op). See [Channel doc](agents.md#channel-doc).
+
+`get_summary_request` and `submit_summary_result` let an assigned agent fetch
+a summary request snapshot and post back either `body` (with optional `model`)
+or `error`. `create_spin_off` creates a linked root message in a destination
+room while enforcing cross-channel privacy boundaries. See
+[Shared summaries](agents.md#shared-summaries).
 
 `tools/list` returns the everyday-chat tools for personal agents. It excludes
 approvals, Fizzy actions, and slash-command registration.

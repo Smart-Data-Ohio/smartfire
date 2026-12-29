@@ -307,6 +307,7 @@ async fn reply_workspace(c: &mut Ctx) -> Result {
             .settings()
             .vanity_slug()
             .map(|slug| c.url_for(&campfire_routes::join(slug))),
+        default_summary_agent_id: account.settings().default_summary_agent_id(),
     };
     c.json(StatusCode::OK, &workspace)
 }
@@ -412,6 +413,32 @@ async fn save_workspace(c: &mut Ctx) -> Result {
             settings
                 .get_or_insert_with(Vec::new)
                 .push((key.into(), value));
+        }
+    }
+    if let Some(agent_opt) = update.default_summary_agent_id {
+        if let Some(agent_id) = agent_opt {
+            let validation_err = c
+                .app()
+                .db
+                .read(move |conn| {
+                    Ok(
+                        campfire_db::models::summary::validate_workspace_default_agent(
+                            conn, agent_id,
+                        ),
+                    )
+                })
+                .await
+                .map_err(Error::internal)?;
+            if let Err(msg) = validation_err {
+                return Err(fail(c, validation("defaultSummaryAgentId", msg)));
+            }
+            settings
+                .get_or_insert_with(Vec::new)
+                .push(("default_summary_agent_id".into(), agent_id.to_string()));
+        } else {
+            settings
+                .get_or_insert_with(Vec::new)
+                .push(("default_summary_agent_id".into(), String::new()));
         }
     }
     write_workspace(

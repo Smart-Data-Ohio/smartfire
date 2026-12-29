@@ -19,6 +19,7 @@ import {
 } from "../messages/message-content.tsx";
 import { ReactionsRow } from "../messages/reactions.tsx";
 import { useRowInteractions } from "../messages/row-interactions.tsx";
+import { SpinOffOriginStrip } from "../messages/spin-off-origin.tsx";
 import { StickerMessage } from "../messages/sticker-message.tsx";
 import { useViewerId } from "../messages/use-message.ts";
 import { displayedAuthor, webhookName } from "../messages/webhook-attribution.ts";
@@ -153,10 +154,12 @@ export function MessageRow({
   const webhook = author.kind === "webhook" ? author.webhook : null;
   const name = author.kind === "webhook" ? author.name : (creator?.name ?? UNKNOWN_NAME);
 
-  // A pinned message, a reply or an announcement copy always shows who wrote it, under its flag,
-  // quote or source line.
+  // A pinned message, a reply, an announcement copy, or a spin-off root always shows who wrote it.
   const copy = message.announcementSource != null;
-  const header = groupStart || message.pinned || message.replyToMessageId !== null || copy;
+  const spinOff = message.spunOffFrom != null;
+
+  const header =
+    groupStart || message.pinned || message.replyToMessageId !== null || copy || spinOff;
 
   const style =
     row.removingHeight === null ? undefined : { "--row-height": `${row.removingHeight}px` };
@@ -188,6 +191,7 @@ export function MessageRow({
       <div className="message-main">
         <MessageFlags pinned={message.pinned} saved={row.saved} />
         <AnnouncementOrigin source={message.announcementSource} />
+        <SpinOffOriginStrip message={message} />
         <ReplyQuote message={message} />
         {header ? (
           <MessageHeader

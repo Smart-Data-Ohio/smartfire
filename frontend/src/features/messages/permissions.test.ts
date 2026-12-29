@@ -38,6 +38,7 @@ describe("message permissions", () => {
         edit: false,
         reply: false,
         thread: false,
+        spinOff: false,
         fizzy: false,
         pin: true,
         react: true,
@@ -141,9 +142,20 @@ describe("message menu", () => {
     ).toEqual([
       ["reply", "thread", "react", "boost"],
       ["edit", "copy-text", "copy-link"],
-      ["pin", "save", "forward", "unread", "fizzy"],
+      ["pin", "save", "forward", "spin-off", "spin-off-to", "unread", "fizzy"],
       ["delete"],
     ]);
+  });
+
+  it("spins off only to other rooms where the viewer can't post", () => {
+    const permissions = messagePermissions(theirs, { ...member, postingMode: "agent_only" });
+
+    const [, keep] = commands(
+      menuSections({ permissions, pinned: false, saved: false, inThread: false }),
+    ).slice(-2);
+
+    expect(keep).toContain("spin-off-to");
+    expect(keep).not.toContain("spin-off");
   });
 
   it("drops what the viewer can't do, and a reply-in-thread inside the thread pane", () => {

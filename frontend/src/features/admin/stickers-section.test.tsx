@@ -34,6 +34,7 @@ const workspace: Workspace = {
   agentGuidelines: "",
   vanitySlug: null,
   vanityUrl: null,
+  defaultSummaryAgentId: null,
 };
 
 function sticker(id: number, name: string, animated = false, tags = ""): Sticker {

@@ -44,6 +44,7 @@ const VANITY_SLUG: &str = "vanity_slug";
 const WELCOME: &str = "welcome";
 const ANIMATED_EMOJI_LIMIT: &str = "animated_emoji_limit";
 const AFK_POLICY: &str = "afk_policy";
+const DEFAULT_SUMMARY_AGENT_ID: &str = "default_summary_agent_id";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -222,6 +223,13 @@ impl AccountSettings {
         }
     }
 
+    pub fn default_summary_agent_id(&self) -> Option<i64> {
+        self.data
+            .get(DEFAULT_SUMMARY_AGENT_ID)
+            .and_then(Value::as_i64)
+            .filter(|id| *id > 0)
+    }
+
     pub fn member_agent_limit(&self) -> i64 {
         self.data
             .get("member_agent_limit")
@@ -326,6 +334,24 @@ impl AccountSettings {
                             )
                         })?;
                     self.data.insert((*key).into(), Value::from(limit));
+                }
+                DEFAULT_SUMMARY_AGENT_ID => {
+                    let trimmed = value.trim();
+                    if trimmed.is_empty() || trimmed == "null" {
+                        self.data.remove(DEFAULT_SUMMARY_AGENT_ID);
+                    } else {
+                        let id = trimmed
+                            .parse::<i64>()
+                            .ok()
+                            .filter(|id| *id > 0)
+                            .ok_or_else(|| {
+                                Error::Other(
+                                    "default summary agent id must be a positive integer".into(),
+                                )
+                            })?;
+                        self.data
+                            .insert(DEFAULT_SUMMARY_AGENT_ID.into(), Value::from(id));
+                    }
                 }
                 AFK_POLICY => {
                     let policy: AfkPolicy = serde_json::from_str(value)

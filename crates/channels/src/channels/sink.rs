@@ -275,6 +275,22 @@ fn broadcast(
                 }
             })
         }
+        campfire_db::models::summary::ThreadSummariesChanged::KIND => {
+            decode::<campfire_db::models::summary::ThreadSummariesChanged>(request).map(|change| {
+                if let Some(app) = app {
+                    app.broadcasts
+                        .sync_thread_summaries(change.room_id, change.thread_id);
+                }
+            })
+        }
+        campfire_db::models::spin_off::SpinOffChanged::KIND => {
+            decode::<campfire_db::models::spin_off::SpinOffChanged>(request).map(|change| {
+                if let Some(app) = app {
+                    app.broadcasts
+                        .sync_thread_spin_offs(change.room_id, change.thread_id);
+                }
+            })
+        }
         kind => Err(anyhow::anyhow!("no handler for the {kind} broadcast")),
     };
     if let Err(error) = result {

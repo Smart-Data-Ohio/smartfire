@@ -23,8 +23,11 @@ import {
   useThreadAccess,
 } from "./thread-access.tsx";
 import { THREAD_STATUS_LABEL, threadTitle } from "./thread-format.ts";
+import { ThreadSpinOffsStrip } from "./thread-spin-offs-strip.tsx";
+import { ThreadSummaryPanel } from "./thread-summary-panel.tsx";
 import { foreignThreadHref } from "./thread-target.ts";
 import { ThreadTimeline } from "./thread-timeline.tsx";
+import { useThreadSpinOffs, useThreadSummaries } from "./use-thread-summaries.ts";
 import "./threads.css";
 
 const DELETED = "This thread was deleted.";
@@ -632,6 +635,15 @@ export function ThreadPane({
   const secret = usePrivateThread(threadId);
   const access = useThreadAccess(threadId, secret && status === "ready");
 
+  const summaries = useThreadSummaries(threadId, status === "ready");
+  const spinOffs = useThreadSpinOffs(threadId, status === "ready");
+
+  const requestBlockSummary = (messageIds: readonly number[]) => {
+    if (messageIds.length > 0) {
+      summaries.request(`block:${messageIds[0]}`, { scope: "block", messageIds: [...messageIds] });
+    }
+  };
+
   const rights = accessRights(viewerId, administrator, thread?.creatorId ?? null, access.members);
   // A reply's permalink: the pane opens around it and highlights it.
   const focusMessageId = useSearch({ strict: false }).m ?? null;
@@ -729,6 +741,14 @@ export function ThreadPane({
               />
             ) : null}
             <FollowButton threadId={threadId} />
+            {summaries.hasAgent ? (
+              <IconButton
+                icon="file-text"
+                label="Summarize"
+                disabled={summaries.busyKey !== null}
+                onClick={() => summaries.request("thread", { scope: "thread" })}
+              />
+            ) : null}
             <ThreadMenu
               roomId={roomId}
               threadId={threadId}
@@ -744,12 +764,21 @@ export function ThreadPane({
       }
       footer={<ThreadFooter roomId={roomId} threadId={threadId} />}
     >
+      <ThreadSummaryPanel
+        summaries={summaries.summaries}
+        hasSummaryAgent={summaries.hasAgent}
+        busyKey={summaries.busyKey}
+        onRequest={summaries.request}
+        onCancel={summaries.cancel}
+      />
+      <ThreadSpinOffsStrip spinOffs={spinOffs} />
       <ThreadTimeline
         threadId={threadId}
         parent={parent}
         replyCount={thread?.replyCount ?? 0}
         ready={status === "ready"}
         focusMessageId={focusMessageId}
+        onSummarizeBlock={summaries.hasAgent ? requestBlockSummary : undefined}
       />
       <RenameDialog threadId={threadId} open={renaming} onOpenChange={setRenaming} />
       <AutoArchiveDialog threadId={threadId} open={archiving} onOpenChange={setArchiving} />

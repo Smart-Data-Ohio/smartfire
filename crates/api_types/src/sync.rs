@@ -11,7 +11,7 @@ use crate::{
     RoomCategoryRemoved, RoomDocUpdated, RoomFilesChanged, RoomRead, RoomUnread, SavedChanged,
     ScheduledMessage, ScheduledMessageRemoved, SidebarRow, SidebarRowRemoved, StageState,
     StageStreamStopped, TasksChanged, Thread, ThreadIndicatorChanged, ThreadRead, ThreadRemoved,
-    ThreadUnread, UserPresence,
+    ThreadSpinOffsUpdated, ThreadSummariesUpdated, ThreadUnread, UserPresence,
 };
 
 /// A frame the client sends.
@@ -259,6 +259,12 @@ pub enum SyncPayload {
     /// On `room:<id>`: the room's shared channel doc changed.
     #[serde(rename = "room_doc.updated")]
     RoomDocUpdated(RoomDocUpdated),
+    /// On `thread:<id>`: shared summaries for the thread changed.
+    #[serde(rename = "thread_summaries.updated")]
+    ThreadSummariesUpdated(ThreadSummariesUpdated),
+    /// On `thread:<id>`: a spin-off of the thread was made, renamed or removed.
+    #[serde(rename = "thread_spin_offs.updated")]
+    ThreadSpinOffsUpdated(ThreadSpinOffsUpdated),
     /// On `room:<id>`, or on a private thread's readers' `user` topics: a thread reply there
     /// was posted, edited or deleted, so the room's files may have changed (see
     /// [`RoomFilesChanged`]). New.

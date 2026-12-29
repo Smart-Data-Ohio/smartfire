@@ -90,6 +90,7 @@ import { createSettings } from "./s2/settings.ts";
 import { createSignIn } from "./s2/sign-in.ts";
 import { createSlack } from "./s2/slack.ts";
 import { createStickers } from "./s2/stickers.ts";
+import { createSummaries } from "./s2/summaries.ts";
 import { createThreads } from "./s2/threads.ts";
 import { createUploads, isBinaryPath } from "./s2/uploads.ts";
 import { createActivity, scheduledInboxHooks } from "./s3/activity.ts";
@@ -1356,7 +1357,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     world: () => world,
     now,
     scheduler,
-    publish: (events) => hub.publish(events),
+    publish: (events) => hub.publish([...events, ...summaries.changedBy(events)]),
     uuid: () => seededUuid(random),
     hex: (length) => Array.from({ length }, () => random.int(0, 15).toString(16)).join(""),
     roomOr404,
@@ -1457,6 +1458,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
 
   const events = createEvents(ctx);
   const roomDocs = createRoomDocs(ctx);
+  const summaries = createSummaries(ctx);
   const cards = createCards(ctx, uploads, events);
   const fizzy = createFizzy(ctx, threads);
 
@@ -1492,6 +1494,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     ...createDirects(ctx).routes,
     ...createPanes(ctx).routes,
     ...roomDocs.routes,
+    ...summaries.routes,
     ...activity.routes,
     ...saved.routes,
     ...settings.routes,
@@ -1999,6 +2002,19 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
           ),
         };
 
+      case "complete-summary": {
+        const result = summaries.complete(
+          intField(body, "requestId") ?? 1,
+          stringField(body, "body"),
+          stringField(body, "model"),
+          stringField(body, "error"),
+        );
+
+        return result === null
+          ? { status: 404, json: { error: "not found" } }
+          : { status: 200, json: result };
+      }
+
       case "drive-picker-files":
         return { status: 200, json: pickerFiles() };
       case "fizzy":
@@ -2153,6 +2169,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
 
       uploads.reset();
       roomDocs.reset();
+      summaries.reset();
       admin.lapseSudo(false);
       composer.stop();
       saved.stop();

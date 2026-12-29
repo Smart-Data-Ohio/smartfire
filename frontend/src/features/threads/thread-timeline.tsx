@@ -111,6 +111,7 @@ interface ThreadTimelineProps {
   readonly ready: boolean;
   /** A reply's permalink: placed in view and highlighted instead of opening at the newest. */
   readonly focusMessageId: number | null;
+  readonly onSummarizeBlock?: ((messageIds: readonly number[]) => void) | undefined;
 }
 
 function EarlierReplies({
@@ -143,6 +144,7 @@ export function ThreadTimeline({
   replyCount,
   ready,
   focusMessageId,
+  onSummarizeBlock,
 }: ThreadTimelineProps) {
   const timeline = useStore((state) => state.threadTimelines[threadId] ?? emptyTimeline);
   const messages = useMessagesIn(timeline.ids);
@@ -464,6 +466,11 @@ export function ThreadTimeline({
               toggleFold(item);
             }}
             onNavigate={takeControl}
+            onSummarize={
+              onSummarizeBlock === undefined
+                ? undefined
+                : () => onSummarizeBlock(item.messages.map((message) => message.id))
+            }
           />
         );
       case "pending":
