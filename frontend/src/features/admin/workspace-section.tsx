@@ -327,6 +327,19 @@ function MemberAgentsForm({ workspace }: { readonly workspace: Workspace }) {
         description="From Settings → Agents, for everyday chat in rooms they're in. Members' agents stop working while this is off, and work again when it's turned back on."
         onCheckedChange={toggle}
       />
+      <Toggle
+        label="Only trusted people can wake personal agents by default"
+        disabled={busy("agent-trust")}
+        checked={workspace.agentPingTrustDefault === "trusted"}
+        onCheckedChange={(trusted) =>
+          void track(
+            "agent-trust",
+            admin
+              .updateWorkspace({ agentPingTrustDefault: trusted ? "trusted" : "everyone" })
+              .then(replace, (error: Error) => adminFailure("Couldn't save agent trust", error)),
+          )
+        }
+      />
       <form className="settings-form settings-inline" onSubmit={submit}>
         <TextField
           label="Agents per member"

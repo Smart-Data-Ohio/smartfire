@@ -1,4 +1,4 @@
-import { Effect, Exit, Layer, ManagedRuntime } from "effect";
+import { Effect, Exit, Layer, ManagedRuntime, Predicate } from "effect";
 import type { GithubCardScope } from "../api/cards-endpoints.ts";
 import { ApiClient, ApiConfig, endpointUrl } from "../api/client.ts";
 import {
@@ -17,6 +17,7 @@ import type { ActivityItem } from "../gen/ActivityItem.ts";
 import type { ActivityState } from "../gen/ActivityState.ts";
 import type { ActivityTab } from "../gen/ActivityTab.ts";
 import type { AgentApproval } from "../gen/AgentApproval.ts";
+import type { AgentRuntime } from "../gen/AgentRuntime.ts";
 import type { AnnouncementFollows } from "../gen/AnnouncementFollows.ts";
 import type { ApprovalDecision } from "../gen/ApprovalDecision.ts";
 import type { AttendanceResponse } from "../gen/AttendanceResponse.ts";
@@ -940,3 +941,9 @@ export const actions = {
     };
   },
 };
+
+export function profileRuntime(value: AgentRuntime | null) {
+  return Predicate.isString(value)
+    ? { label: value, metadata: null }
+    : { label: null, metadata: value };
+}

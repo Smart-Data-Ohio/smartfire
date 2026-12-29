@@ -1,6 +1,6 @@
 //! A person's agent taking part in their 1:1 with someone else.
 
-use super::agent_http_tests::AGENT;
+use super::agent_http_tests::{AGENT, SECRET};
 use super::personal_agent_tests::{personal, tool};
 use super::presenters::test_support::{
     BENDER, Browser, DAVID, DIRECT_KEVIN_BENDER, JASON, KEVIN, Reply, Req, TestApp,
@@ -159,6 +159,56 @@ async fn mcp_events_require_a_current_pair_and_read_access() {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_participant_polls_and_reports_the_one_to_one_it_takes_part_in() {
+    let (a, room) = pair().await;
+    let get = |path: &str| {
+        Req::new(Method::GET, path).header("authorization", &["Bearer", SECRET].join(" "))
+    };
+    let (mut david, mut bot) = (a.sign_in(DAVID).await, a.anonymous());
+    let joined = "/agents/events?mode=joined&since=0&envelope=1";
+    let only = format!("/agents/events?channel_ids={room}&since=0&envelope=1");
+    bot.send(get(&only)).await;
+    let before = bot.send(get("/agents/me")).await.json();
+    assert_eq!(before["presence"]["listens"]["channel_ids"], json!([]));
+
+    assert_eq!(add(&mut david, room, AGENT).await.status.as_u16(), 200);
+    let path = format!("/api/v1/rooms/{room}/messages");
+    let message = say(&mut david, &path, &format!("<@{BENDER}> hello"), json!({})).await;
+    for path in [joined, &only] {
+        let page = bot.send(get(path)).await;
+        assert_eq!(page.status.as_u16(), 200, "{}", page.text());
+        let page = page.json();
+        assert_eq!(page["events"][0]["message"]["id"], message, "{path}");
+        for own in ["/agents/me", "/agents/presence"] {
+            let reply = bot.send(get(own)).await.json();
+            let agent = reply["agents"].get(0).unwrap_or(&reply);
+            let listens = &agent["presence"]["listens"]["channel_ids"];
+            assert!(
+                listens.as_array().unwrap().contains(&json!(room)),
+                "{own} {path}: {listens}"
+            );
+        }
+    }
+    let listeners = david
+        .send(Req::new(Method::GET, "/api/v1/agents/presence"))
+        .await
+        .json();
+    let agent = listeners["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["id"] == AGENT)
+        .unwrap();
+    assert_eq!(agent["presence"]["listens"]["channelIds"], json!([room]));
+
+    assert_eq!(remove(&mut david, room).await.status.as_u16(), 200);
+    let after = bot.send(get("/agents/me")).await.json();
+    assert_eq!(after["presence"]["listens"]["channel_ids"], json!([]));
+    let page = bot.send(get(&only)).await.json();
+    assert_eq!(page["events"], json!([]));
 }
 
 #[tokio::test]

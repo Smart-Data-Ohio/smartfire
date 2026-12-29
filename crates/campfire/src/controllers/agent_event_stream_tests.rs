@@ -536,3 +536,47 @@ async fn assistants_pause_closes_sse_stream() {
         .unwrap();
     closed_promptly(&mut body).await;
 }
+
+#[tokio::test]
+async fn agent_presence_tracks_stream_and_mcp_cursors_against_matching_events() {
+    let app = setup().await;
+    let id = mention(&app).await;
+    let presence = || {
+        Req::new(campfire_kit::Method::GET, "/agents/me")
+            .header("authorization", &format!("Bearer {SECRET}"))
+    };
+    let mut client = app.anonymous();
+    let mut initial = stream(&app, "", None).await;
+    assert_eq!(event(&mut initial).await["id"], id);
+    drop(initial);
+    let first = client.send(presence()).await.json();
+    assert_eq!(first["presence"]["health"], "active");
+    assert!(first["presence"]["cursor"].is_null());
+    assert!(first["presence"]["waiting"].is_null());
+
+    let mut stream = stream(&app, &format!("?channel_ids={ALL_TALK}"), Some(id - 1)).await;
+    assert_eq!(event(&mut stream).await["id"], id);
+    drop(stream);
+
+    let after_stream = client.send(presence()).await.json();
+    let p = &after_stream["presence"];
+    assert_eq!(p["cursor"], id - 1);
+    assert_eq!(p["waiting"], true);
+    assert!(p["waiting_since"].is_string());
+    assert_eq!(p["listens"]["channel_ids"], serde_json::json!([ALL_TALK]));
+
+    let mcp = Req::new(campfire_kit::Method::POST, "/agents/mcp")
+        .header("authorization", &format!("Bearer {SECRET}"))
+        .json_body(&serde_json::json!({
+            "jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"poll_events","arguments":{"since":id}}
+        }));
+    let reply = client.send(mcp).await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+    let after_mcp = client.send(presence()).await.json();
+    let p = &after_mcp["presence"];
+    assert_eq!(p["cursor"], id, "{}", reply.text());
+    assert_eq!(p["listens"]["mode"], "addressed");
+    assert_eq!(p["waiting"], false);
+    assert!(p["waiting_since"].is_null());
+}

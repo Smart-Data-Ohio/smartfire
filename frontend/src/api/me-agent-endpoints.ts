@@ -4,7 +4,11 @@
  * carry a secret shown once, so they are `secret` and never kept across a Google confirmation.
  */
 import { Effect } from "effect";
+import type { AgentInviteCreated } from "../gen/AgentInviteCreated.ts";
+import type { AgentInviteList } from "../gen/AgentInviteList.ts";
+import type { AgentPingTrust } from "../gen/AgentPingTrust.ts";
 import type { BotRemoved } from "../gen/BotRemoved.ts";
+import type { CreateAgentInvite } from "../gen/CreateAgentInvite.ts";
 import type { CreatePersonalAgent } from "../gen/CreatePersonalAgent.ts";
 import type { IssuePersonalCredential } from "../gen/IssuePersonalCredential.ts";
 import type { PersonalAgent } from "../gen/PersonalAgent.ts";
@@ -13,9 +17,10 @@ import type { PersonalAgentCreated } from "../gen/PersonalAgentCreated.ts";
 import type { PersonalAgentList } from "../gen/PersonalAgentList.ts";
 import type { PersonalCredentialCreated } from "../gen/PersonalCredentialCreated.ts";
 import type { PersonalCredentialList } from "../gen/PersonalCredentialList.ts";
+import type { PingTrustMode } from "../gen/PingTrustMode.ts";
 import type { RotatePersonalCredential } from "../gen/RotatePersonalCredential.ts";
 import type { UpdatePersonalAgent } from "../gen/UpdatePersonalAgent.ts";
-import { call, get, wire } from "./call.ts";
+import { call, get, noContent, wire } from "./call.ts";
 
 const ROOT = "/me/agents";
 
@@ -109,3 +114,28 @@ export const revokeMeAgentToken = Effect.fn("api.revokeMeAgentToken")(function* 
     wire<PersonalCredentialList>(),
   );
 });
+
+const TRUST = "/me/agent_ping_trust";
+
+const INVITES = "/me/agent_invites";
+
+export const agentTrust = () => call(get(TRUST), wire<AgentPingTrust>());
+
+export const setAgentTrust = (mode: PingTrustMode) =>
+  call({ method: "PATCH", path: TRUST, body: { mode } }, wire<AgentPingTrust>());
+
+export const trustPerson = (userId: number, trusted: boolean) =>
+  call(
+    trusted
+      ? { method: "POST", path: TRUST, body: { userId } }
+      : { method: "DELETE", path: `${TRUST}/${userId}` },
+    wire<AgentPingTrust>(),
+  );
+
+export const agentInvites = () => call(get(INVITES), wire<AgentInviteList>());
+
+export const inviteAgent = (body: CreateAgentInvite) =>
+  call({ method: "POST", path: INVITES, body, secret: true }, wire<AgentInviteCreated>());
+
+export const revokeAgentInvite = (id: number) =>
+  call({ method: "DELETE", path: `${INVITES}/${id}` }, noContent);

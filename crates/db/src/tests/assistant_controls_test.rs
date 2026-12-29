@@ -93,7 +93,7 @@ fn assistants_workspace_wake_and_suspension_override_pause() {
             },
         )?;
         assert_eq!(agent.wake_policy, WakePolicy::Anyone);
-        assert!(agent.message_can_wake(id("kevin")));
+        assert!(agent.message_can_wake(tx.conn(), id("kevin"))?);
         assert!(agent.paused());
         assert!(agent.active(tx.conn())?);
         agent.update(

@@ -59,6 +59,7 @@ pub struct AgentBadge {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct AgentDirectoryRow {
+    pub presence: Option<AgentPresence>,
     pub agent_id: i64,
     /// The agent's bot user.
     pub user_id: i64,
@@ -189,10 +190,13 @@ pub struct AgentManagement {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct AgentProfile {
+    pub presence: Option<AgentPresence>,
+    /// Only for an administrator and the owner; `null` for everyone else.
+    pub listen_to_everyone: Option<bool>,
     pub agent: AgentDirectoryRow,
     /// `null` when blank. The classic page joins these with " · ".
     pub provider: Option<String>,
-    pub runtime: Option<String>,
+    pub runtime: Option<AgentRuntime>,
     /// Up to 500 characters; `null` when blank.
     pub description: Option<String>,
     /// The rooms the agent is in that the viewer is in too, by lower-cased name.
@@ -590,4 +594,79 @@ pub struct AgentLedgerPage {
     /// in that order, so entries added meanwhile never
     /// shift a page. **New**: the classic page uses `?page=` offsets.
     pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum ListenMode {
+    Joined,
+    Channels,
+    Addressed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AgentListens {
+    pub mode: ListenMode,
+    pub channel_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum ListenerHealth {
+    Active,
+    Stuck,
+    Offline,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AgentPresence {
+    pub last_seen_at: Option<Timestamp>,
+    pub last_poll_at: Option<Timestamp>,
+    pub listens: Option<AgentListens>,
+    pub cursor: Option<i64>,
+    pub cursor_since: Option<Timestamp>,
+    pub waiting: Option<bool>,
+    pub waiting_since: Option<Timestamp>,
+    pub health: ListenerHealth,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+#[ts(export)]
+pub enum AgentRuntime {
+    Label(String),
+    Metadata(AgentRuntimeMetadata),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct AgentRuntimeMetadata {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub harness: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub models: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tools: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub notes: Option<String>,
 }

@@ -79,6 +79,7 @@ function row(agentId: number, change: Partial<AgentDirectoryRow> = {}): AgentDir
     createdAt: new Date(NOW - 86_400_000).toISOString(),
     statusChangedAt: null,
     lastSeenAt: null,
+    presence: null,
     updatedAt: "2026-10-06T09:00:00.000000Z",
     ...change,
   };
@@ -324,11 +325,42 @@ describe("the agent profile", () => {
     runtime: null,
     description: "Runs the release checklist.",
     rooms: [{ roomId: 3, name: "engineering" }],
+    presence: null,
+    listenToEveryone: false,
     hiddenRoomCount: 2,
     grants: null,
     management: null,
     users: [agent(40, "Atlas", { status: "working" }), userFixture(2, "Priya")],
   };
+
+  it("shows the runtime, last poll and age of a continuous backlog", async () => {
+    mutations.mergeUsers(profile.users);
+    await inRouter(
+      <AgentProfileContent
+        profile={{
+          ...profile,
+          runtime: { harness: "CLI", model: "Example", tools: ["search"] },
+          agent: {
+            ...profile.agent,
+            presence: {
+              lastSeenAt: null,
+              lastPollAt: new Date(NOW).toISOString(),
+              cursor: 10,
+              cursorSince: null,
+              listens: null,
+              waiting: true,
+              waitingSince: new Date(NOW - 12 * 60 * 1000).toISOString(),
+              health: "stuck",
+            },
+          },
+        }}
+        now={NOW}
+      />,
+    );
+    expect(screen.getByText("Stuck").parentElement?.textContent).toContain("Last poll just now");
+    expect(screen.getByText("Stuck").parentElement?.textContent).toContain("12 minutes ago");
+    expect(screen.getByText("CLI · Example · search")).toBeDefined();
+  });
 
   it("uses the bot user id for admin controls and shows the pause state", async () => {
     store.setState({ me: { ...meFixture, user: { ...meFixture.user, role: "administrator" } } });

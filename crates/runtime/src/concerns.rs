@@ -544,6 +544,11 @@ pub async fn reject_banned_ip(c: &mut Ctx) -> Result<()> {
     if c.request.is_get() || c.request.is_head() {
         return Ok(());
     }
+    reject_banned_ip_always(c).await
+}
+
+/// [`reject_banned_ip`] on every method, for a GET that checks a secret in its URL.
+pub async fn reject_banned_ip_always(c: &mut Ctx) -> Result<()> {
     let ip = c.request.remote_ip()?.to_string();
     let banned = c
         .app()
@@ -862,10 +867,12 @@ pub async fn agent_authentication(c: &mut Ctx) -> Result<bool> {
     if identity.oauth && c.request.path() != "/agents/mcp" {
         return halt(head(StatusCode::UNAUTHORIZED));
     }
+    let presence = c.app().agent_presence.clone();
     // Only a credential that works needs the writer, which records its use.
     let identity = db
         .write(move |tx| {
             agent_access::record_identity_use(tx, &identity, &ip)?;
+            presence.seen(tx.conn(), identity.agent_id, now)?;
             Ok(identity)
         })
         .await

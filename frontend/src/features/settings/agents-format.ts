@@ -193,26 +193,16 @@ export function abilityHint(capability: string): string | undefined {
 export interface WakeChoice {
   readonly value: WakePolicy;
   readonly label: string;
-  readonly hint: string;
 }
 
-/** Who can wake a personal agent: its owner only (the default for new ones), or anyone. */
 export const WAKE_CHOICES: readonly WakeChoice[] = [
-  {
-    value: "owner",
-    label: "Only me",
-    hint: "Only your mentions, replies and direct messages reach it.",
-  },
-  {
-    value: "anyone",
-    label: "Anyone in its rooms",
-    hint: "Anyone's mentions and replies in its rooms reach it.",
-  },
+  { value: "owner", label: "Only me" },
+  { value: "anyone", label: "Use ping trust" },
 ];
 
-/** The card's line for who can wake it: "Only you" or "Anyone in its rooms". */
+/** The card's line for who can wake it: "Only you" or "Use ping trust". */
 export function wakeText(policy: WakePolicy): string {
-  return policy === "owner" ? "Only you" : "Anyone in its rooms";
+  return policy === "owner" ? "Only you" : "Use ping trust";
 }
 
 /** Whether it's paused (suspension wins, and the server clears the pause fields for it). */

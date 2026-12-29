@@ -15,6 +15,63 @@ import { createUploads } from "./uploads.ts";
 
 const ROOT = "/api/v1/me/agents";
 
+const TRUST = "/api/v1/me/agent_ping_trust";
+
+const INVITES = "/api/v1/me/agent_invites";
+
+describe("agent preferences", () => {
+  it("changes who can wake the viewer's agents", async () => {
+    const { server } = harness();
+    const listed = await send(server, "GET", TRUST);
+    expect(listed.json).toMatchObject({ mode: "inherit", workspaceDefault: "everyone" });
+    const people = field(listed.json, "people");
+    const id = Array.isArray(people) ? intField(people[0], "id") : null;
+
+    await send(server, "PATCH", "/api/v1/admin/workspace", { agentPingTrustDefault: "trusted" });
+    const mode = await send(server, "PATCH", TRUST, { mode: "trusted" });
+    expect(mode.json).toMatchObject({ mode: "trusted", workspaceDefault: "trusted" });
+    const added = await send(server, "POST", TRUST, { userId: id });
+    expect(field(added.json, "people")).toContainEqual(
+      expect.objectContaining({ id, trusted: true }),
+    );
+    const removed = await send(server, "DELETE", `${TRUST}/${id}`);
+    expect(field(removed.json, "people")).toContainEqual(
+      expect.objectContaining({ id, trusted: false }),
+    );
+    expect((await send(server, "POST", TRUST, { userId: VIEWER_ID })).status).toBe(422);
+    expect((await send(server, "PATCH", TRUST, { mode: "nobody" })).status).toBe(422);
+  });
+
+  it("shows an invite's code once, then lists and revokes it", async () => {
+    const { server } = harness();
+
+    const created = await send(server, "POST", INVITES, {
+      label: "Laptop",
+      roomIds: [],
+      capabilities: ["read_messages"],
+      maxUses: 2,
+    });
+
+    expect(created.status).toBe(201);
+    const code = stringField(created.json, "code");
+    expect(code).toMatch(/^[a-f0-9]{64}$/);
+    const invite = field(created.json, "invite");
+    expect(invite).toMatchObject({ label: "Laptop", maxUses: 2, usesCount: 0, revokedAt: null });
+    const listed = await send(server, "GET", INVITES);
+    expect(field(listed.json, "invites")).toEqual([invite]);
+    expect(JSON.stringify(listed.json)).not.toContain(code);
+    const path = `${INVITES}/${intField(invite, "id")}`;
+    expect((await send(server, "DELETE", path)).status).toBe(204);
+    const revoked = field((await send(server, "GET", INVITES)).json, "invites");
+    expect(Array.isArray(revoked) && stringField(revoked[0], "revokedAt")).toBeTruthy();
+    expect((await send(server, "DELETE", `${INVITES}/99`)).status).toBe(404);
+
+    expect(
+      (await send(server, "POST", INVITES, { roomIds: [], capabilities: [], maxUses: 0 })).status,
+    ).toBe(422);
+  });
+});
+
 describe("personal agents", () => {
   it("creates, reads once, rotates, revokes and removes", async () => {
     const { server } = harness();

@@ -57,6 +57,7 @@ fn the_workspace_and_its_writes() {
             stage_audience_budget: 300,
             member_agents_enabled: true,
             member_agent_limit: 3,
+            agent_ping_trust_default: PingTrustDefault::Everyone,
             version: "2.0.0".into(),
             description: "Our community".into(),
             agent_guidelines: "Reply in thread.".into(),
@@ -78,6 +79,7 @@ fn the_workspace_and_its_writes() {
             "stageAudienceBudget": 300,
             "memberAgentsEnabled": true,
             "memberAgentLimit": 3,
+            "agentPingTrustDefault": "everyone",
             "version": "2.0.0",
             "description": "Our community",
             "agentGuidelines": "Reply in thread.",
@@ -100,11 +102,12 @@ fn the_workspace_and_its_writes() {
             stage_audience_budget: None,
             member_agents_enabled: None,
             member_agent_limit: None,
+            agent_ping_trust_default: None,
             description: None,
             agent_guidelines: None,
             vanity_slug: None,
         },
-        json!({ "afkPolicy": null, "name": null, "restrictRoomCreationToAdministrators": true, "uploadLimitBytes": null, "stageAudienceBudget": null, "memberAgentsEnabled": null, "memberAgentLimit": null, "description": null, "agentGuidelines": null, "vanitySlug": null }),
+        json!({ "afkPolicy": null, "name": null, "restrictRoomCreationToAdministrators": true, "uploadLimitBytes": null, "stageAudienceBudget": null, "memberAgentsEnabled": null, "memberAgentLimit": null, "agentPingTrustDefault": null, "description": null, "agentGuidelines": null, "vanitySlug": null }),
     );
     assert_wire(
         &UpdateLogo {

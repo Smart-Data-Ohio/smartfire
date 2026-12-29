@@ -76,6 +76,7 @@ function agentRow(offset: number, change: Partial<AgentDirectoryRow> = {}): Agen
     paused: false,
     createdAt: at(-1000),
     lastSeenAt: null,
+    presence: null,
     updatedAt: revision(offset),
     ...change,
   };
@@ -104,6 +105,8 @@ function profile(agent: AgentDirectoryRow): AgentProfile {
     runtime: null,
     description: null,
     rooms: [],
+    presence: null,
+    listenToEveryone: false,
     hiddenRoomCount: 0,
     grants: null,
     management: null,

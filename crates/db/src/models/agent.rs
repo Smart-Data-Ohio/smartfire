@@ -65,6 +65,8 @@ pub struct Agent {
     pub owner_id: Option<i64>,
     pub kind: AgentKind,
     pub wake_policy: WakePolicy,
+    pub listen_to_everyone: bool,
+    pub runtime_json: Option<String>,
     pub description: Option<String>,
     pub provider: Option<String>,
     pub runtime: Option<String>,
@@ -128,6 +130,7 @@ pub struct AgentChanges {
     pub owner_id: Option<Option<i64>>,
     pub kind: Option<AgentKind>,
     pub wake_policy: Option<WakePolicy>,
+    pub listen_to_everyone: Option<bool>,
     pub description: Option<Option<String>>,
     pub provider: Option<Option<String>>,
     pub runtime: Option<Option<String>>,
@@ -211,6 +214,8 @@ impl Agent {
             owner_id: r.get("owner_id")?,
             kind,
             wake_policy: r.get("wake_policy")?,
+            listen_to_everyone: r.get("listen_to_everyone")?,
+            runtime_json: r.get("runtime_json")?,
             description: r.get("description")?,
             provider: r.get("provider")?,
             runtime: r.get("runtime")?,
@@ -414,6 +419,7 @@ impl Agent {
             owner_id,
             kind,
             wake_policy,
+            listen_to_everyone,
             paused_at,
             paused_by_id,
             description,
@@ -491,6 +497,8 @@ impl Agent {
         }
         changed!(
             wake_policy,
+            listen_to_everyone,
+            runtime_json,
             paused_at,
             paused_by_id,
             owner_id,
@@ -596,10 +604,42 @@ impl Agent {
         self.suspended_at.is_none() && self.paused_at.is_some()
     }
 
-    pub fn message_can_wake(&self, creator_id: i64) -> bool {
-        self.kind == AgentKind::Workspace
-            || self.wake_policy == WakePolicy::Anyone
-            || self.owner_id == Some(creator_id)
+    pub fn message_can_wake(&self, conn: &Connection, creator_id: i64) -> Result<bool> {
+        if self.kind == AgentKind::Workspace || self.owner_id == Some(creator_id) {
+            return Ok(true);
+        }
+        if self.wake_policy == WakePolicy::Owner {
+            return Ok(false);
+        }
+        if self.listen_to_everyone {
+            return Ok(true);
+        }
+        let Some(owner) = self.owner_id else {
+            return Ok(false);
+        };
+        let mode: String = conn.query_row(
+            "SELECT agent_ping_trust_mode FROM users WHERE id=?",
+            [owner],
+            |r| r.get(0),
+        )?;
+        if mode == "everyone"
+            || (mode == "inherit"
+                && crate::Account::first(conn)?
+                    .is_none_or(|a| a.settings().agent_ping_trust_default() == "everyone"))
+        {
+            return Ok(true);
+        }
+        // A workspace bot's manager is not its identity.
+        exists(
+            conn,
+            "SELECT 1 FROM users sender LEFT JOIN agents a ON a.user_id=sender.id
+            JOIN users person ON person.id=CASE WHEN a.kind='personal' THEN a.owner_id
+                WHEN a.id IS NULL THEN sender.id END
+            WHERE sender.id=?1 AND person.role IN (0,1) AND person.status=0 AND
+              (person.id=?2 OR EXISTS (SELECT 1 FROM user_agent_ping_trust
+                WHERE owner_id=?2 AND trusted_user_id=person.id))",
+            params![creator_id, owner],
+        )
     }
 
     pub fn active(&self, conn: &Connection) -> Result<bool> {

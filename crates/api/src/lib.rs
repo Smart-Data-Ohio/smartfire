@@ -19,6 +19,8 @@ macro_rules! endpoint {
 
 pub mod activity;
 pub mod admin;
+mod agent_invites;
+mod agent_ping_trust;
 pub mod agents;
 pub mod announcements;
 mod bot_avatars;
@@ -99,6 +101,7 @@ pub fn routes(app: &AppState) -> Router<Kit> {
             "/api/v1/public_pages/{page}",
             get(action(public_pages::show_json)),
         )
+        .route("/api/v1/agents/presence", get(action(agents::presence)))
         .route("/api/v1/me", get(action(endpoints::me)))
         .route(
             "/api/v1/email_addresses",
@@ -570,6 +573,8 @@ pub fn routes(app: &AppState) -> Router<Kit> {
         .merge(invites::routes())
         .merge(bots::routes())
         .merge(me_agents::routes())
+        .merge(agent_invites::routes())
+        .merge(agent_ping_trust::routes())
         .merge(oauth::admin_routes())
         .merge(webhooks::routes())
         .merge(slack::routes())

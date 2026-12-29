@@ -192,7 +192,11 @@ fn normalized_dump(conn: &Connection, table: &str, order: &str) -> Vec<String> {
             if table == "users"
                 && matches!(
                     name.as_str(),
-                    "activity_revision" | "appearance_preferences" | "pronouns" | "nickname"
+                    "activity_revision"
+                        | "appearance_preferences"
+                        | "pronouns"
+                        | "nickname"
+                        | "agent_ping_trust_mode"
                 )
             {
                 continue;

@@ -1086,3 +1086,760 @@ async fn assistants_owner_controls_are_idempotent_audited_and_preserve_access() 
         Ok(())
     }).await.unwrap();
 }
+
+const INVITES: &str = "/api/v1/me/agent_invites";
+const TRUST: &str = "/api/v1/me/agent_ping_trust";
+const LISTENERS: &str = "/api/v1/agents/presence";
+const WORKSPACE: &str = "/api/v1/admin/workspace";
+const NAME_TAKEN: &str = "is already used by another agent";
+
+async fn invite(member: &mut Browser<'_>) -> Value {
+    let reply = write(
+        member,
+        Method::POST,
+        INVITES,
+        json!({
+            "roomIds":[ALL_TALK],"capabilities":["read_messages","post_messages"],
+            "label":"Test group","maxUses":1,"listenToEveryone":true
+        }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text());
+    assert!(reply.header("cache-control").unwrap().contains("no-store"));
+    reply.json()
+}
+
+async fn join(a: &TestApp, code: &str, name: &str, expected: StatusCode) -> Value {
+    let body =
+        json!({"code":code,"name":name,"display_name":"Guide","runtime":{"harness":" Example "}});
+    let r = a
+        .anonymous()
+        .send(json_body(Method::POST, "/agents/join", &body))
+        .await;
+    assert_eq!(r.status, expected, "{}", r.text());
+    assert!(r.header("cache-control").unwrap().contains("no-store"));
+    r.json()
+}
+
+fn bearer(request: Req, token: &str) -> Req {
+    request.header("authorization", &format!("Bearer {token}"))
+}
+
+#[tokio::test]
+async fn agent_invite_redemption_rotates_credentials_once_per_agent_and_never_discloses_codes() {
+    let a = app().await.expect("restored seed");
+    let mut owner = a.sign_in(KEVIN).await;
+    owner.grant_sudo().await;
+    let mut admin = a.sign_in(DAVID).await;
+    for invalid in [
+        json!({"roomIds":[654632876]}),
+        json!({"capabilities":["external_action"]}),
+        json!({"maxUses":0}),
+        json!({"expiresAt":"2000-01-01T00:00:00Z"}),
+    ] {
+        let r = write(&mut owner, Method::POST, INVITES, invalid).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.text());
+    }
+    let issued = invite(&mut owner).await;
+    let code = issued["code"].as_str().unwrap();
+    let id = issued["invite"]["id"].as_i64().unwrap();
+    let path = format!("{INVITES}/{id}");
+    let status = format!("/agents/join/{code}");
+    let r = a.anonymous().send(get(&status)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text());
+    assert!(r.header("cache-control").unwrap().contains("no-store"));
+    assert_eq!(r.json()["remaining_uses"], 1);
+    assert_eq!(r.json()["label"], "Test group");
+    assert!(!r.text().contains(code));
+    assert_eq!(
+        write(&mut admin, Method::DELETE, &path, json!({}))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let first = join(&a, code, "Listener", StatusCode::CREATED).await;
+    let first_token = first["token"].as_str().unwrap();
+    assert_eq!(first["agent"]["listen_to_everyone"], true);
+    assert_eq!(first["agent"]["runtime"]["harness"], "Example");
+    assert_eq!(mcp(&a, first_token).await, StatusCode::OK);
+    assert_eq!(
+        a.anonymous().send(get(&status)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    join(&a, code, "Other", StatusCode::NOT_FOUND).await;
+    let second = join(&a, code, " listener ", StatusCode::OK).await;
+    assert_eq!(first["agent"]["id"], second["agent"]["id"]);
+    assert_ne!(first["token"], second["token"]);
+    assert_eq!(mcp(&a, first_token).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        mcp(&a, second["token"].as_str().unwrap()).await,
+        StatusCode::OK
+    );
+    let list = owner.send(get(INVITES)).await;
+    assert_eq!(list.json()["invites"][0]["usesCount"], 1);
+    assert!(!list.text().contains(code));
+    assert!(list.json()["invites"][0].get("code").is_none());
+    let (digest, audits) = a
+        .db()
+        .read(move |conn| {
+            let digest: String = conn.query_row(
+                "SELECT code_digest FROM agent_invites WHERE id=?",
+                [id],
+                |r| r.get(0),
+            )?;
+            let mut query =
+                conn.prepare("SELECT details FROM audit_logs WHERE action='agent.join'")?;
+            let logs = query
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok((digest, logs))
+        })
+        .await
+        .unwrap();
+    assert_eq!(digest, campfire_db::user::digest_bot_token(code));
+    assert_eq!(audits.len(), 2);
+    for audit in &audits {
+        let details: Value = serde_json::from_str(audit).unwrap();
+        assert_eq!(details["room_ids"], json!([ALL_TALK]));
+        assert_eq!(
+            details["capabilities"],
+            json!(["post_messages", "read_messages"])
+        );
+    }
+    assert!(!audits.iter().any(|s| s.contains(code)
+        || s.contains(first_token)
+        || s.contains(second["token"].as_str().unwrap())));
+    assert_eq!(
+        write(&mut owner, Method::DELETE, &path, json!({}))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    join(&a, code, "Listener", StatusCode::NOT_FOUND).await;
+    assert!(owner.send(get(INVITES)).await.json()["invites"][0]["revokedAt"].is_string());
+    write(&mut owner, Method::DELETE, &path, json!({})).await;
+    let logs = a
+        .db()
+        .read(|conn| {
+            let mut query = conn.prepare(
+                "SELECT action,actor_id,target_type,target_id,target_label,details FROM audit_logs
+                 WHERE action LIKE 'agent_invite.%' ORDER BY id",
+            )?;
+            let logs = query
+                .query_map([], |r| {
+                    Ok(json!([
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, String>(4)?,
+                        serde_json::from_str::<Value>(&r.get::<_, String>(5)?).unwrap()
+                    ]))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(logs)
+        })
+        .await
+        .unwrap();
+    let details = json!({
+        "id":id,"label":"Test group","max_uses":1,"room_ids":[ALL_TALK],
+        "capabilities":["post_messages","read_messages"],"wake_policy":"anyone",
+        "listen_to_everyone":true
+    });
+    assert_eq!(
+        logs,
+        ["agent_invite.create", "agent_invite.revoke"].map(|action| json!([
+            action,
+            KEVIN,
+            "AgentInvite",
+            id,
+            "Test group",
+            details
+        ]))
+    );
+}
+
+#[tokio::test]
+async fn agent_invite_refuses_the_name_of_an_agent_it_did_not_make() {
+    let a = app().await.expect("restored seed");
+    let mut owner = a.sign_in(KEVIN).await;
+    owner.grant_sudo().await;
+    let helper = create(&mut owner).await;
+    let helper_id = helper["agent"]["id"].as_i64().unwrap();
+    let connection = a
+        .db()
+        .write(move |tx| {
+            let client: i64 = tx.conn().query_row(
+                "INSERT INTO oauth_clients(client_id,registration,client_name,redirect_uris,created_at,updated_at)
+                 VALUES('https://client.example/metadata','cimd','Test client','[]',?1,?1) RETURNING id",
+                [tx.now()],
+                |r| r.get(0),
+            )?;
+            campfire_db::models::oauth::OAuthConnection::create(tx, helper_id, KEVIN, client)
+        })
+        .await
+        .unwrap();
+    let first_invite = invite(&mut owner).await;
+    let first_code = first_invite["code"].as_str().unwrap();
+    let listener = join(&a, first_code, "Listener", StatusCode::CREATED).await;
+    let listener_token = listener["token"].as_str().unwrap();
+    let second_invite = invite(&mut owner).await;
+    let second_code = second_invite["code"].as_str().unwrap();
+    for name in ["Personal helper", " PERSONAL HELPER ", "Listener"] {
+        let refused = join(&a, second_code, name, StatusCode::UNPROCESSABLE_ENTITY).await;
+        assert_eq!(refused["error"]["fields"], json!({"name":[NAME_TAKEN]}));
+    }
+    // A spent invite says no more about the owner's other agents than an unknown one.
+    join(&a, first_code, "Personal helper", StatusCode::NOT_FOUND).await;
+    for token in [helper["secret"].as_str().unwrap(), listener_token] {
+        assert_eq!(mcp(&a, token).await, StatusCode::OK);
+    }
+    let live = a
+        .db()
+        .read(move |conn| {
+            Ok(campfire_db::AgentCredential::for_agent(conn, helper_id)?
+                .into_iter()
+                .filter(|row| row.revoked_at.is_none())
+                .map(|row| row.id)
+                .collect::<Vec<_>>())
+        })
+        .await
+        .unwrap();
+    assert_eq!(live.len(), 2);
+    assert!(live.contains(&connection.agent_credential_id));
+    let list = owner.send(get(INVITES)).await.json();
+    assert_eq!(list["invites"][0]["id"], second_invite["invite"]["id"]);
+    assert_eq!(list["invites"][0]["usesCount"], 0);
+}
+
+#[tokio::test]
+async fn agent_invite_cannot_get_around_a_suspension() {
+    let a = app().await.expect("restored seed");
+    let mut owner = a.sign_in(KEVIN).await;
+    owner.grant_sudo().await;
+    let body = json!({"roomIds":[ALL_TALK],"capabilities":["read_messages"]});
+    let issued = write(&mut owner, Method::POST, INVITES, body).await.json();
+    let code = issued["code"].as_str().unwrap();
+    let other = invite(&mut owner).await;
+    let agent = join(&a, code, "Listener", StatusCode::CREATED).await;
+    let id = agent["agent"]["id"].as_i64().unwrap();
+    let suspend = |suspended: bool| {
+        a.db().write(move |tx| {
+            tx.conn().execute(
+                "UPDATE agents SET suspended_at=? WHERE id=?",
+                rusqlite::params![suspended.then(|| tx.now()), id],
+            )?;
+            Ok(())
+        })
+    };
+    suspend(true).await.unwrap();
+    for code in [code, other["code"].as_str().unwrap()] {
+        join(&a, code, " listener", StatusCode::NOT_FOUND).await;
+    }
+    let list = owner.send(get(ROOT)).await.json();
+    assert_eq!(list["agents"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        list["agents"][0]["credentials"].as_array().unwrap().len(),
+        1
+    );
+    suspend(false).await.unwrap();
+    let rotated = join(&a, code, "Listener", StatusCode::OK).await;
+    assert_eq!(rotated["agent"]["id"], id);
+}
+
+#[tokio::test]
+async fn agent_invite_limits_members_but_not_administrators() {
+    let a = app().await.expect("restored seed");
+    let mut admin = a.sign_in(DAVID).await;
+    admin.grant_sudo().await;
+    let limit = json!({"memberAgentLimit":1});
+    write(&mut admin, Method::PATCH, WORKSPACE, limit).await;
+    let mut member = a.sign_in(KEVIN).await;
+    member.grant_sudo().await;
+    let body = json!({"roomIds":[],"capabilities":[]});
+    for (owner, second) in [
+        (&mut admin, StatusCode::CREATED),
+        (&mut member, StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let issued = write(owner, Method::POST, INVITES, body.clone()).await;
+        let issued = issued.json();
+        let code = issued["code"].as_str().unwrap();
+        join(&a, code, "First", StatusCode::CREATED).await;
+        join(&a, code, "Second", second).await;
+    }
+}
+
+#[tokio::test]
+async fn agent_invite_rejoin_keeps_runtime_unless_the_request_sends_one() {
+    let a = app().await.expect("restored seed");
+    let mut owner = a.sign_in(KEVIN).await;
+    owner.grant_sudo().await;
+    let issued = invite(&mut owner).await;
+    let code = issued["code"].as_str().unwrap();
+    let joined = join(&a, code, "Listener", StatusCode::CREATED).await;
+    assert_eq!(joined["agent"]["runtime"], json!({"harness":"Example"}));
+    for (body, runtime) in [
+        (
+            json!({"code":code,"name":"Listener"}),
+            json!({"harness":"Example"}),
+        ),
+        (
+            json!({"code":code,"name":"Listener","runtime":null}),
+            Value::Null,
+        ),
+    ] {
+        let reply = a
+            .anonymous()
+            .send(json_body(Method::POST, "/agents/join", &body))
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        assert_eq!(reply.json()["agent"]["runtime"], runtime);
+    }
+}
+
+#[tokio::test]
+async fn agent_invite_endpoints_refuse_banned_addresses() {
+    let a = app().await.expect("restored seed");
+    let mut owner = a.sign_in(KEVIN).await;
+    owner.grant_sudo().await;
+    let issued = invite(&mut owner).await;
+    let code = issued["code"].as_str().unwrap();
+    let banned = "198.51.100.7";
+    a.db()
+        .write(move |tx| campfire_db::Ban::create(tx, JZ, banned))
+        .await
+        .unwrap();
+    let status = format!("/agents/join/{code}");
+    let body = json!({"code":code,"name":"Listener"});
+    for (address, expected) in [
+        (banned, [StatusCode::TOO_MANY_REQUESTS; 2]),
+        ("198.51.100.8", [StatusCode::OK, StatusCode::CREATED]),
+    ] {
+        let requests = [get(&status), json_body(Method::POST, "/agents/join", &body)];
+        for (request, expected) in requests.into_iter().zip(expected) {
+            let request = request.header("x-forwarded-for", address);
+            let reply = a.anonymous().send(request).await;
+            assert_eq!(reply.status, expected, "{address}: {}", reply.text());
+        }
+    }
+}
+
+#[tokio::test]
+async fn agent_invite_rechecks_membership_limit_owner_and_workspace_before_issuing() {
+    let a = app().await.expect("restored seed");
+    let mut owner = a.sign_in(KEVIN).await;
+    owner.grant_sudo().await;
+    let mut admin = a.sign_in(DAVID).await;
+    let issued = invite(&mut owner).await;
+    let code = issued["code"].as_str().unwrap();
+    let status = format!("/agents/join/{code}");
+    let agent = create(&mut owner).await;
+    let r = write(
+        &mut admin,
+        Method::PATCH,
+        WORKSPACE,
+        json!({"memberAgentLimit":1}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    join(&a, code, "Limit", StatusCode::UNPROCESSABLE_ENTITY).await;
+    assert_eq!(
+        owner.send(get(INVITES)).await.json()["invites"][0]["usesCount"],
+        0
+    );
+    let refused = join(
+        &a,
+        code,
+        "Personal helper",
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    assert_eq!(refused["error"]["fields"], json!({"name":[NAME_TAKEN]}));
+    assert_eq!(
+        mcp(&a, agent["secret"].as_str().unwrap()).await,
+        StatusCode::OK
+    );
+    let issued = invite(&mut owner).await;
+    let other = issued["code"].as_str().unwrap();
+    write(
+        &mut admin,
+        Method::PATCH,
+        WORKSPACE,
+        json!({"memberAgentsEnabled":false}),
+    )
+    .await;
+    join(&a, code, "Personal helper", StatusCode::NOT_FOUND).await;
+    assert_eq!(
+        a.anonymous().send(get(&status)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert!(!owner.send(get(INVITES)).await.status.is_success());
+    write(
+        &mut admin,
+        Method::PATCH,
+        WORKSPACE,
+        json!({"memberAgentsEnabled":true,"memberAgentLimit":3}),
+    )
+    .await;
+    a.db()
+        .write(|tx| campfire_db::Room::find(tx.conn(), ALL_TALK)?.revoke_from(tx, &[KEVIN]))
+        .await
+        .unwrap();
+    let limited = join(&a, other, "No access", StatusCode::CREATED).await;
+    let id = limited["agent"]["id"].as_i64().unwrap();
+    a.db()
+        .write(move |tx| {
+            let grants: i64 = tx.conn().query_row(
+                "SELECT count(*) FROM agent_grants WHERE agent_id=? AND revoked_at IS NULL",
+                [id],
+                |r| r.get(0),
+            )?;
+            assert_eq!(grants, 0);
+            tx.conn()
+                .execute("UPDATE users SET status=1 WHERE id=?", [KEVIN])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    join(&a, other, "No access", StatusCode::NOT_FOUND).await;
+    a.db()
+        .write(|tx| {
+            tx.conn()
+                .execute("UPDATE users SET status=0 WHERE id=?", [KEVIN])?;
+            tx.conn()
+                .execute("UPDATE agent_invites SET expires_at=?", [tx.now()])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    join(&a, other, "No access", StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn agent_ping_trust_inherits_the_workspace_and_only_accepts_other_active_people() {
+    let a = app().await.expect("restored seed");
+    let mut owner = a.sign_in(KEVIN).await;
+    let mut admin = a.sign_in(DAVID).await;
+    let original = owner.send(get(TRUST)).await.json();
+    assert_eq!(original["mode"], "inherit");
+    assert_eq!(original["workspaceDefault"], "everyone");
+    let setting = json!({"agentPingTrustDefault":"trusted"});
+    assert!(
+        !write(&mut owner, Method::PATCH, WORKSPACE, setting.clone())
+            .await
+            .status
+            .is_success()
+    );
+    let saved = write(&mut admin, Method::PATCH, WORKSPACE, setting).await;
+    assert_eq!(
+        saved.json()["agentPingTrustDefault"],
+        "trusted",
+        "{}",
+        saved.text()
+    );
+    assert_eq!(
+        owner.send(get(TRUST)).await.json()["workspaceDefault"],
+        "trusted"
+    );
+    owner.grant_sudo().await;
+    let created = create(&mut owner).await;
+    let id = created["agent"]["id"].as_i64().unwrap();
+    let path = format!("{ROOT}/{id}");
+    let response = write(
+        &mut owner,
+        Method::PATCH,
+        &path,
+        json!({"wakePolicy":"anyone","listenToEveryone":false}),
+    )
+    .await;
+    assert_eq!(
+        response.json()["listenToEveryone"],
+        false,
+        "{}",
+        response.text()
+    );
+    let permits = || {
+        a.db().read(move |conn| {
+            campfire_db::Agent::find(conn, id)?
+                .unwrap()
+                .message_can_wake(conn, DAVID)
+        })
+    };
+    assert!(!permits().await.unwrap());
+    for invalid in [KEVIN, created["agent"]["userId"].as_i64().unwrap(), -1] {
+        assert!(
+            !write(&mut owner, Method::POST, TRUST, json!({"userId":invalid}))
+                .await
+                .status
+                .is_success()
+        );
+    }
+    for _ in 0..2 {
+        let saved = write(&mut owner, Method::POST, TRUST, json!({"userId":DAVID})).await;
+        assert!(
+            saved.json()["people"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["id"] == DAVID && p["trusted"] == true)
+        );
+        assert!(permits().await.unwrap());
+    }
+    assert!(
+        !admin.send(get(TRUST)).await.json()["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["trusted"] == true)
+    );
+    for _ in 0..2 {
+        assert!(
+            write(
+                &mut owner,
+                Method::DELETE,
+                &format!("{TRUST}/{DAVID}"),
+                json!({})
+            )
+            .await
+            .status
+            .is_success()
+        );
+        assert!(!permits().await.unwrap());
+    }
+    for (mode, wakes) in [("everyone", true), ("trusted", false), ("inherit", false)] {
+        let response = write(&mut owner, Method::PATCH, TRUST, json!({"mode":mode})).await;
+        assert_eq!(response.json()["mode"], mode);
+        assert_eq!(permits().await.unwrap(), wakes);
+    }
+    write(
+        &mut owner,
+        Method::PATCH,
+        &path,
+        json!({"listenToEveryone":true}),
+    )
+    .await;
+    assert_eq!(
+        owner.send(get(&path)).await.json()["listenToEveryone"],
+        true
+    );
+    assert!(permits().await.unwrap());
+}
+
+#[tokio::test]
+async fn agent_presence_is_polled_persisted_and_filtered_and_runtime_is_self_reported() {
+    let a = app().await.expect("restored seed");
+    let mut owner = a.sign_in(KEVIN).await;
+    owner.grant_sudo().await;
+    let mut admin = a.sign_in(DAVID).await;
+    let mut peer = a.sign_in(JZ).await;
+    let created = create(&mut owner).await;
+    let id = created["agent"]["id"].as_i64().unwrap();
+    let token = created["secret"].as_str().unwrap();
+    let profile = format!("/api/v1/agents/{id}");
+    let mut bot = a.anonymous();
+    let me = bot.send(bearer(get("/agents/me"), token)).await;
+    assert_eq!(me.json()["presence"]["health"], "offline", "{}", me.text());
+    assert!(me.json()["presence"]["last_seen_at"].is_string());
+    let patch = |value: Value| {
+        bearer(
+            json_body(Method::PATCH, "/agents/me", &json!({"runtime":value})),
+            token,
+        )
+    };
+    let metadata = json!({"harness":"Remote","model":"test","tools":["search"],"notes":"A\nB"});
+    let r = bot.send(patch(metadata.clone())).await;
+    assert_eq!(r.json()["runtime"], metadata, "{}", r.text());
+    assert_eq!(
+        bot.send(patch(json!({"model":"bad\nvalue"}))).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(owner.send(get(&profile)).await.json()["runtime"], metadata);
+    assert_eq!(
+        bot.send(bearer(get("/agents/me"), token)).await.json()["runtime"],
+        metadata
+    );
+    assert!(bot.send(patch(Value::Null)).await.json()["runtime"].is_null());
+    assert!(owner.send(get(&profile)).await.json()["runtime"].is_null());
+    let poll = bot
+        .send(bearer(get("/agents/events?mode=joined&since=0"), token))
+        .await;
+    assert_eq!(poll.status, StatusCode::OK, "{}", poll.text());
+    let mine = bot
+        .send(bearer(get("/agents/presence"), token))
+        .await
+        .json();
+    assert_eq!(mine["agents"].as_array().unwrap().len(), 1);
+    let p = &mine["agents"][0]["presence"];
+    assert_eq!(p["health"], "active");
+    assert_eq!(p["cursor"], 0);
+    assert_eq!(p["waiting"], false);
+    assert_eq!(
+        p["listens"],
+        json!({"mode":"joined","channel_ids":[ALL_TALK]})
+    );
+    let list = owner.send(get(LISTENERS)).await.json();
+    assert_eq!(list["agents"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        list["agents"][0]["presence"]["listens"]["channelIds"],
+        json!([ALL_TALK])
+    );
+    assert_eq!(
+        admin.send(get(LISTENERS)).await.json()["agents"][0]["id"],
+        id
+    );
+    assert_eq!(peer.send(get(LISTENERS)).await.json()["agents"], json!([]));
+    let visible = peer.send(get(&profile)).await;
+    assert_eq!(visible.status, StatusCode::OK);
+    assert!(visible.json()["presence"].is_null());
+    assert!(visible.json()["agent"]["presence"].is_null());
+    assert!(visible.json()["listenToEveryone"].is_null());
+    assert_eq!(
+        owner.send(get(&profile)).await.json()["listenToEveryone"],
+        false
+    );
+    for path in ["events", "events/stream"] {
+        for ids in ["general", "", "3,x", "3.5"] {
+            let path = format!("/agents/{path}?channel_ids={ids}");
+            let refused = bot.send(bearer(get(&path), token)).await;
+            assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+        }
+    }
+    let poll = bot
+        .send(bearer(
+            get(&format!("/agents/events?channel_ids={ALL_TALK},1")),
+            token,
+        ))
+        .await;
+    assert_eq!(poll.status, StatusCode::OK, "{}", poll.text());
+    a.booted.app.agent_presence.flush(a.db()).await.unwrap();
+    let now = a.db().env().now();
+    let reloaded = a
+        .db()
+        .read(move |conn| {
+            campfire_app::state::agent_presence::State::default().for_viewer(conn, id, KEVIN, now)
+        })
+        .await
+        .unwrap();
+    assert_eq!(reloaded.waiting, None);
+    let listens = reloaded.listens.unwrap();
+    assert_eq!(listens.mode, campfire_api_types::ListenMode::Channels);
+    assert_eq!(listens.channel_ids, vec![ALL_TALK]);
+    a.db()
+        .write(|tx| campfire_db::Room::find(tx.conn(), ALL_TALK)?.revoke_from(tx, &[KEVIN, DAVID]))
+        .await
+        .unwrap();
+    for viewer in [&mut owner, &mut admin] {
+        assert_eq!(
+            viewer.send(get(LISTENERS)).await.json()["agents"][0]["presence"]["listens"]["channelIds"],
+            json!([])
+        );
+        assert_eq!(
+            viewer.send(get(&profile)).await.json()["presence"]["listens"]["channelIds"],
+            json!([])
+        );
+    }
+    assert_eq!(
+        bot.send(bearer(get("/agents/me"), token)).await.json()["presence"]["listens"]["channel_ids"],
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn agent_invite_serializes_competing_names_for_the_last_use() {
+    let a = app().await.expect("restored seed");
+    let mut owner = a.sign_in(KEVIN).await;
+    owner.grant_sudo().await;
+    let issued = invite(&mut owner).await;
+    let request = |name: &str| {
+        json_body(
+            Method::POST,
+            "/agents/join",
+            &json!({"code":issued["code"],"name":name}),
+        )
+    };
+    let (mut a1, mut a2) = (a.anonymous(), a.anonymous());
+    let (first, second) = tokio::join!(a1.send(request("First")), a2.send(request("Second")));
+    let mut statuses = [first.status, second.status];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::NOT_FOUND]);
+    assert_eq!(
+        owner.send(get(INVITES)).await.json()["invites"][0]["usesCount"],
+        1
+    );
+    assert_eq!(
+        owner.send(get(ROOT)).await.json()["agents"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn agent_invite_status_and_join_share_a_rate_limit_and_never_cache_failures() {
+    let a = app().await.expect("restored seed");
+    let status = "/agents/join/unknown";
+    for _ in 0..30 {
+        let reply = a.anonymous().send(get(status)).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND);
+        assert!(reply.header("cache-control").unwrap().contains("no-store"));
+    }
+    let body = json!({"code":"unknown", "name":"Listener"});
+    for request in [json_body(Method::POST, "/agents/join", &body), get(status)] {
+        let reply = a.anonymous().send(request).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::TOO_MANY_REQUESTS,
+            "{}",
+            reply.text()
+        );
+        assert!(reply.header("cache-control").unwrap().contains("no-store"));
+    }
+}
+
+#[tokio::test]
+async fn agent_presence_saves_a_first_poll_and_never_erases_a_later_visit() {
+    use campfire_api_types::{AgentListens, ListenMode, ListenerHealth};
+    use campfire_app::state::agent_presence::{Poll, State};
+    let a = app().await.expect("restored seed");
+    let mut owner = a.sign_in(KEVIN).await;
+    owner.grant_sudo().await;
+    let created = create(&mut owner).await;
+    let id = created["agent"]["id"].as_i64().unwrap();
+    let now = a.db().env().now();
+    let listens = || AgentListens {
+        mode: ListenMode::Addressed,
+        channel_ids: vec![],
+    };
+    let load = |state: State| {
+        a.db()
+            .read(move |conn| state.for_viewer(conn, id, KEVIN, now))
+    };
+    let set_seen = |at: Option<campfire_db::Timestamp>| {
+        a.db().write(move |tx| {
+            tx.conn().execute(
+                "UPDATE agents SET last_seen_at=? WHERE id=?",
+                rusqlite::params![at, id],
+            )?;
+            Ok(())
+        })
+    };
+
+    set_seen(None).await.unwrap();
+    let unloaded = State::default();
+    unloaded.polled(id, Poll::start(now), listens(), Some(0), false);
+    unloaded.flush(a.db()).await.unwrap();
+    let saved = load(State::default()).await.unwrap();
+    assert_eq!(saved.health, ListenerHealth::Active);
+    assert_eq!(saved.cursor, Some(0));
+    assert_eq!(saved.last_seen_at, Some(now.to_wire()));
+
+    set_seen(None).await.unwrap();
+    let never_seen = State::default();
+    assert_eq!(load(never_seen.clone()).await.unwrap().last_seen_at, None);
+    set_seen(Some(now)).await.unwrap();
+    never_seen.polled(id, Poll::start(now), listens(), Some(0), false);
+    never_seen.flush(a.db()).await.unwrap();
+    let saved = load(State::default()).await.unwrap();
+    assert_eq!(saved.last_seen_at, Some(now.to_wire()));
+}

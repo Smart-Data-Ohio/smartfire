@@ -16,7 +16,7 @@ botAvatar: BotAvatarSpec | null,
 /**
  * The uploaded picture (or the bot avatar's still render), versioned; null without one.
  */
-avatarUrl: string | null, provider: string | null, runtime: string | null, description: string | null, dailyMessageCap: number | null, suspended: boolean, wakePolicy: WakePolicy, pausedAt: string | null, pausedBy: string | null, roomIds: Array<number>,
+avatarUrl: string | null, provider: string | null, runtime: string | null, description: string | null, dailyMessageCap: number | null, suspended: boolean, wakePolicy: WakePolicy, listenToEveryone: boolean, pausedAt: string | null, pausedBy: string | null, roomIds: Array<number>,
 /**
  * What it can do in at least one of its rooms.
  */

@@ -1,11 +1,22 @@
+import type { AgentInvite } from "../../src/gen/AgentInvite.ts";
+import type { AgentPingTrust } from "../../src/gen/AgentPingTrust.ts";
 import type { OAuthAgentHiddenRooms } from "../../src/gen/OAuthAgentHiddenRooms.ts";
 import type { OAuthAgentRoomAccess } from "../../src/gen/OAuthAgentRoomAccess.ts";
 import type { PersonalAgent } from "../../src/gen/PersonalAgent.ts";
 import type { PersonalAgentConnection } from "../../src/gen/PersonalAgentConnection.ts";
 import type { PersonalAgentCredential } from "../../src/gen/PersonalAgentCredential.ts";
 import type { PersonalAgentList } from "../../src/gen/PersonalAgentList.ts";
-import { forbidden, notFound, ok, validation } from "../http.ts";
-import { field, isNumber, type Json, stringArrayField, stringField } from "../json.ts";
+import type { PingTrustMode } from "../../src/gen/PingTrustMode.ts";
+import { forbidden, noContent, notFound, ok, validation } from "../http.ts";
+import {
+  booleanField,
+  field,
+  intField,
+  isNumber,
+  type Json,
+  stringArrayField,
+  stringField,
+} from "../json.ts";
 import type { Agents } from "../s4/agents.ts";
 import { timestamp, VIEWER_ID, type World } from "../seed.ts";
 import type { AdminModule } from "./admin.ts";
@@ -23,6 +34,25 @@ import type { Uploads } from "./uploads.ts";
 const CAPABILITIES = PERSONAL_CAPABILITIES;
 
 const DAY = 86_400_000;
+
+function wakePolicyField(body: Json | undefined) {
+  const wakePolicy = stringField(body, "wakePolicy");
+
+  if (wakePolicy !== null && wakePolicy !== "owner" && wakePolicy !== "anyone")
+    throw validation("wakePolicy", "must be owner or anyone");
+
+  return wakePolicy;
+}
+
+function updateWakePolicy(agent: PersonalBotRecord, body: Json | undefined) {
+  const wakePolicy = wakePolicyField(body);
+
+  if (wakePolicy !== null) agent.agent.wakePolicy = wakePolicy;
+
+  const listen = booleanField(body, "listenToEveryone");
+
+  if (listen !== null) agent.agent.listenToEveryone = listen;
+}
 
 const DISABLED = "Personal agents are turned off for this workspace.";
 
@@ -81,11 +111,17 @@ export function createMeAgents(
   let nextId = 10000;
   let nextUserId = 20000;
   let nextCredentialId = 10000;
+  let trustMode: PingTrustMode = "inherit";
+  const trusted = new Set<number>();
+  let invites: AgentInvite[] = [];
 
   const current = () => {
     if (world !== ctx.world()) {
       world = ctx.world();
       agents.clear();
+      trustMode = "inherit";
+      trusted.clear();
+      invites = [];
       nextId = 10000;
       nextUserId = 20000;
       nextCredentialId = 10000;
@@ -198,6 +234,7 @@ export function createMeAgents(
       description: agent.description,
       dailyMessageCap: agent.caps[0],
       wakePolicy: agent.wakePolicy,
+      listenToEveryone: agent.listenToEveryone,
       pausedAt: agent.suspended ? null : agent.pausedAt,
       pausedBy: agent.suspended ? null : agent.pausedBy,
       suspended: agent.suspended,
@@ -436,6 +473,49 @@ export function createMeAgents(
       }),
   };
 
+  const people = () =>
+    [...ctx.world().users.values()]
+      .filter((user) => user.id !== VIEWER_ID && user.role !== "bot" && user.status === "active")
+      .sort((left, right) => left.name.localeCompare(right.name));
+
+  const pingTrust = (): AgentPingTrust => {
+    current();
+
+    return {
+      mode: trustMode,
+      workspaceDefault: admin.memberAgentPolicy().pingTrustDefault,
+      people: people().map(({ id, name }) => ({ id, name, trusted: trusted.has(id) })),
+    };
+  };
+
+  const invite = (body: Json | undefined): AgentInvite => {
+    current();
+    const maxUses = intField(body, "maxUses");
+    const expiresAt = stringField(body, "expiresAt");
+
+    if (maxUses !== null && maxUses <= 0) throw validation("maxUses", "must be positive");
+
+    if (expiresAt !== null && !(Date.parse(expiresAt) > ctx.now()))
+      throw validation("expiresAt", "must be in the future");
+
+    const created: AgentInvite = {
+      id: invites.length + 1,
+      label: stringField(body, "label"),
+      wakePolicy: wakePolicyField(body) ?? "anyone",
+      listenToEveryone: booleanField(body, "listenToEveryone") ?? false,
+      ...access(body),
+      maxUses,
+      usesCount: 0,
+      expiresAt,
+      revokedAt: null,
+      createdAt: timestamp(ctx.now()),
+    };
+
+    invites = [created, ...invites];
+
+    return created;
+  };
+
   return {
     records: () => [...current().values()],
     revokeForMembership: (roomId: number, userId: number) => {
@@ -454,6 +534,59 @@ export function createMeAgents(
     },
     connections: connectionsApi,
     routes: [
+      route("GET", /^\/me\/agent_ping_trust$/, () => ok(pingTrust())),
+      route("PATCH", /^\/me\/agent_ping_trust$/, ({ body }) => {
+        current();
+        const mode = stringField(body, "mode");
+
+        if (mode !== "inherit" && mode !== "everyone" && mode !== "trusted")
+          throw validation("mode", "must be inherit, everyone or trusted");
+        trustMode = mode;
+
+        return ok(pingTrust());
+      }),
+      route("POST", /^\/me\/agent_ping_trust$/, ({ body }) => {
+        current();
+        const userId = intField(body, "userId");
+
+        if (userId === VIEWER_ID) throw validation("userId", "must be another person");
+
+        if (userId === null || !people().some((person) => person.id === userId)) throw notFound();
+        trusted.add(userId);
+
+        return ok(pingTrust());
+      }),
+      route("DELETE", /^\/me\/agent_ping_trust\/(\d+)$/, ({ ids }) => {
+        current();
+        trusted.delete(ids[0] ?? 0);
+
+        return ok(pingTrust());
+      }),
+      route("GET", /^\/me\/agent_invites$/, () => {
+        enabled();
+        current();
+
+        return ok({ invites });
+      }),
+      route("POST", /^\/me\/agent_invites$/, ({ body }) => {
+        enabled();
+        admin.requireSudo();
+
+        return { status: 201, json: { invite: invite(body), code: ctx.hex(64) } };
+      }),
+      route("DELETE", /^\/me\/agent_invites\/(\d+)$/, ({ ids }) => {
+        enabled();
+        current();
+
+        if (!invites.some((each) => each.id === ids[0])) throw notFound();
+        invites = invites.map((each) =>
+          each.id === ids[0]
+            ? { ...each, revokedAt: each.revokedAt ?? timestamp(ctx.now()) }
+            : each,
+        );
+
+        return noContent();
+      }),
       route("GET", /^\/me\/agents$/, () => {
         const policy = admin.memberAgentPolicy();
 
@@ -478,6 +611,7 @@ export function createMeAgents(
         if (name === null || name.trim() === "") throw validation("name", "can't be blank");
         const granted = access(body);
         const agent = create(name, stringField(body, "iconName"), body);
+        updateWakePolicy(agent, body);
         agent.agent.provider = stringField(body, "provider");
         agent.agent.runtime = stringField(body, "runtime");
         replaceAccess(agent, granted);
@@ -516,13 +650,7 @@ export function createMeAgents(
 
         repicture(agent, pictureOf(body));
 
-        const wakePolicy = stringField(body, "wakePolicy");
-
-        if (wakePolicy !== null) {
-          if (wakePolicy !== "owner" && wakePolicy !== "anyone")
-            throw validation("wakePolicy", "must be owner or anyone");
-          agent.agent.wakePolicy = wakePolicy;
-        }
+        updateWakePolicy(agent, body);
 
         for (const key of ["name", "iconName", "provider", "runtime", "description"] as const) {
           const value = stringField(body, key);

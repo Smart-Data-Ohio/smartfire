@@ -31,6 +31,7 @@ const workspace: Workspace = {
   stageAudienceBudget: 300,
   memberAgentsEnabled: true,
   memberAgentLimit: 3,
+  agentPingTrustDefault: "everyone",
   version: "test",
   description: "",
   agentGuidelines: "",

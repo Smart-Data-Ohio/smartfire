@@ -52,6 +52,7 @@ function row(agentId: number, change: Partial<AgentDirectoryRow> = {}): AgentDir
     createdAt: at(-1000),
     statusChangedAt: null,
     lastSeenAt: null,
+    presence: null,
     updatedAt: (change.statusChangedAt ?? at(0)).replace(/Z$/, "000Z"),
     ...change,
   };
@@ -146,6 +147,8 @@ describe("the agent directory and profiles", () => {
       runtime: null,
       description: null,
       rooms: [],
+      presence: null,
+      listenToEveryone: false,
       hiddenRoomCount: 0,
       grants: null,
       management: null,

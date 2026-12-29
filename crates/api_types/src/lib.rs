@@ -118,9 +118,10 @@ pub use agents::{
     AgentActivitySummary, AgentApproval, AgentApprovalPage, AgentBadge, AgentBudgetUsage,
     AgentCapability, AgentDeliveryOutcome, AgentDirectory, AgentDirectoryRow, AgentExternalResult,
     AgentGrant, AgentGrants, AgentKind, AgentLedgerEvent, AgentLedgerEventType, AgentLedgerPage,
-    AgentManagement, AgentProfile, AgentProfileRoom, AgentStatus, AgentStatusChanged, AgentStep,
-    AgentStepStatus, AgentStepsChanged, AgentWebhookStatus, ApprovalDecision, ApprovalUpdated,
-    DecideApproval, OutgoingText,
+    AgentListens, AgentManagement, AgentPresence, AgentProfile, AgentProfileRoom, AgentRuntime,
+    AgentRuntimeMetadata, AgentStatus, AgentStatusChanged, AgentStep, AgentStepStatus,
+    AgentStepsChanged, AgentWebhookStatus, ApprovalDecision, ApprovalUpdated, DecideApproval,
+    ListenMode, ListenerHealth, OutgoingText,
 };
 pub use attachment::{Attachment, AttachmentPreview, CreateUpload, DirectUpload};
 pub use bots::{

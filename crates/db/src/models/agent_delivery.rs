@@ -447,7 +447,7 @@ pub fn enqueue_for_message(tx: &mut Tx<'_>, message: &Message) -> Result<()> {
     }
     for (agent_id, kind) in recipients {
         let agent = crate::Agent::find(tx.conn(), agent_id)?.expect("candidate agent");
-        if !agent.message_can_wake(message.creator_id) {
+        if !agent.message_can_wake(tx.conn(), message.creator_id)? {
             continue;
         }
         if let Some(thread_id) = message.thread_id

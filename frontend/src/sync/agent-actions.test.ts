@@ -22,6 +22,7 @@ function row(agentId: number): AgentDirectoryRow {
     createdAt: "2026-10-01T00:00:00.000Z",
     statusChangedAt: null,
     lastSeenAt: null,
+    presence: null,
     updatedAt: "2026-10-07T16:00:00.000000Z",
   };
 }
@@ -52,6 +53,8 @@ const profile: AgentProfile = {
   runtime: null,
   description: null,
   rooms: [],
+  presence: null,
+  listenToEveryone: false,
   hiddenRoomCount: 0,
   grants: null,
   management: null,

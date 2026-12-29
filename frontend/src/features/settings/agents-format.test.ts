@@ -71,6 +71,7 @@ const AGENT: PersonalAgent = {
   dailyMessageCap: 200,
   suspended: false,
   wakePolicy: "owner",
+  listenToEveryone: false,
   pausedAt: null,
   pausedBy: null,
   roomIds: [],
@@ -431,9 +432,9 @@ describe("assistants", () => {
   });
 
   it("says who can wake it, owner-only first", () => {
-    expect(WAKE_CHOICES.map((choice) => choice.label)).toEqual(["Only me", "Anyone in its rooms"]);
+    expect(WAKE_CHOICES.map((choice) => choice.label)).toEqual(["Only me", "Use ping trust"]);
     expect(wakeText("owner")).toBe("Only you");
-    expect(wakeText("anyone")).toBe("Anyone in its rooms");
+    expect(wakeText("anyone")).toBe("Use ping trust");
   });
 
   it("calls an agent paused only while it isn't suspended", () => {

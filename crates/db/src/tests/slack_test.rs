@@ -237,6 +237,7 @@ fn huddle_snapshot(conn: &crate::Connection, selectors: &Value) -> crate::Result
                                 | "appearance_preferences"
                                 | "pronouns"
                                 | "nickname"
+                                | "agent_ping_trust_mode"
                         )
                     {
                         continue;

@@ -42,6 +42,7 @@ pub struct Workspace {
     pub stage_audience_budget: i64,
     pub member_agents_enabled: bool,
     pub member_agent_limit: i64,
+    pub agent_ping_trust_default: crate::PingTrustDefault,
     /// The footer's "Smartfire version" badge text.
     pub version: String,
     /// Plain-text workspace description, empty when unset.
@@ -66,6 +67,7 @@ pub struct UpdateWorkspace {
     pub stage_audience_budget: Option<i64>,
     pub member_agents_enabled: Option<bool>,
     pub member_agent_limit: Option<i64>,
+    pub agent_ping_trust_default: Option<crate::PingTrustDefault>,
     /// An empty string clears the description; null leaves it unchanged.
     pub description: Option<String>,
     /// An empty string clears the agent guidelines; null leaves them unchanged.

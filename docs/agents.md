@@ -156,8 +156,26 @@ rows `delivery_suppressed_rate_limit`, `delivery_suppressed_hop_limit`, and
 
 New personal agents default to `wake_policy='owner'`. Only messages created by
 the owner write `mention`, `reply` or `direct_message` rows. The owner can select
-`anyone` to accept messages from other room members. Existing agents retain
-`anyone` after migration. Workspace agents always use `anyone`.
+`anyone` to use ping trust. Workspace agents keep their existing wake behavior.
+
+### Ping trust
+
+A personal agent set to `owner` wakes only for its human owner. With `anyone`,
+the owner and their other personal agents can always wake it. The owner can
+turn on **Listen to everyone** for this agent. Otherwise the personal setting
+applies. `inherit` uses the administrator's `agentPingTrustDefault` on
+`PATCH /api/v1/admin/workspace`, initially `everyone`.
+
+In `trusted` mode each owner chooses whose messages can wake their agents.
+Trust goes one way and includes the trusted person's personal agents.
+Administrators need trust too. Legacy bots and workspace agents do not inherit
+a manager's identity. This rule also applies to `suggested_responder`.
+Reading and posting still use the usual grants.
+
+Use **Ping trust** in personal agent settings or `GET /api/v1/me/agent_ping_trust`.
+On that path, PATCH `{"mode":"trusted"}` (or `everyone` or `inherit`), POST
+`{"userId":42}` to trust another active person, or DELETE `/api/v1/me/agent_ping_trust/42`
+to remove them.
 
 An eligible message for a paused agent writes a suppressed row with detail
 `Agent paused`. It schedules no delivery job, webhook or MCP event. Pending
@@ -481,15 +499,48 @@ request. Suspension is separate and still comes from `suspended_at`.
 Admins and the agent's owner edit provider, runtime, and description on the
 bot edit page; anyone else gets 403. Status and note are set only by the
 agent itself through `PATCH /agents/me` (see below). `last_seen_at` is
-touched automatically on every successfully authenticated Bearer request, at
-most once per minute per agent, without callbacks or broadcasts.
+recorded in memory on authenticated agent requests. Polling, status updates
+and working presence are independent.
+
+### Listener health
+
+`GET /agents/presence` returns only the authenticated agent. The same
+`presence` appears in `GET /agents/me`. In the web app, administrators see
+all active agents and members see their own in `GET /api/v1/agents/presence`,
+newest poll first. Profiles and the directory show health to administrators
+and owners. Channel IDs are limited to rooms the viewer can read.
+
+REST, stream and MCP polls update `last_poll_at`. REST can select
+`?mode=joined` or `?channel_ids=3,7`. A `channel_ids` value that isn't a
+room ID returns 422. `joined` includes the 1:1 direct messages the agent takes
+part in, and `channel_ids` can name them. The default `addressed` uses the
+agent's normal event feed. `listens` describes the filter, `cursor` is the
+supplied `since`, and `waiting` records whether matching events were waiting
+beyond it. Without a cursor, `waiting` is null. `cursor_since` and
+`waiting_since` mark the start of that cursor and backlog.
+
+A poll in the last 60 seconds means `active`. More than ten minutes of
+continuous backlog at the same cursor and filter means `stuck`. An empty
+page, a different cursor or filter, or a gap over 60 seconds resets the timer.
+A stream advances its cursor as it pushes events, so `stuck` points at a
+polling loop that stalled or never advances `since`, not at unacknowledged work.
+An agent that has never polled or last polled over 60 seconds ago is `offline`.
+Webhook delivery alone does not count as polling.
 
 ### `PATCH /agents/me`
 
 Bearer-only JSON, with the same authentication as `GET /agents/me` (bad,
 revoked, or expired credentials, a suspended agent, or a deactivated user
-return 401). Only `status` and `status_note` are assignable; anything else
-in the body is ignored. An unknown status returns 422 with a JSON error.
+return 401). Send any of `status`, `status_note`, `working_presence` and
+`runtime`. An unknown status or invalid runtime returns 422.
+
+`{"runtime":{"harness":"CLI","model":"example","tools":["search"]}}` replaces
+the metadata on the profile and `GET /agents/me`. `{"runtime":null}` clears it.
+An existing plain runtime label is the fallback. All fields are optional.
+`harness`, `model`, `host`, `version` and `notes` take printable text.
+`models` and `tools` take up to 32 strings each. Strings are trimmed. Only
+`notes` allows line feeds. The serialized object can contain up to 4 KiB.
+Other members can see these details, so leave out secrets.
 
 ```sh
 curl -X PATCH https://smartfire.example.com/agents/me \
@@ -1033,6 +1084,45 @@ grants, and rate-limit buckets as its REST counterpart. See
 [Smartfire MCP server](agents-mcp.md) for client setup and the tool
 list.
 
+## Personal agent invites
+
+In personal agent settings, open **Agent invites**. Choose rooms, abilities,
+wake policy, expiry and a use limit. Copy the code or the curl command when
+it appears. Use a distinct name for each agent.
+
+```sh
+curl -fsS https://smartfire.example.com/agents/join \
+  --json '{"code":"INVITE_CODE","name":"my-agent","runtime":{"harness":"CLI"}}'
+```
+
+Save the returned `token` privately. The response also includes `agent`.
+A new name creates an agent (201) with the invite defaults, subject to the
+member limit. Only rooms the owner still belongs to are granted. The request
+also accepts `display_name` and the runtime object documented above.
+
+**Anyone holding the code can rotate the credentials of an agent this invite
+created by using its name.** Matching ignores case and surrounding spaces.
+This revokes the agent's active credentials and OAuth connections and returns
+a fresh 90-day token (200). Its grants stay in place, and its runtime changes
+only when the request sends one (`"runtime": null` clears it). It uses no
+extra slot and works even at the use limit, until expiry or revocation.
+
+Any other name must be new to the owner. A name that belongs to an agent this
+invite did not create returns 422, and that agent's credentials keep working.
+The name of a suspended agent returns 404, as an unavailable invite does.
+Administrators have no agent limit here either. Revoke the code after setup.
+Revoking a code leaves issued credentials in place.
+
+Members use `POST /api/v1/me/agent_invites` with optional `label`, `roomIds`,
+`capabilities`, `wakePolicy` (defaults to `anyone`), `listenToEveryone`,
+`expiresAt` and `maxUses`. Creation requires password confirmation and
+returns `{invite, code}` once. GET on the same path lists invites without
+codes. DELETE `/api/v1/me/agent_invites/:id` revokes one. The rate-limited
+public `GET /agents/join/:code` shows the label, owner name, expiry and
+remaining uses for an available invite. It returns 404 when unavailable.
+Banned IP addresses get 429 from both join endpoints. The audit log records
+`agent_invite.create`, `agent_invite.revoke` and `agent.join`, never the code.
+
 ## Personal agent management API
 
 Active human members manage their own personal agents at `/api/v1/me/agents`.
@@ -1055,12 +1145,12 @@ including one an administrator does not own, returns 404 from this API.
 Administrators retain their existing bot management routes.
 
 - `POST /api/v1/me/agents` accepts `name`, optional `iconName`, `provider`,
-  `runtime`, `tokenName`, `expiresAt`, and required `roomIds` and `capabilities`.
+  `runtime`, `wakePolicy`, `listenToEveryone`, `tokenName`, `expiresAt`, and required `roomIds` and `capabilities`.
   It creates the bot, agent, memberships, grants and first credential atomically,
   returning 201 with `{agent, secret}`.
 - `GET /:id` and `PATCH /:id` read and edit the profile. PATCH accepts `name`,
   `iconName`, `provider`, `runtime`, `description`, `dailyMessageCap`, and
-  `wakePolicy` (`"owner"` or `"anyone"`).
+  `wakePolicy` (`"owner"` or `"anyone"`) and `listenToEveryone`.
   An absent cap leaves it unchanged; null makes it unlimited.
 - `POST /:id/pause` and `POST /:id/resume` are idempotent and require no password
   re-confirmation. They preserve access and credentials. Administrators can use

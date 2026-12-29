@@ -2,6 +2,8 @@
 use crate::{Agent, AgentKind, NewAgent, NewUser, Result, Tx, User};
 use std::collections::{BTreeSet, HashSet};
 
+pub const LIMIT_REACHED: &str = "MemberAgentLimitReached";
+
 /// The most rooms one agent can be given.
 pub const ACCESS_ROOM_LIMIT: usize = 1000;
 
@@ -34,6 +36,27 @@ impl Access {
         }
         errors.into_result()?;
         Ok(access)
+    }
+
+    /// What `agent` holds now.
+    pub fn of(conn: &crate::Connection, agent: &Agent) -> Result<Self> {
+        let room_ids = crate::sql::query_all(
+            conn,
+            "SELECT m.room_id FROM memberships m JOIN rooms r ON r.id=m.room_id
+             WHERE m.user_id=? AND r.type!='Rooms::Direct' AND r.deleted_at IS NULL",
+            [agent.user_id],
+            |r| r.get(0),
+        )?;
+        let capabilities = super::agent_access::chosen_capabilities(conn, agent.id)?
+            .unwrap_or_else(|| {
+                super::agent_access::PERSONAL_CAPABILITIES
+                    .map(str::to_owned)
+                    .to_vec()
+            });
+        Ok(Self {
+            room_ids: room_ids.into_iter().collect(),
+            capabilities: capabilities.into_iter().collect(),
+        })
     }
 
     /// The choice as the audit log records it.

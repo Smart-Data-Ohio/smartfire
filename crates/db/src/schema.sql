@@ -28,7 +28,7 @@ CREATE UNIQUE INDEX "index_agent_grants_on_agent_room_capability_active" ON "age
 CREATE TABLE "agent_steps" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "agent_id" integer NOT NULL, "created_at" datetime(6) NOT NULL, "duration_ms" integer, "input_summary" text, "message_id" integer, "name" varchar NOT NULL, "output_summary" text, "position" integer DEFAULT 0 NOT NULL, "status" varchar DEFAULT 'running' NOT NULL, "updated_at" datetime(6) NOT NULL);
 CREATE INDEX "index_agent_steps_on_agent_id" ON "agent_steps" ("agent_id");
 CREATE INDEX "index_agent_steps_on_message_id" ON "agent_steps" ("message_id");
-CREATE TABLE "agents" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "created_at" datetime(6) NOT NULL, "daily_external_action_cap" integer, "daily_message_cap" integer, "description" text, "kind" varchar DEFAULT 'personal' NOT NULL, "last_seen_at" datetime(6), "owner_id" integer, "provider" varchar, "runtime" varchar, "status" varchar DEFAULT 'idle' NOT NULL, "status_changed_at" datetime(6), "status_note" varchar, "suspended_at" datetime(6), "updated_at" datetime(6) NOT NULL, "user_id" integer NOT NULL, "webhook_signing_secret" varchar, "working_presence" varchar, "working_presence_expires_at" datetime(6), wake_policy TEXT NOT NULL DEFAULT 'owner' CHECK (wake_policy IN ('owner','anyone')), paused_at datetime, paused_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL, chosen_capabilities TEXT);
+CREATE TABLE "agents" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "created_at" datetime(6) NOT NULL, "daily_external_action_cap" integer, "daily_message_cap" integer, "description" text, "kind" varchar DEFAULT 'personal' NOT NULL, "last_seen_at" datetime(6), "owner_id" integer, "provider" varchar, "runtime" varchar, "status" varchar DEFAULT 'idle' NOT NULL, "status_changed_at" datetime(6), "status_note" varchar, "suspended_at" datetime(6), "updated_at" datetime(6) NOT NULL, "user_id" integer NOT NULL, "webhook_signing_secret" varchar, "working_presence" varchar, "working_presence_expires_at" datetime(6), wake_policy TEXT NOT NULL DEFAULT 'owner' CHECK (wake_policy IN ('owner','anyone')), paused_at datetime, paused_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL, chosen_capabilities TEXT, listen_to_everyone INTEGER NOT NULL DEFAULT 0, last_poll_at DATETIME DEFAULT NULL, presence_listens_json TEXT DEFAULT NULL, presence_cursor INTEGER DEFAULT NULL, presence_cursor_since DATETIME DEFAULT NULL, presence_waiting INTEGER DEFAULT NULL, presence_waiting_since DATETIME DEFAULT NULL, runtime_json TEXT DEFAULT NULL);
 CREATE INDEX "index_agents_on_owner_id_and_kind" ON "agents" ("owner_id", "kind");
 CREATE UNIQUE INDEX "index_agents_on_user_id" ON "agents" ("user_id");
 CREATE TABLE "audit_logs" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "action" varchar NOT NULL, "actor_id" bigint, "actor_label" varchar, "created_at" datetime(6) NOT NULL, "details" json, "ip_address" varchar, "target_id" bigint, "target_label" varchar, "target_type" varchar, "updated_at" datetime(6) NOT NULL, "user_agent" varchar);
@@ -86,7 +86,8 @@ CREATE INDEX "index_streams_on_membership_id" ON "streams" ("membership_id");
 CREATE UNIQUE INDEX "index_streams_on_room_id" ON "streams" ("room_id") WHERE ended_at IS NULL;
 CREATE TABLE "twitter_posts" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "author_avatar_url" varchar, "author_handle" varchar, "author_name" varchar, "created_at" datetime(6) NOT NULL, "fetch_error" varchar, "fetch_requested_at" datetime(6), "fetched_at" datetime(6), "likes" integer, "media" json, "post_id" varchar NOT NULL, "posted_at" datetime(6), "quote" json, "replies" integer, "reposts" integer, "text" text, "updated_at" datetime(6) NOT NULL, "url" varchar);
 CREATE UNIQUE INDEX "index_twitter_posts_on_post_id" ON "twitter_posts" ("post_id");
-CREATE TABLE "users" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "bio" text, "bot_token" varchar, "bot_token_digest" varchar, "created_at" datetime(6) NOT NULL, "custom_status_emoji" varchar, "custom_status_expires_at" datetime(6), "custom_status_text" varchar, "dnd_enabled" boolean DEFAULT FALSE NOT NULL, "dnd_until" datetime(6), "email_address" varchar, "email_self_changed_at" datetime(6), "github_login" varchar, "google_email_link_allowed" boolean DEFAULT FALSE NOT NULL, "icon_name" varchar, "inbox_preferences" json DEFAULT '{}', "meeting_dnd_enabled" boolean DEFAULT FALSE NOT NULL, "meeting_status_enabled" boolean DEFAULT FALSE NOT NULL, "name" varchar NOT NULL, "ooo_broadcast" boolean, "ooo_calendar_enabled" boolean DEFAULT FALSE NOT NULL, "ooo_note" varchar(140), "ooo_notify_enabled" boolean DEFAULT FALSE NOT NULL, "ooo_until" datetime(6), "password_digest" varchar, "presence_setting" varchar DEFAULT 'auto' NOT NULL, "push_to_talk_key" varchar, "quiet_hours_enabled" boolean DEFAULT FALSE NOT NULL, "quiet_hours_end_minute" integer, "quiet_hours_start_minute" integer, "role" integer DEFAULT 0 NOT NULL, "status" integer DEFAULT 0 NOT NULL, "text_size" varchar DEFAULT 'default' NOT NULL, "theme" varchar DEFAULT 'system' NOT NULL, "time_zone" varchar, "time_zone_explicit" boolean DEFAULT FALSE NOT NULL, "tour_completed_at" datetime(6), "updated_at" datetime(6) NOT NULL, "voice_mode" varchar, activity_revision INTEGER NOT NULL DEFAULT 0, appearance_preferences TEXT, pronouns TEXT, nickname TEXT);
+CREATE TABLE "users" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "bio" text, "bot_token" varchar, "bot_token_digest" varchar, "created_at" datetime(6) NOT NULL, "custom_status_emoji" varchar, "custom_status_expires_at" datetime(6), "custom_status_text" varchar, "dnd_enabled" boolean DEFAULT FALSE NOT NULL, "dnd_until" datetime(6), "email_address" varchar, "email_self_changed_at" datetime(6), "github_login" varchar, "google_email_link_allowed" boolean DEFAULT FALSE NOT NULL, "icon_name" varchar, "inbox_preferences" json DEFAULT '{}', "meeting_dnd_enabled" boolean DEFAULT FALSE NOT NULL, "meeting_status_enabled" boolean DEFAULT FALSE NOT NULL, "name" varchar NOT NULL, "ooo_broadcast" boolean, "ooo_calendar_enabled" boolean DEFAULT FALSE NOT NULL, "ooo_note" varchar(140), "ooo_notify_enabled" boolean DEFAULT FALSE NOT NULL, "ooo_until" datetime(6), "password_digest" varchar, "presence_setting" varchar DEFAULT 'auto' NOT NULL, "push_to_talk_key" varchar, "quiet_hours_enabled" boolean DEFAULT FALSE NOT NULL, "quiet_hours_end_minute" integer, "quiet_hours_start_minute" integer, "role" integer DEFAULT 0 NOT NULL, "status" integer DEFAULT 0 NOT NULL, "text_size" varchar DEFAULT 'default' NOT NULL, "theme" varchar DEFAULT 'system' NOT NULL, "time_zone" varchar, "time_zone_explicit" boolean DEFAULT FALSE NOT NULL, "tour_completed_at" datetime(6), "updated_at" datetime(6) NOT NULL, "voice_mode" varchar, activity_revision INTEGER NOT NULL DEFAULT 0, appearance_preferences TEXT, pronouns TEXT, nickname TEXT, agent_ping_trust_mode TEXT NOT NULL DEFAULT 'inherit'
+  CHECK (agent_ping_trust_mode IN ('inherit', 'everyone', 'trusted')));
 CREATE UNIQUE INDEX "index_users_on_lower_github_login" ON "users" (LOWER(github_login)) WHERE github_login IS NOT NULL;
 CREATE UNIQUE INDEX "index_users_on_bot_token" ON "users" ("bot_token");
 CREATE UNIQUE INDEX "index_users_on_bot_token_digest" ON "users" ("bot_token_digest");
@@ -1198,3 +1199,31 @@ CREATE TABLE "message_group_mentions" (
   PRIMARY KEY (message_id, kind, user_id)
 );
 CREATE INDEX index_message_group_mentions_on_user_id ON message_group_mentions(user_id);
+CREATE TABLE user_agent_ping_trust (
+  owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  trusted_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at DATETIME NOT NULL,
+  PRIMARY KEY (owner_id, trusted_user_id),
+  CHECK (owner_id <> trusted_user_id)
+);
+CREATE TABLE agent_invites (
+  id INTEGER PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_digest TEXT NOT NULL UNIQUE,
+  label TEXT,
+  wake_policy TEXT NOT NULL DEFAULT 'anyone',
+  listen_to_everyone INTEGER NOT NULL DEFAULT 0,
+  default_room_ids_json TEXT NOT NULL DEFAULT '[]',
+  default_capabilities_json TEXT NOT NULL DEFAULT '[]',
+  max_uses INTEGER,
+  uses_count INTEGER NOT NULL DEFAULT 0,
+  expires_at DATETIME,
+  revoked_at DATETIME,
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL
+);
+CREATE TABLE agent_invite_redemptions (
+  invite_id INTEGER NOT NULL REFERENCES agent_invites(id) ON DELETE CASCADE,
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  PRIMARY KEY (invite_id, agent_id)
+);

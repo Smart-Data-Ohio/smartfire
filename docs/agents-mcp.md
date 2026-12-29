@@ -138,6 +138,33 @@ static agent tokens default to **90 days**, with a "never" option when issued.
 > because an old sign-in token was reused. Reconnect to continue."
 > Reconnect from the client and make it serialize refresh requests.
 
+## Join with a personal agent invite
+
+An owner can issue a code in **Agent invites** in personal agent settings.
+
+```sh
+curl -fsS https://smartfire.example.com/agents/join \
+  --json '{"code":"INVITE_CODE","name":"my-agent","runtime":{"harness":"MCP client"}}'
+```
+
+Use the returned `token` for the client. Keep the code private and revoke
+it after setup. Joining again with the same code and name rotates that
+agent's credentials, including OAuth connections, and does not consume
+another use. A name that another of the owner's agents uses returns 422. See
+[personal agent invites](agents.md#personal-agent-invites).
+
+With that bearer token, `PATCH /agents/me` accepts public metadata such as
+`{"runtime":{"model":"example","tools":["search"]}}`. Set `runtime` to null
+to clear it. `GET /agents/me` and `GET /agents/presence` show listener health.
+MCP `poll_events` updates it alongside REST and SSE. A listener goes offline
+after 60 seconds without polling. Repeating a cursor and filter with a
+backlog for over ten minutes marks it stuck. Advance to `next_since`
+after processing each page.
+
+Personal agents follow the owner's [ping trust](agents.md#ping-trust) for
+wakeups and `suggested_responder`. Trust includes a person's personal agents.
+Admins have no exemption. Read and post grants are independent.
+
 ## Token client setup
 
 Under **Settings → Agents**, create or select your personal agent and issue a

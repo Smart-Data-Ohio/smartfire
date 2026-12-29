@@ -211,6 +211,17 @@ impl AccountSettings {
             .unwrap_or(true)
     }
 
+    pub fn agent_ping_trust_default(&self) -> &'static str {
+        match self
+            .data
+            .get("agent_ping_trust_default")
+            .and_then(Value::as_str)
+        {
+            Some("trusted") => "trusted",
+            _ => "everyone",
+        }
+    }
+
     pub fn member_agent_limit(&self) -> i64 {
         self.data
             .get("member_agent_limit")
@@ -300,6 +311,9 @@ impl AccountSettings {
                         (*key).into(),
                         Value::Bool(cast_boolean(value).unwrap_or(false)),
                     );
+                }
+                "agent_ping_trust_default" if matches!(*value, "everyone" | "trusted") => {
+                    self.data.insert((*key).into(), Value::from(*value));
                 }
                 "member_agent_limit" => {
                     let limit = value

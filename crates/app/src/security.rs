@@ -332,10 +332,10 @@ static BOT_KEY_IN_PATH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(/rooms/\d+/)(?:\d+-[A-Za-z0-9]+|[^/\s"<>]*--[0-9a-f]+)"#).unwrap()
 });
 
-/// The invite token as the segment after `/invite/`. The database keeps only its digest, but the
+/// An invite token in a workspace or agent join path. The database keeps only its digest, but the
 /// raw token in a request path is still a credential, so it never reaches the log.
 static INVITE_TOKEN_IN_PATH: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(/invite/)[^/\s"?#<>]+"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"(/invite/|/agents/join/)[^/\s"?#<>]+"#).unwrap());
 
 /// The incoming webhook token after `/api/webhooks/:id/`, keeping the id visible.
 static WEBHOOK_TOKEN_IN_PATH: LazyLock<Regex> =
@@ -610,6 +610,10 @@ mod tests {
 
     #[test]
     fn invite_tokens_are_scrubbed_from_log_lines() {
+        assert_eq!(
+            scrub_log_line("GET /agents/join/secret"),
+            "GET /agents/join/[FILTERED]"
+        );
         assert_eq!(
             scrub_log_line("GET /invite/abc123"),
             "GET /invite/[FILTERED]"

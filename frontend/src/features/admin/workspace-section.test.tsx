@@ -22,6 +22,7 @@ const workspace: Workspace = {
   stageAudienceBudget: 300,
   memberAgentsEnabled: true,
   memberAgentLimit: 3,
+  agentPingTrustDefault: "everyone",
   version: "test",
   description: "",
   agentGuidelines: "",
@@ -304,4 +305,18 @@ it("saves, validates, and clears agent guidelines for admins only", async () => 
     </AdminContext>,
   );
   expect(screen.queryByRole("textbox", { name: "Agent guidelines" })).toBeNull();
+});
+
+it("lets administrators restrict the default personal agent audience", async () => {
+  const next: Workspace = { ...workspace, agentPingTrustDefault: "trusted" };
+  const save = vi.spyOn(admin, "updateWorkspace").mockResolvedValue(next);
+  const replace = vi.fn();
+  await renderInRouter(
+    <AdminContext value={{ workspace, replace }}>
+      <WorkspaceSection />
+    </AdminContext>,
+  );
+  fireEvent.click(screen.getByLabelText("Only trusted people can wake personal agents by default"));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ agentPingTrustDefault: "trusted" }));
+  await waitFor(() => expect(replace).toHaveBeenCalledWith(next));
 });

@@ -277,6 +277,7 @@ pub(crate) async fn boot_with_integrations(
         fizzy,
         klipy,
         agent_message_payload: crate::controllers::presenters::agent_payload::State::live(),
+        agent_presence: Default::default(),
         agent_event_streams: campfire_app::state::agent_streams::State::default(),
         agent_repositories,
         sudo: crate::concerns::sudo::State::default(),
@@ -400,6 +401,10 @@ fn router(app: &App, kit: Kit) -> Router {
         .route(
             "/agents/mcp",
             axum::routing::any(campfire_kit::unparsed_action(controllers::dispatch)),
+        )
+        .route(
+            "/agents/presence",
+            axum::routing::get(campfire_kit::action(controllers::agents::presence)),
         )
         .route(
             "/agents/events/stream",
@@ -646,7 +651,11 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     };
     tokio::select! {
         result = server => result?,
+        _ = app.agent_presence.run(&app.db) => unreachable!(),
         _ = deadline => tracing::warn!("requests still running at shutdown were abandoned"),
+    }
+    if let Err(error) = app.agent_presence.flush(&app.db).await {
+        tracing::warn!(%error, "Could not save agent presence at shutdown");
     }
     // Jobs first: pushing a message queues its notifications on the Web Push pool.
     jobs.shutdown(SHUTDOWN_GRACE).await;

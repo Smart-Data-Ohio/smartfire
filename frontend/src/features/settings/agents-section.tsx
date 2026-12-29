@@ -20,6 +20,7 @@ import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
+import { Toggle } from "../../ui/toggle.tsx";
 import { Confirm, takeDraft } from "../admin/admin-parts.tsx";
 import { writeMayHaveLanded } from "../auth/confirmation.ts";
 import {
@@ -39,6 +40,7 @@ import {
   SecretBlock,
   WakeField,
 } from "./agent-parts.tsx";
+import { AgentPreferences } from "./agent-preferences.tsx";
 import { AgentWizard, WIZARD_DRAFT_KEY } from "./agent-wizard.tsx";
 import {
   type AgentCache,
@@ -373,7 +375,11 @@ function AgentCard({
         </div>
         <div>
           <dt className="settings-label">Who can wake it</dt>
-          <dd>{wakeText(agent.wakePolicy)}</dd>
+          <dd>
+            {agent.wakePolicy === "anyone" && agent.listenToEveryone
+              ? "Everyone"
+              : wakeText(agent.wakePolicy)}
+          </dd>
         </div>
       </dl>
       {unconfirmed ? (
@@ -615,6 +621,7 @@ interface EditForm {
   readonly name: string;
   readonly avatar: AvatarChoice;
   readonly wakePolicy: WakePolicy;
+  readonly listenToEveryone: boolean;
   readonly roomIds: readonly number[];
   readonly capabilities: readonly string[];
 }
@@ -624,10 +631,17 @@ interface Touched {
   readonly name: boolean;
   readonly avatar: boolean;
   readonly wake: boolean;
+  readonly listen: boolean;
   readonly access: boolean;
 }
 
-const UNTOUCHED: Touched = { name: false, avatar: false, wake: false, access: false };
+const UNTOUCHED: Touched = {
+  name: false,
+  avatar: false,
+  wake: false,
+  listen: false,
+  access: false,
+};
 
 /** An agent's picture field: its picked avatar, else what it has now. */
 function avatarOf(agent: PersonalAgent): AvatarChoice {
@@ -641,6 +655,7 @@ function formOf(agent: PersonalAgent | null): EditForm {
       name: "",
       avatar: { kind: "keep" },
       wakePolicy: "owner",
+      listenToEveryone: false,
       roomIds: [],
       capabilities: [],
     };
@@ -650,6 +665,7 @@ function formOf(agent: PersonalAgent | null): EditForm {
     name: agent.name,
     avatar: avatarOf(agent),
     wakePolicy: agent.wakePolicy,
+    listenToEveryone: agent.listenToEveryone,
     roomIds: agent.roomIds,
     capabilities: agent.chosenCapabilities,
   };
@@ -754,9 +770,13 @@ function EditDialog({
     });
 
     const repicture = touched.avatar && changesAvatar(form.avatar, shown);
+
     const rewake = touched.wake && (unconfirmed || form.wakePolicy !== agent.wakePolicy);
 
-    if (!rename && !repicture && !rewake && !touched.access) {
+    const listenChanged =
+      touched.listen && (unconfirmed || form.listenToEveryone !== agent.listenToEveryone);
+
+    if (!rename && !repicture && !rewake && !listenChanged && !touched.access) {
       onClose();
 
       return;
@@ -765,7 +785,7 @@ function EditDialog({
     const save = async () => {
       let latest = agent;
 
-      if (rename || repicture || rewake) {
+      if (rename || repicture || rewake || listenChanged) {
         // `null` leaves that field as the server holds it.
         const picture = repicture ? await avatarFields(form.avatar, shown, pictureUpload) : null;
 
@@ -776,6 +796,8 @@ function EditDialog({
         };
 
         if (rewake) change.wakePolicy = form.wakePolicy;
+
+        if (listenChanged) change.listenToEveryone = form.listenToEveryone;
 
         latest = await writes.rename(agent.id, change);
       }
@@ -895,6 +917,13 @@ function EditDialog({
           value={form.wakePolicy}
           onChange={(wakePolicy) => edit({ wakePolicy }, "wake")}
         />
+        {form.wakePolicy === "anyone" ? (
+          <Toggle
+            label="Listen to everyone"
+            checked={form.listenToEveryone}
+            onCheckedChange={(listenToEveryone) => edit({ listenToEveryone }, "listen")}
+          />
+        ) : null}
         <AccessFields
           rooms={list.rooms}
           capabilities={list.capabilities}
@@ -1312,6 +1341,7 @@ export function AgentsSection() {
               </div>
             </SettingsGroup>
           )}
+          {list.enabled ? <AgentPreferences list={list} /> : null}
         </>
       ) : null}
       {list === null ? null : (
