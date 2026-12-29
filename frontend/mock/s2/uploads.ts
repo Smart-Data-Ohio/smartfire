@@ -43,6 +43,7 @@ export function isBinaryPath(path: string): boolean {
     path.startsWith("/icons/") ||
     path.startsWith("/stickers/") ||
     path === "/api/v1/gifs/media" ||
+    /^\/api\/v1\/storage\/\d+\/./.test(path) ||
     path.startsWith("/mock/files/gifs/") ||
     path.startsWith("/assets/icons/brands/")
   );

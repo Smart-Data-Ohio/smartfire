@@ -48,6 +48,8 @@ pub enum ApiError {
     HuddleRoomFull { message: String },
     /// 409: this stage has no audience slot for another listener.
     StageAudienceFull { message: String },
+    /// 413: the file is over the size limit.
+    PayloadTooLarge { message: String },
     /// 422: all 60 sticker slots are occupied.
     StickerLimitReached { message: String, capacity: i64 },
     /// 422: the request's `X-CSRF-Token` header was missing or stale. The client fetches a fresh
@@ -114,6 +116,7 @@ impl ApiError {
             | ApiError::HuddleRoomFull { .. }
             | ApiError::StageAudienceFull { .. }
             | ApiError::FizzyThreadLocked { .. } => 409,
+            ApiError::PayloadTooLarge { .. } => 413,
             ApiError::InvalidAuthenticityToken { .. }
             | ApiError::StickerLimitReached { .. }
             | ApiError::Validation { .. }

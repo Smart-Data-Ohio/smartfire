@@ -6,10 +6,13 @@
  */
 import type { PaneKind, RoutePaneKind } from "./pane-store.ts";
 
-export type RightPaneView =
+export type BasePaneView =
   | { readonly kind: "thread"; readonly threadId: number }
   | { readonly kind: "new-thread"; readonly parentId: number }
   | { readonly kind: "pane"; readonly pane: PaneKind };
+
+/** Agent storage opens over any of the others, which stay as they were underneath. */
+export type RightPaneView = BasePaneView | { readonly kind: "storage" };
 
 export interface PaneInputs {
   /** `$threadId` from the URL, when a thread route matched. */
@@ -27,7 +30,7 @@ export function selectRightPaneView({
   newThreadParent,
   routePane = null,
   openPane,
-}: PaneInputs): RightPaneView | null {
+}: PaneInputs): BasePaneView | null {
   if (threadId !== null) {
     return { kind: "thread", threadId };
   }
@@ -69,6 +72,8 @@ export function viewKey(view: RightPaneView): string {
       return `new-thread-${view.parentId}`;
     case "pane":
       return `pane-${view.pane}`;
+    case "storage":
+      return "storage";
   }
 }
 
@@ -79,16 +84,24 @@ export function isPaneShowing(view: RightPaneView | null, pane: PaneKind): boole
 
 /**
  * What closing the top of the pane does: a thread (or a draft) leaves the URL and uncovers the
- * side pane under it, if any; a side pane closes.
+ * side pane under it, if any; storage uncovers what's under it; a side pane closes.
  */
-export type CloseStep = "leave-thread" | "close-pane" | "none";
+export type CloseStep = "leave-thread" | "close-pane" | "close-storage" | "none";
 
 export function closeStep(view: RightPaneView | null): CloseStep {
   if (view === null) {
     return "none";
   }
 
-  return view.kind === "pane" ? "close-pane" : "leave-thread";
+  switch (view.kind) {
+    case "storage":
+      return "close-storage";
+    case "pane":
+      return "close-pane";
+    case "thread":
+    case "new-thread":
+      return "leave-thread";
+  }
 }
 
 /** The label of the back button that uncovers the side pane under a thread. */

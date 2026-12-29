@@ -29,6 +29,18 @@
     min-height: 0;
   }
 
+  /* Over the pane it was opened from, which stays as it was underneath. */
+  .right-pane-view[inert] {
+    isolation: isolate;
+  }
+
+  .right-pane-storage {
+    position: absolute;
+    inset: 0;
+    background: var(--bg-pane);
+    box-shadow: inset 1px 0 0 var(--border);
+  }
+
   /* Reduced motion: the panel-reveal recipe drops its transitions; the pane still fades. */
   @media (prefers-reduced-motion: reduce) {
     :root:not([data-motion="full"]) .right-pane.t-panel-slide[data-open="true"] {

@@ -48,6 +48,7 @@ describe("viewKey", () => {
       viewKey({ kind: "pane", pane: "pins" }),
       viewKey({ kind: "pane", pane: "files" }),
       viewKey({ kind: "pane", pane: "doc" }),
+      viewKey({ kind: "storage" }),
     ];
 
     expect(new Set(keys).size).toBe(keys.length);
@@ -64,10 +65,11 @@ describe("isPaneShowing", () => {
 });
 
 describe("closeStep", () => {
-  it("leaves a thread or draft, closes a side pane, and does nothing when closed", () => {
+  it("leaves a thread or draft, closes a side pane or storage, and does nothing when closed", () => {
     expect(closeStep({ kind: "thread", threadId: 4 })).toBe("leave-thread");
     expect(closeStep({ kind: "new-thread", parentId: 4 })).toBe("leave-thread");
     expect(closeStep({ kind: "pane", pane: "members" })).toBe("close-pane");
+    expect(closeStep({ kind: "storage" })).toBe("close-storage");
     expect(closeStep(null)).toBe("none");
   });
 });

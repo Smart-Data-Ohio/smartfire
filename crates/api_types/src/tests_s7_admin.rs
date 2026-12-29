@@ -64,6 +64,8 @@ fn the_workspace_and_its_writes() {
             vanity_slug: Some("smart-data".into()),
             vanity_url: Some("https://chat.example/join/smart-data".into()),
             default_summary_agent_id: None,
+            storage_max_file_bytes: 10_485_760,
+            storage_quota_bytes: 104_857_600,
         },
         json!({
             "afkPolicy": {"roomId": null, "timeoutMinutes": 5},
@@ -86,7 +88,9 @@ fn the_workspace_and_its_writes() {
             "agentGuidelines": "Reply in thread.",
             "vanitySlug": "smart-data",
             "vanityUrl": "https://chat.example/join/smart-data",
-            "defaultSummaryAgentId": null
+            "defaultSummaryAgentId": null,
+            "storageMaxFileBytes": 10485760,
+            "storageQuotaBytes": 104857600
         }),
     );
     assert_wire(
@@ -109,8 +113,10 @@ fn the_workspace_and_its_writes() {
             agent_guidelines: None,
             vanity_slug: None,
             default_summary_agent_id: None,
+            storage_max_file_bytes: None,
+            storage_quota_bytes: Some(0),
         },
-        json!({ "afkPolicy": null, "name": null, "restrictRoomCreationToAdministrators": true, "uploadLimitBytes": null, "stageAudienceBudget": null, "memberAgentsEnabled": null, "memberAgentLimit": null, "agentPingTrustDefault": null, "description": null, "agentGuidelines": null, "vanitySlug": null }),
+        json!({ "afkPolicy": null, "name": null, "restrictRoomCreationToAdministrators": true, "uploadLimitBytes": null, "stageAudienceBudget": null, "memberAgentsEnabled": null, "memberAgentLimit": null, "agentPingTrustDefault": null, "description": null, "agentGuidelines": null, "vanitySlug": null, "storageMaxFileBytes": null, "storageQuotaBytes": 0 }),
     );
     assert_wire(
         &UpdateLogo {

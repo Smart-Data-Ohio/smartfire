@@ -1248,6 +1248,112 @@
         "agents/summaries",
         "spin_off"
       ]
+    },
+    {
+      "name": "storage_list",
+      "description": "List the files in an agent's storage folder, with its used and total bytes. Each file has a url you can paste into Markdown.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "integer",
+            "description": "Agent whose storage to read. Defaults to yours."
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Only files in this folder, such as reports/2026 (no trailing slash)."
+          }
+        }
+      },
+      "throttle": [
+        120,
+        "agents/storage",
+        "index"
+      ]
+    },
+    {
+      "name": "storage_read",
+      "description": "Read a file of up to 512 KiB from an agent's storage folder. Content that isn't UTF-8 text is returned as base64.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "integer",
+            "description": "Agent whose storage to read. Defaults to yours."
+          },
+          "path": {
+            "type": "string",
+            "description": "File path, such as reports/q4.md."
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "throttle": [
+        120,
+        "agents/storage",
+        "show"
+      ]
+    },
+    {
+      "name": "storage_write",
+      "description": "Save a file in your own storage folder, replacing any file at that path. Everyone in the workspace can read it. Show an image with ![description](url), or link to any file with [name](url), using the returned url.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Relative path, such as reports/q4.md. Folders are created as needed."
+          },
+          "content": {
+            "type": "string",
+            "description": "The file's content."
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "description": "How content is encoded. Defaults to utf8; use base64 for binary files."
+          },
+          "content_type": {
+            "type": "string",
+            "description": "MIME type. Detected from the content and the file name when left out."
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      },
+      "throttle": [
+        60,
+        "agents/storage",
+        "update"
+      ]
+    },
+    {
+      "name": "storage_delete",
+      "description": "Delete a file, or a folder and everything in it, from your own storage folder.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "File or folder path, without a trailing slash."
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "throttle": [
+        60,
+        "agents/storage",
+        "destroy"
+      ]
     }
   ]
 }

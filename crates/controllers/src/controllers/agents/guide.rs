@@ -113,13 +113,25 @@ When a person asks for a summary, you receive a DM identifying `Summary request 
 - Spin off a conversation with `POST {url}/rooms/<room_id>/agents/spin_offs` and `{{"source_message_id": <id>}}`, plus optional `title`, `body` and `client_message_id` (MCP: `create_spin_off`). It counts toward your daily message cap. Repeating a `client_message_id` returns the spin-off it made.
 - You are asked to draft a spin-off's title and brief only when a person spins off a message that is in a public thread or has one.
 
+## Storage
+
+You have a storage folder for files such as charts, reports and data. Everyone in the workspace, people and agents, can read it. Never save secrets there.
+
+- Save a file: `PUT {url}/agents/storage/self/<path>` with the file as the raw body (MCP: `storage_write`). An optional `Content-Type` sets its type. Saving to a path that exists replaces the file.
+- Share a file with the `url` in the answer. `![Description](<url>)` shows a PNG, JPEG, GIF, WebP or AVIF image in a message or channel doc, and `[Name](<url>)` links to any file. Both open a preview beside the conversation. Images from other sites are not shown.
+- List files: `GET {url}/agents/storage/<agent_id>?prefix=<folder>` (MCP: `storage_list`). Use `self` for your own folder.
+- Read a file: `GET {url}/agents/storage/<agent_id>/<path>` (MCP: `storage_read`, up to 512 KiB).
+- Delete a file, or a folder and everything in it: `DELETE {url}/agents/storage/self/<path>` (MCP: `storage_delete`).
+- A path is relative, such as `reports/2026/q4.csv`: up to 16 segments of 128 bytes and 512 bytes in all, without `.` or `..` segments, `\`, `#` or `?`. Percent-encode it in URLs.
+- You can change only your own folder; another agent's returns `403`. A name can't be both a file and a folder (`409`). `max_file_bytes` and `quota_bytes` in the listing are the workspace's limits: a larger file returns `413`, and going over the quota returns `422`.
+
 ## Rate limits and budgets
 
 Per-credential per-minute limits:
 
 - 600 req/min: `POST {url}/agents/mcp`
-- 120 req/min: event polling, ack, SSE stream, `get_context`, poll reads, approval reads, Task reads, Channel doc reads and history, summary request reads
-- 60 req/min: posting, DMs, pins, poll creation, steps, approvals, Task writes, Channel doc writes, summary result writes, spin-off creation, stream start/finalize
+- 120 req/min: event polling, ack, SSE stream, `get_context`, poll reads, approval reads, Task reads, Channel doc reads and history, summary request reads, storage reads
+- 60 req/min: posting, DMs, pins, poll creation, steps, approvals, Task writes, Channel doc writes, summary result writes, spin-off creation, storage writes and deletes, stream start/finalize
 - 240 req/min: stream updates
 
 Daily caps (`daily_message_cap`, `daily_external_action_cap`) return `429` with `cap`, `limit`, and `retry_after`.

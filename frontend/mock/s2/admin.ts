@@ -43,6 +43,11 @@ interface Private {
 
 type Image = ProfileImage;
 
+const STORAGE_LIMITS = [
+  ["storageMaxFileBytes", "storage_max_file_bytes", 1024, 50 * 1024 * 1024],
+  ["storageQuotaBytes", "storage_quota_bytes", 0, 10 * 1024 * 1024 * 1024],
+] as const;
+
 interface State {
   afkPolicy: AfkPolicy;
   name: string;
@@ -54,6 +59,8 @@ interface State {
   agentGuidelines: string;
   vanitySlug: string | null;
   defaultSummaryAgentId: number | null;
+  storageMaxFileBytes: number;
+  storageQuotaBytes: number;
   restrict: boolean;
   uploadLimitBytes: number;
   stageAudienceBudget: number;
@@ -151,6 +158,8 @@ function initialState(world: World, now: number): State {
     agentGuidelines: "",
     vanitySlug: null,
     defaultSummaryAgentId: null,
+    storageMaxFileBytes: 10 * 1024 * 1024,
+    storageQuotaBytes: 100 * 1024 * 1024,
     restrict: false,
     uploadLimitBytes: 100 * 1024 * 1024,
     stageAudienceBudget: 300,
@@ -225,6 +234,7 @@ export interface AdminModule {
   readonly customStyles: () => string | null;
   readonly roomCreationRestricted: () => boolean;
   readonly uploadLimitBytes: () => number;
+  readonly storageLimits: () => { maxFileBytes: number; quotaBytes: number };
   readonly stageAudienceBudget: () => number;
   readonly memberAgentPolicy: () => {
     enabled: boolean;
@@ -423,6 +433,8 @@ export function createAdmin(
       vanitySlug: held.vanitySlug,
       vanityUrl: held.vanitySlug === null ? null : `http://127.0.0.1/join/${held.vanitySlug}`,
       defaultSummaryAgentId: held.defaultSummaryAgentId,
+      storageMaxFileBytes: held.storageMaxFileBytes,
+      storageQuotaBytes: held.storageQuotaBytes,
     };
   };
 
@@ -665,6 +677,19 @@ export function createAdmin(
 
         held.defaultSummaryAgentId = parsed;
       }
+    }
+
+    for (const [key, setting, min, max] of STORAGE_LIMITS) {
+      const next = intField(body, key);
+
+      if (next === null || next === held[key]) continue;
+
+      if (next < min || next > max) {
+        throw validation(key, `must be between ${min} and ${max}`);
+      }
+
+      audit("account.settings.change", held.name, "Account", `${setting}: ${held[key]} → ${next}`);
+      held[key] = next;
     }
 
     return ok(workspace());
@@ -954,6 +979,10 @@ export function createAdmin(
     customStyles: () => current().css,
     roomCreationRestricted: () => current().restrict,
     uploadLimitBytes: () => current().uploadLimitBytes,
+    storageLimits: () => ({
+      maxFileBytes: current().storageMaxFileBytes,
+      quotaBytes: current().storageQuotaBytes,
+    }),
     stageAudienceBudget: () => current().stageAudienceBudget,
     memberAgentPolicy: () => ({
       enabled: current().memberAgentsEnabled,

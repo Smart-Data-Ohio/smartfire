@@ -2,8 +2,8 @@
 //! WS13/14/15/16 provide their own dependency callbacks at these flagged phases.
 use crate::sql::query_all;
 use crate::{
-    AgentGrant, Attachment, Boost, ChannelThread, Event, Message, MessagePin, Result, RoomCategory,
-    ScheduledMessage, Session, TwoFactorCredential, Tx, User,
+    Agent, AgentGrant, AgentStorageFile, Attachment, Boost, ChannelThread, Event, Message,
+    MessagePin, Result, RoomCategory, ScheduledMessage, Session, TwoFactorCredential, Tx, User,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +80,9 @@ impl User {
             tx.conn()
                 .execute("DELETE FROM webhooks WHERE user_id=?", [self.id])?;
             tx.conn().execute("DELETE FROM mcp_event_subscriptions WHERE agent_id IN (SELECT id FROM agents WHERE user_id=?)", [self.id])?;
+            if let Some(agent) = Agent::for_user(tx.conn(), self.id)? {
+                AgentStorageFile::purge(tx, agent.id)?;
+            }
             tx.conn()
                 .execute("DELETE FROM agents WHERE user_id=?", [self.id])?;
             tx.conn().execute(

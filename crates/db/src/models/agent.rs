@@ -590,6 +590,7 @@ impl Agent {
             |r| r.get::<_, i64>(0),
         )?;
         crate::ActivityItem::emit_hidden_for_sources(tx, "AgentBudgetNotice", &notices)?;
+        crate::AgentStorageFile::purge(tx, self.id)?;
         tx.conn()
             .execute("DELETE FROM agents WHERE id=?", [self.id])?;
         Ok(())

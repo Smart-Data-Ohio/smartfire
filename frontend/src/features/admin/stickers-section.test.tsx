@@ -35,6 +35,8 @@ const workspace: Workspace = {
   vanitySlug: null,
   vanityUrl: null,
   defaultSummaryAgentId: null,
+  storageMaxFileBytes: 10_485_760,
+  storageQuotaBytes: 104_857_600,
 };
 
 function sticker(id: number, name: string, animated = false, tags = ""): Sticker {

@@ -16,6 +16,7 @@ import { Tabs, tabId } from "../../ui/tabs.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { PageFrame } from "../destinations/page-frame.tsx";
 import { PaneEmpty, PaneError } from "../panes/pane-states.tsx";
+import { openStorage } from "../panes/pane-store.ts";
 import { AgentBadge } from "../people/agent-badge.tsx";
 import { agentStatusLabel } from "../people/agent-identity.ts";
 import { UNKNOWN_NAME } from "../people/people.ts";
@@ -194,6 +195,16 @@ function Hero({ profile, now }: { readonly profile: AgentProfile; readonly now: 
       {inactive ? null : (
         <div className="agent-hero-actions">
           <MessageButton userId={agent.userId} name={name} />
+          {profile.management === null && (agent.paused || agent.suspended) ? null : (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon="folder"
+              onClick={() => openStorage({ kind: "folder", agentId: agent.agentId, path: "" })}
+            >
+              Storage
+            </Button>
+          )}
           {profile.management === null ? null : <ManagementActions agent={agent} />}
         </div>
       )}

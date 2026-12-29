@@ -65,6 +65,8 @@ mod room_doc;
 pub use room_doc::*;
 mod spin_off;
 pub use spin_off::*;
+mod storage;
+pub use storage::*;
 mod summary;
 pub use summary::*;
 mod room_integrations;

@@ -27,6 +27,8 @@ export interface PaneChrome {
   readonly headingId: string;
   /** Lets a pane intercept `RightPane`'s unhandled `Escape` before closing. */
   readonly registerEscape?: (handler: PaneEscapeHandler) => () => void;
+  /** Storage is showing over this pane, so what's in it isn't being read. */
+  readonly covered?: boolean;
 }
 
 export const PaneChromeContext = createContext<PaneChrome>({

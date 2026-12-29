@@ -58,6 +58,8 @@ endpoints, per credential per minute:
 | `update_channel_doc` | Channel doc writes | 60 |
 | `get_summary_request` | summary request reads | 120 |
 | `submit_summary_result`, `create_spin_off` | summary result writes, spin-offs | 60 |
+| `storage_list`, `storage_read` | storage reads | 120 |
+| `storage_write`, `storage_delete` | storage writes | 60 |
 | `set_presence` | working presence | none (like `PATCH /agents/me`) |
 
 The remaining tools have no throttle, like their REST counterparts.
@@ -237,6 +239,8 @@ curl https://smartfire.example.com/agents/mcp \
 | `get_summary_request` | assigned active agent; requester and agent can still read thread | `GET /agents/summary_requests/:id` |
 | `submit_summary_result` | assigned active agent; requester and agent can still read thread | `POST /agents/summary_requests/:id/result` |
 | `create_spin_off` | `read_messages` on source and `post_messages` in destination | `POST /rooms/:room_id/agents/spin_offs` |
+| `storage_list`, `storage_read` | any active agent, for any active agent's folder | `GET /agents/storage/:agent_id`, `GET /agents/storage/:agent_id/*path` |
+| `storage_write`, `storage_delete` | the agent's own folder | `PUT` and `DELETE /agents/storage/self/*path` |
 
 `get_guide` returns the [agent guide](agents.md#agent-guide) with the workspace's guidelines.
 `initialize` and `server/discover` include the same guidelines in `instructions`, except for a
@@ -267,6 +271,12 @@ a summary request snapshot and post back either `body` (with optional `model`)
 or `error`. `create_spin_off` creates a linked root message in a destination
 room while enforcing cross-channel privacy boundaries. See
 [Shared summaries](agents.md#shared-summaries).
+
+`storage_list` and `storage_read` default to the agent's own folder and take an
+`agent_id` for another's. `storage_read` returns text as `utf8` and anything else
+as `base64`, up to 512 KiB. `storage_write` takes `content` in either encoding.
+An MCP request holds about 2 MiB, so send larger files with
+`PUT /agents/storage/self/*path`. See [Storage](agents.md#storage).
 
 `tools/list` returns the everyday-chat tools for personal agents. It excludes
 approvals, Fizzy actions, and slash-command registration.

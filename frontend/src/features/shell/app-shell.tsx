@@ -13,6 +13,7 @@ import { ProductTour } from "../help/tour.tsx";
 import { HuddleDock } from "../huddle/huddle-dock.tsx";
 import { HuddleRoot } from "../huddle/huddle-root.tsx";
 import { playMessageChime } from "../huddle/sounds.ts";
+import { StorageDialog } from "../panes/storage-dialog.tsx";
 import { UserCardHost } from "../people/user-card.tsx";
 import { SearchHotkey } from "../search/search-hotkey.tsx";
 import { sidebarTotals } from "../sidebar/sections.ts";
@@ -222,6 +223,7 @@ export function AppShell() {
       <HuddleRoot />
       <GlobalOverlays />
       <UserCardHost />
+      <StorageDialog />
       <ProductTour />
       <SearchHotkey />
       <ReauthenticateDialog />

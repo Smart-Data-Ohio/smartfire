@@ -1,5 +1,7 @@
 import { type RefCallback, useCallback } from "react";
+import { STORAGE_URL } from "../../lib/storage-url.ts";
 import { bindSpoilers, inCoveredSpoiler, SPOILER_REVEALED } from "../messages/spoilers.ts";
+import { bindStorageLinks } from "../panes/storage-links.ts";
 import {
   getUserCardState,
   hoverEnter,
@@ -188,13 +190,14 @@ export function bindMentionCards(root: HTMLElement): () => void {
 
 /**
  * Ref callback for the node whose `innerHTML` is message HTML (`html`): its spoilers reveal
- * (`bindSpoilers`, as `useSpoilerReveal` binds them) and its mention chips open their people's cards (`bindMentionCards`), the
- * same in a room, a saved item or a search result. Spoilers bind first, so the click that reveals
+ * (`bindSpoilers`, as `useSpoilerReveal` binds them), its mention chips open their people's cards
+ * (`bindMentionCards`) and its links to agents' files open those (`bindStorageLinks`), the same in
+ * a room, a saved item or a search result. Spoilers bind first, so the click that reveals
  * one is the spoiler's. When `html` changes, the callback changes with it and binds the new markup.
  */
 export function useMessageBodyRef(html: string): RefCallback<HTMLElement> {
   // The callback reads `html`, so the React Compiler keeps it as a dependency too. Markup with no
-  // spoiler or mention needs no listeners.
+  // spoiler, mention or stored file needs no listeners.
   return useCallback(
     (node: HTMLElement | null) => {
       if (node === null) {
@@ -203,8 +206,10 @@ export function useMessageBodyRef(html: string): RefCallback<HTMLElement> {
 
       const unbindSpoilers = html.includes("data-spoiler") ? bindSpoilers(node) : undefined;
       const unbindMentions = html.includes("data-user-id") ? bindMentionCards(node) : undefined;
+      const unbindStorage = html.includes(STORAGE_URL) ? bindStorageLinks(node) : undefined;
 
       return () => {
+        unbindStorage?.();
         unbindMentions?.();
         unbindSpoilers?.();
       };

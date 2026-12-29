@@ -1,5 +1,6 @@
 //! Shared server runtime, request support and template-free database presenters.
 pub mod active_storage;
+pub mod agent_storage;
 pub mod authentication;
 pub mod concerns;
 pub mod context;

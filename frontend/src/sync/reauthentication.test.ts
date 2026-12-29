@@ -883,13 +883,15 @@ describe("the Google round trip", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.live("a multipart write is never kept for after Google: storage can't hold its body", () => {
+  it.live("a write with a file is never kept for after Google: storage can't hold its body", () => {
     const { layer, gate } = googleHarness();
+    const file = new Blob(["png"]);
     const form = new FormData();
 
-    form.append("avatar", new Blob(["png"]), "avatar.png");
+    form.append("avatar", file, "avatar.png");
 
     const upload: ApiRequest = { method: "POST", path: "/admin/uploads", form };
+    const stored: ApiRequest = { method: "PUT", path: "/storage/4/a.png", file };
 
     return Effect.gen(function* () {
       const kept = yield* Effect.forkChild(send(styles));
@@ -899,13 +901,18 @@ describe("the Google round trip", () => {
       const multipart = yield* Effect.forkChild(send(upload));
 
       yield* untilPrompt(gate, 2);
-      // The dialog says Google can't bring it back, as for a credential.
-      expect(gate.snapshot()).toMatchObject({ writes: 2, secrets: 1 });
+
+      const raw = yield* Effect.forkChild(send(stored));
+
+      yield* untilPrompt(gate, 3);
+      // The dialog says Google can't bring them back, as for a credential.
+      expect(gate.snapshot()).toMatchObject({ writes: 3, secrets: 2 });
       expect((yield* startGoogle(gate, "/app/admin/styles")).kind).toBe("navigate");
       expect((yield* Fiber.join(multipart).pipe(Effect.flip))._tag).toBe("SudoRequired");
+      expect((yield* Fiber.join(raw).pipe(Effect.flip))._tag).toBe("SudoRequired");
       expect(JSON.parse(sessionStorage.getItem(KEPT_KEY) ?? "{}")).toMatchObject({
         writes: [styles],
-        dropped: 1,
+        dropped: 2,
       });
       yield* Fiber.interrupt(kept);
     }).pipe(Effect.provide(layer));

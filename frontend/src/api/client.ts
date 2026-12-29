@@ -1,5 +1,6 @@
 import { Context, Data, Effect, Layer, Option, Ref } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -60,7 +61,7 @@ export const addressBar = {
   },
 };
 
-/** One `/api/v1` request. Bodies and replies are JSON, except a `form` (it carries a file). */
+/** One `/api/v1` request. Bodies and replies are JSON, except a `form` or `file` body. */
 export interface ApiRequest {
   readonly method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   /** Below the API base, e.g. `/rooms/12/messages`; from the origin's root with `root`. */
@@ -77,6 +78,8 @@ export interface ApiRequest {
    * (the join form's and first run's avatar). Signed-in uploads go through direct uploads.
    */
   readonly form?: FormData;
+  /** The file itself as the body, under its own type. */
+  readonly file?: Blob;
   /** Sent as `Idempotency-Key`: the server answers a repeat of this write with its first reply. */
   readonly idempotencyKey?: string;
   /** Credential refusals are decoded next actions; token refresh uses the public auth boot. */
@@ -309,6 +312,10 @@ function toHttpRequest(
     built = HttpClientRequest.bodyJsonUnsafe(built, request.body);
   } else if (request.form !== undefined) {
     built = HttpClientRequest.bodyFormData(built, request.form);
+  } else if (request.file !== undefined) {
+    const contentType = request.file.type === "" ? "application/octet-stream" : request.file.type;
+
+    built = HttpClientRequest.setBody(built, HttpBody.raw(request.file, { contentType }));
   }
 
   return built;

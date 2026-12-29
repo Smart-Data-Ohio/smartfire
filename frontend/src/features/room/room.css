@@ -1233,6 +1233,16 @@
     background-size: 16px 16px;
   }
 
+  /* An agent's stored image: it opens beside the conversation (storage-links.ts). */
+  .message-body img.storage-image {
+    cursor: pointer;
+  }
+
+  .message-body img.storage-image:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
   /* `:name:` brand and workspace icons (crates/richtext icon_node) sit in the text like an emoji,
      as the classic icons.css has them: 1.2em tall, on the baseline, no backdrop. Brand icons
      invert in the dark theme (base.css). */

@@ -10,6 +10,7 @@ import { SettingsGroup, SettingsPage, useBusy } from "../settings/settings-parts
 import { adminFailure, useAdmin } from "./admin-parts.tsx";
 import { AfkPolicyForm } from "./afk-policy-form.tsx";
 import { DefaultSummaryAgentForm } from "./default-summary-agent-form.tsx";
+import { StorageLimitsForm } from "./storage-limits-form.tsx";
 import { WelcomeEditor } from "./welcome-editor.tsx";
 import { agentGuidelinesError, descriptionError, vanitySlugError } from "./workspace-identity.ts";
 import { WorkspaceProfile } from "./workspace-profile.tsx";
@@ -487,6 +488,14 @@ export function WorkspaceSection() {
       {workspace.canAdminister ? (
         <SettingsGroup title="Summaries">
           <DefaultSummaryAgentForm workspace={workspace} />
+        </SettingsGroup>
+      ) : null}
+      {workspace.canAdminister ? (
+        <SettingsGroup title="Agent storage">
+          <StorageLimitsForm
+            key={`${workspace.storageMaxFileBytes}:${workspace.storageQuotaBytes}`}
+            workspace={workspace}
+          />
         </SettingsGroup>
       ) : null}
       {workspace.canAdminister ? (

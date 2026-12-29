@@ -16,11 +16,22 @@ type OpenPane =
     }
   | { readonly kind: "route"; readonly pane: RoutePaneKind; readonly roomId: number };
 
-interface PaneState {
-  readonly open: OpenPane | null;
+/** A file or a folder in an agent's storage; the empty path is the whole folder. */
+export interface StorageLocation {
+  readonly kind: "file" | "folder";
+  readonly agentId: number;
+  readonly path: string;
 }
 
-const paneStore = createStore<PaneState>()(() => ({ open: null }));
+interface PaneState {
+  readonly open: OpenPane | null;
+  /** Agent storage, shown over whatever else is open; closing it uncovers that. */
+  readonly storage: StorageLocation | null;
+  /** How many right panes are mounted. Without one, storage opens in a dialog. */
+  readonly hosts: number;
+}
+
+const paneStore = createStore<PaneState>()(() => ({ open: null, storage: null, hosts: 0 }));
 
 /** The local side pane, or a routed list remembered below a thread in this room. */
 export function useOpenPane(roomId: number): PaneKind | null {
@@ -65,4 +76,27 @@ export function togglePane(kind: PaneKind): void {
   paneStore.setState((state) => ({
     open: state.open?.pane === kind ? null : { kind: "local", pane: kind, from: null },
   }));
+}
+
+export function openStorage(storage: StorageLocation): void {
+  paneStore.setState({ storage });
+}
+
+export function closeStorage(): void {
+  paneStore.setState({ storage: null });
+}
+
+export function useStorageLocation(): StorageLocation | null {
+  return useZustand(paneStore, (state) => state.storage);
+}
+
+/** Says a right pane is there to show storage, until the returned cleanup runs. */
+export function hostStorage(): () => void {
+  paneStore.setState((state) => ({ hosts: state.hosts + 1 }));
+
+  return () => paneStore.setState((state) => ({ hosts: state.hosts - 1 }));
+}
+
+export function useStorageHosted(): boolean {
+  return useZustand(paneStore, (state) => state.hosts > 0);
 }

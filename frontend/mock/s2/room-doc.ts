@@ -50,7 +50,7 @@ function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).length;
 }
 
-function renderDocHtml(body: string): string {
+export function renderDocHtml(body: string): string {
   if (body.trim() === "") return "";
 
   const html = body

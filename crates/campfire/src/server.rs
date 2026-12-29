@@ -421,6 +421,18 @@ fn router(app: &App, kit: Kit) -> Router {
             )),
         )
         .route(
+            "/agents/storage/{agent_id}",
+            axum::routing::get(campfire_kit::action(controllers::agents::storage::index)),
+        )
+        .route(
+            "/agents/storage/{agent_id}/{*path}",
+            axum::routing::get(campfire_kit::action(controllers::agents::storage::show))
+                .put(campfire_kit::streamed_action(
+                    controllers::agents::storage::update,
+                ))
+                .delete(campfire_kit::action(controllers::agents::storage::destroy)),
+        )
+        .route(
             "/agents/events/stream",
             axum::routing::get(campfire_kit::action(controllers::agents::event_stream)),
         )

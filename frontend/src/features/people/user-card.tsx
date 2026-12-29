@@ -26,6 +26,7 @@ import { toast } from "../../ui/toast-store.ts";
 import { useWorkingPresence } from "../agents/working.ts";
 import { YOU_TAG } from "../directs/note-to-self.ts";
 import { useViewerId } from "../messages/use-message.ts";
+import { openStorage } from "../panes/pane-store.ts";
 import { AgentBadge } from "./agent-badge.tsx";
 import { agentKindLabel, agentTone, identityOf, toneLabel } from "./agent-identity.ts";
 import { newerUser, presenceOf } from "./people-format.ts";
@@ -317,6 +318,7 @@ function UserCard({ userId, openingId, titleId }: CardProps) {
       ? newerUser(profile.user, held)
       : (held ?? profile?.user);
 
+  const identity = identityOf(user);
   const ignoredNow = useIgnored(userId, profile?.ignoredByMe);
   const [messaging, setMessaging] = useState(false);
   const name = user?.name ?? UNKNOWN_NAME;
@@ -331,6 +333,14 @@ function UserCard({ userId, openingId, titleId }: CardProps) {
   const email =
     viewerRole === "administrator" && status !== "deactivated"
       ? (profile?.emailAddress ?? null)
+      : null;
+
+  // A suspended agent's folder opens only for its owner, from its profile, and administrators.
+  const storageAgentId =
+    identity.kind === "agent" &&
+    !identity.inactive &&
+    (!identity.suspended || viewerRole === "administrator")
+      ? identity.agentId
       : null;
 
   const message = () => {
@@ -424,6 +434,18 @@ function UserCard({ userId, openingId, titleId }: CardProps) {
             {own ? "Message yourself" : "Message"}
           </Button>
         ) : null}
+        {storageAgentId === null ? null : (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              closeUserCard();
+              openStorage({ kind: "folder", agentId: storageAgentId, path: "" });
+            }}
+          >
+            Storage
+          </Button>
+        )}
         <ProfileLink userId={userId} own={own} />
       </div>
     </div>

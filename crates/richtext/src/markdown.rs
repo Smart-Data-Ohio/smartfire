@@ -15,7 +15,7 @@ use crate::content::{Content, attachment_nodes};
 use crate::dom::{Dom, MAX_TREE_DEPTH, NodeId, ParseError};
 use crate::ruby::{is_blank, strip};
 use crate::sanitizer::{self, ATTACHMENT_ATTRIBUTES, SafeList};
-use crate::{Error, uri};
+use crate::{Error, storage_path, uri};
 
 pub const SOURCE_LIMIT: usize = 50_000;
 pub const MARKDOWN_TAGS: &[&str] = &[
@@ -55,6 +55,7 @@ pub const MARKDOWN_ATTRIBUTES: &[&str] = &[
     "data-group-mention",
     "disabled",
     "href",
+    "loading",
     "rel",
     "start",
     "target",
@@ -254,6 +255,7 @@ pub fn render_with_limit(
     if let Some(pattern) = &pattern {
         restore_mentions(&mut dom, root, &tokens, pattern, mentions);
     }
+    settle_storage_images(&mut dom, root);
     expand_shortcodes(&mut dom, root, icons);
     Ok(dom.to_html(root))
 }
@@ -280,6 +282,7 @@ fn render_dom(protected: &str) -> Result<(Dom, NodeId), Error> {
         return Err(Error::Parse(ParseError::TreeDepthExceeded));
     }
     let softbreak_marker = replace_softbreaks(doc, &protected);
+    let storage_images = replace_storage_images(doc, &protected);
     let mut html = String::new();
     comrak::format_html(doc, &options, &mut html).expect("formatting into String cannot fail");
     let safe = sanitizer::sanitize(&html, &markdown_allowlist()).map_err(Error::Parse)?;
@@ -289,6 +292,9 @@ fn render_dom(protected: &str) -> Result<(Dom, NodeId), Error> {
         restore_softbreaks(&mut dom, root, &marker);
     }
     constrain_generated_markup(&mut dom, root);
+    if let Some((marker, images)) = storage_images {
+        restore_storage_images(&mut dom, root, &marker, &images);
+    }
     Ok((dom, root))
 }
 
@@ -303,6 +309,21 @@ fn deeper_than<'a>(root: &'a AstNode<'a>, limit: usize) -> bool {
         }
         depth > limit
     })
+}
+
+/// A random word starting with `name` that `source` doesn't hold, so a user can't forge it.
+fn absent_marker(name: &str, source: &str) -> String {
+    loop {
+        let bytes: [u8; 12] = rand::random();
+        let hex = bytes
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<String>();
+        let candidate = format!("{name}{hex}");
+        if !source.contains(&candidate) {
+            return candidate;
+        }
+    }
 }
 
 /// Replaces Comrak `SoftBreak` nodes (single newlines in paragraphs) with a unique text marker so
@@ -321,17 +342,7 @@ fn replace_softbreaks<'a>(root: &'a AstNode<'a>, source: &str) -> Option<String>
     if softbreaks.is_empty() {
         return None;
     }
-    let marker = loop {
-        let bytes: [u8; 12] = rand::random();
-        let hex = bytes
-            .iter()
-            .map(|byte| format!("{byte:02X}"))
-            .collect::<String>();
-        let candidate = format!("SMARTFIRESOFTBREAK{hex}");
-        if !source.contains(&candidate) {
-            break candidate;
-        }
-    };
+    let marker = absent_marker("SMARTFIRESOFTBREAK", source);
     for node in softbreaks {
         node.data_mut().value = NodeValue::Text(marker.clone().into());
     }
@@ -358,6 +369,118 @@ fn restore_softbreaks(dom: &mut Dom, root: NodeId, marker: &str) {
         }
         dom.replace_with_nodes(node, &replacements);
     }
+}
+
+struct StorageImage {
+    url: String,
+    alt: String,
+}
+
+/// Replaces images of files in an agent's storage with a unique text marker, as
+/// `replace_softbreaks` does. Every other image stays for the sanitizer, which drops them all.
+fn replace_storage_images<'a>(
+    root: &'a AstNode<'a>,
+    source: &str,
+) -> Option<(String, Vec<StorageImage>)> {
+    let nodes: Vec<_> = root
+        .descendants()
+        .filter(|node| {
+            matches!(&node.data().value, NodeValue::Image(link)
+                if storage_path::parse_url(&link.url).is_some())
+                && !node
+                    .ancestors()
+                    .skip(1)
+                    .any(|ancestor| matches!(ancestor.data().value, NodeValue::Image(_)))
+        })
+        .collect();
+    if nodes.is_empty() {
+        return None;
+    }
+    let marker = absent_marker("SMARTFIRESTORAGEIMAGE", source);
+    let mut images = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let url = match &node.data().value {
+            NodeValue::Image(link) => link.url.clone(),
+            _ => unreachable!("only images were collected"),
+        };
+        let alt = image_alt(node);
+        for child in node.children().collect::<Vec<_>>() {
+            child.detach();
+        }
+        node.data_mut().value = NodeValue::Text(format!("{marker}{}END", images.len()).into());
+        images.push(StorageImage { url, alt });
+    }
+    Some((marker, images))
+}
+
+/// An image's description, read as plain text. As in `plain_node`, a spoiler shows as the word.
+fn image_alt<'a>(node: &'a AstNode<'a>) -> String {
+    node.children()
+        .map(|child| match &child.data().value {
+            NodeValue::Text(text) => text.to_string(),
+            NodeValue::Code(code) => code.literal.clone(),
+            NodeValue::SoftBreak | NodeValue::LineBreak => " ".to_owned(),
+            NodeValue::SpoileredText => "spoiler".to_owned(),
+            _ => image_alt(child),
+        })
+        .collect()
+}
+
+fn restore_storage_images(dom: &mut Dom, root: NodeId, marker: &str, images: &[StorageImage]) {
+    let pattern = Regex::new(&format!("{marker}([0-9]+)END")).unwrap();
+    for node in dom.descendants(root) {
+        let Some(text) = dom.text(node).filter(|text| text.contains(marker)) else {
+            continue;
+        };
+        let text = text.to_owned();
+        let mut replacements = Vec::new();
+        let mut cursor = 0;
+        for capture in pattern.captures_iter(&text) {
+            let found = capture.get(0).unwrap();
+            if cursor < found.start() {
+                replacements.push(dom.create_text(&text[cursor..found.start()]));
+            }
+            let image = &images[capture[1].parse::<usize>().unwrap()];
+            replacements.push(dom.create_element(
+                "img",
+                &[
+                    ("class", STORAGE_IMAGE_CLASS),
+                    ("src", &image.url),
+                    ("alt", &image.alt),
+                    ("loading", "lazy"),
+                ],
+            ));
+            cursor = found.end();
+        }
+        if cursor < text.len() {
+            replacements.push(dom.create_text(&text[cursor..]));
+        }
+        dom.replace_with_nodes(node, &replacements);
+    }
+}
+
+/// Writes each storage image's URL the one way `storage_path::file_url` does. It is checked again
+/// because `restore_mentions` puts a mention back into the attribute as typed (`@[/../../..]`).
+fn settle_storage_images(dom: &mut Dom, root: NodeId) {
+    for node in dom.descendants(root) {
+        if dom.local_name(node) != Some("img") {
+            continue;
+        }
+        match storage_path::parse_url(dom.attr(node, "src").unwrap_or("")) {
+            Some((agent_id, path)) => {
+                dom.set_attr(node, "src", &storage_path::file_url(agent_id, &path));
+            }
+            None => dom.detach(node),
+        }
+    }
+}
+
+/// Whether an element is an image of a file in an agent's storage.
+fn storage_image(dom: &Dom, node: NodeId) -> bool {
+    dom.local_name(node) == Some("img")
+        && dom
+            .attr(node, "src")
+            .is_some_and(|src| storage_path::parse_url(src).is_some())
 }
 
 /// What ends a bare URL before a `||` (`AUTOLINK_BREAK`): comrak's autolinks stop at `<`, and
@@ -908,6 +1031,9 @@ fn allowed_class(class: &str) -> bool {
 /// The classes of a workspace icon's image, which `render` adds after it filters classes (`icon_node`).
 const ICON_CLASSES: &[&str] = &["icon", "icon--brand", "icon--custom"];
 
+/// The class of an image of a file in an agent's storage.
+const STORAGE_IMAGE_CLASS: &str = "storage-image";
+
 /// A table's elements. Action Text allows none of them, so `render` is their only source, and it
 /// writes no attribute on them but a cell's `align`.
 const TABLE_TAGS: &[&str] = &[
@@ -917,7 +1043,9 @@ const TABLE_TAGS: &[&str] = &[
 /// A Markdown body's own markup as the SPA shows it (`Content::to_rendered_markdown_html_with_layout`),
 /// held to the values `render` emits for what `SafeList::markdown_body` adds to Action Text's
 /// allowlist, since a body (a forwarded snapshot, say) may not have come from `render`:
-/// - `class`: only `allowed_class`es, as `render` keeps, and an icon image's `ICON_CLASSES`;
+/// - `class`: only `allowed_class`es, as `render` keeps, an icon image's `ICON_CLASSES` and a
+///   storage image's `STORAGE_IMAGE_CLASS`;
+/// - `loading`: `lazy`, on a storage image;
 /// - a table's elements (`TABLE_TAGS`): no attribute but `align`, which is `left`, `center` or
 ///   `right`, on a cell. Action Text's own attributes (`width`, `height`, `title`, `lang`,
 ///   `data-spoiler` and the rest) go too: they are allowed on its tags, not on these;
@@ -941,6 +1069,12 @@ pub fn constrain_body_markup(dom: &mut Dom, root: NodeId) {
         if !group {
             dom.remove_attr(node, "data-group-mention");
         }
+        let stored = storage_image(dom, node);
+        if stored && dom.has_attr(node, "loading") {
+            dom.set_attr(node, "loading", "lazy");
+        } else {
+            dom.remove_attr(node, "loading");
+        }
         if let Some(classes) = dom.attr(node, "class") {
             let icon = name == "img";
             let classes = classes
@@ -948,6 +1082,7 @@ pub fn constrain_body_markup(dom: &mut Dom, root: NodeId) {
                 .filter(|class| {
                     allowed_class(class)
                         || (icon && ICON_CLASSES.contains(class))
+                        || (stored && *class == STORAGE_IMAGE_CLASS)
                         || (group && matches!(*class, "mention" | "mention--group"))
                 })
                 .collect::<Vec<_>>()
@@ -1240,7 +1375,7 @@ pub fn sanitize_presentation(
         if dom.local_name(node) == Some("a") && dom.attr(node, "href").is_some_and(in_app_href) {
             dom.remove_attr(node, "target");
         }
-        if dom.local_name(node) != Some("img") {
+        if dom.local_name(node) != Some("img") || storage_image(&dom, node) {
             continue;
         }
         let alt = dom.attr(node, "alt").unwrap_or("").to_owned();
@@ -1313,6 +1448,15 @@ pub fn plain_text(
     static BLANK_LINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").unwrap());
     Ok(strip(&BLANK_LINES.replace_all(&text, "\n\n")).to_owned())
 }
+/// A storage image as text: its description, or its file name.
+fn storage_image_text(dom: &Dom, node: NodeId) -> String {
+    match dom.attr(node, "alt").filter(|alt| !is_blank(alt)) {
+        Some(alt) => alt.to_owned(),
+        None => storage_path::parse_url(dom.attr(node, "src").unwrap_or(""))
+            .map(|(_, path)| storage_path::file_name(&path).to_owned())
+            .unwrap_or_default(),
+    }
+}
 fn plain_node(dom: &Dom, node: NodeId, icons: &dyn IconResolver) -> String {
     if let Some(text) = dom.text(node) {
         return text.to_owned();
@@ -1325,6 +1469,9 @@ fn plain_node(dom: &Dom, node: NodeId, icons: &dyn IconResolver) -> String {
     // the HTML for the reader who reveals them, and are replaced here so a preview can't leak them.
     if sanitizer::is_spoiler_span(dom, node) {
         return "spoiler".to_owned();
+    }
+    if storage_image(dom, node) {
+        return storage_image_text(dom, node);
     }
     if name == "img" {
         let alt = dom.attr(node, "alt").unwrap_or("");

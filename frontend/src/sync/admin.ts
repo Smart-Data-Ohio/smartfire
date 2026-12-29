@@ -176,6 +176,8 @@ export const admin = {
           description: null,
           agentGuidelines: null,
           vanitySlug: null,
+          storageMaxFileBytes: null,
+          storageQuotaBytes: null,
           ...change,
         }),
       ),

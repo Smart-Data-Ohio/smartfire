@@ -1,5 +1,5 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useId, useRef, useState } from "react";
+import { use, useEffect, useId, useRef, useState } from "react";
 import type { ThreadPermissions } from "../../store/model.ts";
 import { useStore } from "../../store/store.ts";
 import { THREAD_ACCESS_LOST } from "../../store/threads.ts";
@@ -12,7 +12,7 @@ import { Menu, MenuItem, MenuSeparator } from "../../ui/menu.tsx";
 import { TextField } from "../../ui/text-field.tsx";
 import { toast } from "../../ui/toast-store.ts";
 import { Composer } from "../composer/composer.tsx";
-import { PaneFrame, RoomName } from "../panes/pane-frame.tsx";
+import { PaneChromeContext, PaneFrame, RoomName } from "../panes/pane-frame.tsx";
 import { PaneEmpty, PaneError } from "../panes/pane-states.tsx";
 import { PrivateTag, usePrivateThread } from "./private-thread.tsx";
 import {
@@ -644,6 +644,7 @@ export function ThreadPane({
     }
   };
 
+  const { covered = false } = use(PaneChromeContext);
   const rights = accessRights(viewerId, administrator, thread?.creatorId ?? null, access.members);
   // A reply's permalink: the pane opens around it and highlights it.
   const focusMessageId = useSearch({ strict: false }).m ?? null;
@@ -672,7 +673,7 @@ export function ThreadPane({
   // Viewing it reads it: now, and whenever a reply makes it unread while it's on screen. A window
   // left unattended doesn't count as viewing: the reply stays unread until the person is back.
   useEffect(() => {
-    if (status !== "ready" || !unread) {
+    if (status !== "ready" || !unread || covered) {
       return;
     }
 
@@ -691,7 +692,7 @@ export function ThreadPane({
       document.removeEventListener("visibilitychange", markIfVisible);
       stopWatching();
     };
-  }, [status, unread, threadId]);
+  }, [status, unread, covered, threadId]);
 
   if (elsewhere !== null) {
     return null;

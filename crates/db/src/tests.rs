@@ -30,6 +30,7 @@ mod agent_security_lifecycle_cases_test;
 mod agent_slash_command_test;
 mod agent_step_cases_test;
 mod agent_step_test;
+mod agent_storage_test;
 mod agent_streaming_cases_test;
 mod agent_streaming_test;
 mod agent_ui_owner_test;

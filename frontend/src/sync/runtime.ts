@@ -80,6 +80,10 @@ import type { SpinOffCreated } from "../gen/SpinOffCreated.ts";
 import type { SpinOffItem } from "../gen/SpinOffItem.ts";
 import type { SpinOffList } from "../gen/SpinOffList.ts";
 import type { SpinOffShared } from "../gen/SpinOffShared.ts";
+import type { StorageDeleted } from "../gen/StorageDeleted.ts";
+import type { StorageFolder } from "../gen/StorageFolder.ts";
+import type { StoragePreviewResponse } from "../gen/StoragePreviewResponse.ts";
+import type { StorageSaved } from "../gen/StorageSaved.ts";
 import type { SubscribeGithubRepository } from "../gen/SubscribeGithubRepository.ts";
 import type { SudoSubmission } from "../gen/SudoSubmission.ts";
 import type { SummaryAgentList } from "../gen/SummaryAgentList.ts";
@@ -138,6 +142,7 @@ import { reloadForNewSignIn } from "./sign-in-change.ts";
 import { onResync, onSyncEvents } from "./signals.ts";
 import { SyncSocket } from "./socket.ts";
 import * as spinOffActions from "./spin-off-actions.ts";
+import * as storageActions from "./storage-actions.ts";
 import * as summaryActions from "./summary-actions.ts";
 import * as taskActions from "./task-actions.ts";
 import * as threadActions from "./thread-actions.ts";
@@ -839,6 +844,19 @@ const roomDoc = {
   },
 };
 
+/** Each agent's storage folder. */
+const storage = {
+  folder: (agentId: number, prefix: string): Promise<StorageFolder> =>
+    runAction(storageActions.folder(agentId, prefix)),
+  preview: (agentId: number, path: string): Promise<StoragePreviewResponse> =>
+    runAction(storageActions.preview(agentId, path)),
+  upload: (agentId: number, path: string, file: Blob): Promise<StorageSaved> =>
+    runAction(storageActions.upload(agentId, path, file)),
+  /** Deletes a file, or a folder and everything in it. */
+  remove: (agentId: number, path: string): Promise<StorageDeleted> =>
+    runAction(storageActions.remove(agentId, path)),
+};
+
 /** Calls back when a batch says the thread changed, and when the thread's topic starts over. */
 function watchThread(
   threadId: number,
@@ -927,6 +945,7 @@ export const actions = {
   workspaceLayout,
   rooms,
   roomDoc,
+  storage,
   summaries,
   spinOffs,
   announcements,

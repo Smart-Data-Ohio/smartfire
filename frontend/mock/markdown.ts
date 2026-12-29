@@ -1,7 +1,7 @@
 /**
  * The mock's stand-in for the server's Markdown pipeline: paragraphs, line breaks, `- ` lists,
  * fenced code, inline code, **bold**, *em*, links, @mentions (`<@123>`, `@[Exact Name]` and the older
- * `@name`) and `:name:` brand and workspace icons, rendered to the small, already
+ * `@name`), `:name:` brand and workspace icons, and images and links in agent storage, rendered to the small, already
  * sanitized HTML subset the real `bodyHtml` uses. Everything that isn't markup is escaped.
  */
 
@@ -82,6 +82,16 @@ function renderText(text: string, people: readonly Mentionable[]): string {
   );
 
   out = out.replace(/\\([\\`*_[\]()#+\-.!{}])/g, (_match, char: string) => hold(escapeHtml(char)));
+
+  out = out.replace(
+    /(!?)\[([^\]\n]*)\]\((\/api\/v1\/storage\/[1-9][0-9]*\/[^\s?#)]+)\)/g,
+    (_match, image: string, label: string, url: string) =>
+      hold(
+        image === ""
+          ? `<a href="${escapeHtml(url)}">${escapeHtml(label)}</a>`
+          : `<img class="storage-image" src="${escapeHtml(url)}" alt="${escapeHtml(label)}" loading="lazy">`,
+      ),
+  );
 
   out = out.replace(
     /\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g,
