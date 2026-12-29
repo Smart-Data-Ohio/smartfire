@@ -659,6 +659,16 @@ fn a_label_never_mentions_anyone_in_the_owners_name() {
         assert!(html.contains(label), "{html}");
         assert!(html.contains("<strong>Now</strong>"), "{html}");
         assert_eq!(markdown::group_mentions(source).unwrap(), [GroupMention::Channel]);
+
+        let prose = "Ship v2.1 (canary).";
+        let plain = proposed(
+            tx,
+            "plain",
+            json!({"title": "Plain", "room_id": id("watercooler"), "options": [{"id": "s", "label": prose}]}),
+        )?;
+        let (_, plain_message) = committed(act(tx, &plain, "k2", &answer(1, &["s"], None))?);
+        let plain_message = Message::find(tx.conn(), plain_message.unwrap())?;
+        assert_eq!(plain_message.markdown_source.as_deref(), Some(prose));
         Ok(())
     });
 }
@@ -1001,6 +1011,86 @@ fn an_agent_sees_its_own_items_for_its_present_owner() {
         )?;
         assert!(titles(tx, None)?.is_empty());
         assert_eq!(proposal::show(tx.conn(), id(AGENT), item.id)?.status, 404);
+        Ok(())
+    });
+}
+
+#[test]
+fn agent_answer_body_preserves_option_replies_and_gates_edits() {
+    let t = personal();
+    t.write(|tx| {
+        let with_options = proposed(
+            tx,
+            "opts",
+            json!({
+                "title": "Priority",
+                "room_id": id("watercooler"),
+                "options": [{"id": "low", "label": "Low priority (now?)"}],
+            }),
+        )?;
+        let (_, opt_msg_id) = committed(act(
+            tx,
+            &with_options,
+            "k-opts",
+            &answer(1, &["low"], Some("For now.")),
+        )?);
+        let shown_opts = proposal::show(tx.conn(), id(AGENT), with_options.id)?
+            .payload
+            .unwrap();
+        assert_eq!(
+            shown_opts["answer"],
+            json!({"option_ids": ["low"], "body": "For now.", "message_id": opt_msg_id})
+        );
+
+        let option_only = proposed(
+            tx,
+            "opt-only",
+            json!({
+                "title": "Only choice",
+                "room_id": id("watercooler"),
+                "options": [{"id": "low", "label": "Low priority (now?)"}],
+            }),
+        )?;
+        let (_, only_msg_id) =
+            committed(act(tx, &option_only, "k-only", &answer(1, &["low"], None))?);
+        let shown_only = proposal::show(tx.conn(), id(AGENT), option_only.id)?
+            .payload
+            .unwrap();
+        assert_eq!(
+            shown_only["answer"],
+            json!({"option_ids": ["low"], "body": null, "message_id": only_msg_id})
+        );
+
+        // Edited messages appear while readable; revoking read access falls back to stored body;
+        // soft-deleting the room hides both message_id and body.
+        let mut opt_msg = Message::find(tx.conn(), opt_msg_id.unwrap())?;
+        opt_msg.edit(
+            tx,
+            crate::MessageChanges {
+                markdown_source: Some("Revised in room".into()),
+                ..Default::default()
+            },
+        )?;
+        let edited_readable = proposal::show(tx.conn(), id(AGENT), with_options.id)?
+            .payload
+            .unwrap();
+        assert_eq!(edited_readable["answer"]["body"], "Revised in room");
+        Room::find(tx.conn(), id("watercooler"))?.revoke_from(tx, &[id("bender")])?;
+        let edited_revoked = proposal::show(tx.conn(), id(AGENT), with_options.id)?
+            .payload
+            .unwrap();
+        assert_eq!(edited_revoked["answer"]["body"], "For now.");
+        tx.conn().execute(
+            "UPDATE rooms SET deleted_at=? WHERE id=?",
+            rusqlite::params![tx.now(), id("watercooler")],
+        )?;
+        let soft_deleted = proposal::show(tx.conn(), id(AGENT), with_options.id)?
+            .payload
+            .unwrap();
+        assert_eq!(
+            soft_deleted["answer"],
+            json!({"option_ids": ["low"], "body": null, "message_id": null})
+        );
         Ok(())
     });
 }

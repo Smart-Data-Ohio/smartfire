@@ -198,12 +198,12 @@ pub fn put(tx: &mut Tx<'_>, agent_id: i64, key: &str, request: Value) -> Result<
         tx.conn(),
         &format!("{OWN_ITEMS} AND t.owner_id=?2 AND t.stable_key=?3"),
         params![agent_id, owner_id, key],
-        agent_item,
+        TaskItem::from_row,
     )?;
     let content = proposal.fingerprint();
     if let Some(item) = &existing {
         if item.content_fingerprint == content {
-            return Ok(ServiceResult::ok(payload(item), 200));
+            return Ok(ServiceResult::ok(payload(tx.conn(), &agent, item)?, 200));
         }
         if proposal.base_version != Some(item.version) {
             return Ok(conflict(
@@ -255,7 +255,7 @@ pub fn put(tx: &mut Tx<'_>, agent_id: i64, key: &str, request: Value) -> Result<
     }
     publish_change(tx, owner_id);
     let status = if created { 201 } else { 200 };
-    Ok(ServiceResult::ok(payload(&item), status))
+    Ok(ServiceResult::ok(payload(tx.conn(), &agent, &item)?, status))
 }
 
 fn conflict(message: &str, version: Option<i64>) -> ServiceResult {
@@ -449,18 +449,9 @@ fn readable_message(conn: &Connection, agent: &Agent, id: i64) -> Result<Option<
 }
 
 /// A personal agent that changed hands doesn't see what its earlier owner answered.
-const OWN_ITEMS: &str = "SELECT t.*, m.markdown_source AS live_answer_body
+const OWN_ITEMS: &str = "SELECT t.*
   FROM task_items t JOIN agents a ON a.id=t.agent_id
-  LEFT JOIN messages m ON m.id=t.answer_message_id
   WHERE t.agent_id=?1 AND (a.kind!='personal' OR a.owner_id=t.owner_id)";
-
-/// Only the live answer belongs in agent responses, including retries of a PUT.
-fn agent_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskItem> {
-    Ok(TaskItem {
-        answer_body: row.get("live_answer_body")?,
-        ..TaskItem::from_row(row)?
-    })
-}
 
 /// The agent's own items, newest change first.
 pub fn list(conn: &Connection, agent_id: i64, state: Option<&str>) -> Result<ServiceResult> {
@@ -471,15 +462,21 @@ pub fn list(conn: &Connection, agent_id: i64, state: Option<&str>) -> Result<Ser
             None => return Ok(ServiceResult::fail("state must be open or closed", 422)),
         },
     };
+    let Some(agent) = Agent::find(conn, agent_id)? else {
+        return Ok(ServiceResult::ok(json!({ "tasks": [] }), 200));
+    };
     let items = query_all(
         conn,
         &format!(
             "{OWN_ITEMS} AND (?2 IS NULL OR t.state=?2) ORDER BY t.updated_at DESC,t.id DESC LIMIT ?3"
         ),
         params![agent_id, state, LIST_LIMIT],
-        agent_item,
+        TaskItem::from_row,
     )?;
-    let tasks: Vec<_> = items.iter().map(payload).collect();
+    let mut tasks = Vec::with_capacity(items.len());
+    for item in &items {
+        tasks.push(payload(conn, &agent, item)?);
+    }
     Ok(ServiceResult::ok(json!({ "tasks": tasks }), 200))
 }
 
@@ -488,27 +485,66 @@ fn find(conn: &Connection, agent_id: i64, id: i64) -> Result<Option<TaskItem>> {
         conn,
         &format!("{OWN_ITEMS} AND t.id=?2"),
         [agent_id, id],
-        agent_item,
+        TaskItem::from_row,
     )
 }
 
 pub fn show(conn: &Connection, agent_id: i64, id: i64) -> Result<ServiceResult> {
+    let Some(agent) = Agent::find(conn, agent_id)? else {
+        return Ok(ServiceResult::fail("Task not found", 404));
+    };
     Ok(match find(conn, agent_id, id)? {
-        Some(item) => ServiceResult::ok(payload(&item), 200),
+        Some(item) => ServiceResult::ok(payload(conn, &agent, &item)?, 200),
         None => ServiceResult::fail("Task not found", 404),
     })
 }
 
-/// The item as its agent sees it. Whether the person has seen it is theirs to know.
-fn payload(item: &TaskItem) -> Value {
-    let answer = item.answered().then(|| {
-        json!({
+/// Answer metadata as its agent may see it:
+/// - Deleted message or soft-deleted room clears both `message_id` and `body`.
+/// - Unedited answer returns the stored `answer_body` (keeping option labels out of `body`).
+/// - Edited answer reflects `markdown_source` only while the agent can still read the message.
+fn answer_view(conn: &Connection, agent: &Agent, item: &TaskItem) -> Result<Option<Value>> {
+    if !item.answered() {
+        return Ok(None);
+    }
+    let Some(mid) = item.answer_message_id else {
+        return Ok(Some(json!({
             "option_ids": item.answer_option_ids,
-            "body": item.answer_body,
-            "message_id": item.answer_message_id,
-        })
-    });
-    json!({
+            "body": Value::Null,
+            "message_id": Value::Null,
+        })));
+    };
+    let live: Option<(Option<Timestamp>, Option<String>)> = query_one(
+        conn,
+        "SELECT m.edited_at, m.markdown_source FROM messages m
+         JOIN rooms r ON r.id=m.room_id
+         WHERE m.id=?1 AND r.deleted_at IS NULL",
+        [mid],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let Some((edited_at, live_source)) = live else {
+        return Ok(Some(json!({
+            "option_ids": item.answer_option_ids,
+            "body": Value::Null,
+            "message_id": Value::Null,
+        })));
+    };
+    let body = if edited_at.is_some() && readable_message(conn, agent, mid)?.is_some() {
+        live_source
+    } else {
+        item.answer_body.clone()
+    };
+    Ok(Some(json!({
+        "option_ids": item.answer_option_ids,
+        "body": body,
+        "message_id": mid,
+    })))
+}
+
+/// The item as its agent sees it. Whether the person has seen it is theirs to know.
+fn payload(conn: &Connection, agent: &Agent, item: &TaskItem) -> Result<Value> {
+    let answer = answer_view(conn, agent, item)?;
+    Ok(json!({
         "id": item.id,
         "key": item.stable_key,
         "target_user_id": item.owner_id,
@@ -531,5 +567,5 @@ fn payload(item: &TaskItem) -> Value {
         "created_at": json_time(item.created_at),
         "updated_at": json_time(item.updated_at),
         "closed_at": item.closed_at.map(json_time as fn(Timestamp) -> String),
-    })
+    }))
 }

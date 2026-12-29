@@ -635,13 +635,8 @@ impl TaskItem {
             if chosen.len() > 1 {
                 source.push_str("- ");
             }
-            // Escape only the agent's words. Markdown and mentions in the owner's reply still work.
-            for ch in option.label.trim().chars() {
-                if ch.is_ascii_punctuation() {
-                    source.push('\\');
-                }
-                source.push(ch);
-            }
+            // Escape only Markdown, mention and autolink syntax in the agent's option label.
+            escape_option_label(option.label.trim(), &mut source);
         }
         if let Some(body) = body {
             if !source.is_empty() {
@@ -725,6 +720,29 @@ fn next_rank(conn: &Connection, owner_id: i64) -> Result<i64> {
         [owner_id],
         |row| row.get(0),
     )?)
+}
+
+fn escape_option_label(label: &str, out: &mut String) {
+    let mut leading_digits = true;
+    let mut chars = label.chars().enumerate().peekable();
+    while let Some((index, ch)) = chars.next() {
+        let next = chars.peek().map(|(_, c)| *c);
+        let escape = matches!(
+            ch,
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '~' | '!' | '|' | '@' | '&' | ':'
+        ) || (index == 0 && matches!(ch, '#' | '-' | '+' | '='))
+            || (ch == '.'
+                && ((index > 0 && leading_digits)
+                    || next.is_some_and(|c| c.is_ascii_alphabetic())))
+            || (ch == ')' && index > 0 && leading_digits);
+        if escape {
+            out.push('\\');
+        }
+        out.push(ch);
+        if !ch.is_ascii_digit() {
+            leading_digits = false;
+        }
+    }
 }
 
 fn publish_change(tx: &mut Tx<'_>, owner_id: i64) {

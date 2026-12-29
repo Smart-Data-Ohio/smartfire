@@ -126,7 +126,7 @@ export function PagedList({ state, label, errorText, empty, isEmpty, children }:
     edgeFrame.current = requestAnimationFrame(attempt);
   };
 
-  // Home and End from a row (not its hover actions or their menus) reach the list's edges.
+  // Home and End from a row's primary target reach the list's edges.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target;
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
