@@ -123,9 +123,9 @@ async fn each_mode_gates_every_write_surface() {
     assert_eq!(posted.status.as_u16(), 201, "{}", posted.text());
     let bot_note = a
         .db()
-        .read(|conn| {
-            Ok(conn.query_row("SELECT MAX(id) FROM messages", [], |r| r.get::<_, i64>(0))?)
-        })
+        .read(
+            |conn| Ok(conn.query_row("SELECT MAX(id) FROM messages", [], |r| r.get::<_, i64>(0))?),
+        )
         .await
         .unwrap();
 
@@ -321,15 +321,13 @@ async fn an_open_stream_stops_and_an_upload_is_refused_once_the_channel_closes()
     set_mode(&mut david, "agent_only").await;
     let attached = kevin
         .write(
-            Req::new(
-                Method::POST,
-                &format!("/api/v1/rooms/{DESIGNERS}/messages"),
-            )
-            .json_body(&json!({
-                "clientMessageId":client_id(&mut 0),
-                "markdownSource":"",
-                "attachmentSignedId":upload["signedId"],
-            })),
+            Req::new(Method::POST, &format!("/api/v1/rooms/{DESIGNERS}/messages")).json_body(
+                &json!({
+                    "clientMessageId":client_id(&mut 0),
+                    "markdownSource":"",
+                    "attachmentSignedId":upload["signedId"],
+                }),
+            ),
         )
         .await;
     allowed(&attached, false, "upload");
@@ -346,8 +344,11 @@ async fn a_direct_message_takes_no_posting_mode() {
     let mut david = a.sign_in(DAVID).await;
     let reply = david
         .write(
-            Req::new(Method::PATCH, &format!("/api/v1/rooms/{DIRECT_DAVID_JASON}"))
-                .json_body(&json!({"type":"closed","postingMode":"admin_only"})),
+            Req::new(
+                Method::PATCH,
+                &format!("/api/v1/rooms/{DIRECT_DAVID_JASON}"),
+            )
+            .json_body(&json!({"type":"closed","postingMode":"admin_only"})),
         )
         .await;
     assert_eq!(reply.status.as_u16(), 422, "{}", reply.text());

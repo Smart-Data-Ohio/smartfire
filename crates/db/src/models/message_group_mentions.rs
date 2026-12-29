@@ -4,13 +4,11 @@ use std::collections::{BTreeSet, HashSet};
 use campfire_richtext::markdown::{GroupMention, group_mentions};
 use rusqlite::{Connection, params};
 
-use super::{
-    agent::Agent, agent_access, direct_room_agent, workspace_presence_lease::Presence,
-};
+use super::{agent::Agent, agent_access, direct_room_agent, workspace_presence_lease::Presence};
 use crate::sql::CachedStatements;
 use crate::{
-    ChannelThread, Involvement, Membership, Message, Result, Room, ThreadInvolvement, Timestamp, Tx, User,
-    UserStatusSettings, WorkspacePresenceLease,
+    ChannelThread, Involvement, Membership, Message, Result, Room, ThreadInvolvement, Timestamp,
+    Tx, User, UserStatusSettings, WorkspacePresenceLease,
 };
 
 pub const CONFIRMATION_THRESHOLD: usize = 6;

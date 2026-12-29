@@ -510,9 +510,7 @@ fn post_as(t: &TestDb, author: &str, source: &str) -> Message {
 #[test]
 fn agent_group_words_reach_member_agents_and_keep_the_owner_at_posting_time() {
     let t = setup();
-    t.write(|tx| {
-        crate::Room::find(tx.conn(), id("designers"))?.grant_to(tx, &[id("bender")])
-    });
+    t.write(|tx| crate::Room::find(tx.conn(), id("designers"))?.grant_to(tx, &[id("bender")]));
     let row = |kind: &str, user: &str| (kind.to_owned(), id(user));
 
     let mine = post_as(&t, "david", "@myagents");

@@ -224,6 +224,7 @@ fn huddle_snapshot(conn: &crate::Connection, selectors: &Value) -> crate::Result
                                 | "voice_user_limit"
                                 | "workspace_category_id"
                                 | "workspace_position"
+                                | "posting_mode"
                         )
                     {
                         continue;

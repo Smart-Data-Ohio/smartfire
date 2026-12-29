@@ -446,7 +446,8 @@ async fn delete_dm_agent(c: &mut Ctx) -> Result {
             if !room.direct() || room.deleted() {
                 return Err(campfire_db::Error::RecordNotFound("Room"));
             }
-            let member = Membership::find_by_room_and_user(tx.conn(), room_id, viewer_id)?.is_some();
+            let member =
+                Membership::find_by_room_and_user(tx.conn(), room_id, viewer_id)?.is_some();
             let result = direct_room_agent::remove(tx, &room, agent_id, &viewer)?;
             Ok((member, result))
         })
@@ -467,7 +468,10 @@ fn refused_agent(c: &mut Ctx, refusal: direct_room_agent::Refusal) -> Error {
     match refusal {
         Refusal::NotAPair => fail(
             c,
-            validation("agentId", "can only join a direct message between two people"),
+            validation(
+                "agentId",
+                "can only join a direct message between two people",
+            ),
         ),
         Refusal::NotAllowed => fail(
             c,

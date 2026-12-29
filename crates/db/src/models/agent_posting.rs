@@ -314,12 +314,12 @@ pub(super) fn posting_mode_refusal(
     let Some(room) = crate::Room::find_by_id(conn, room_id)? else {
         return Ok(None);
     };
-    let user_id = conn.query_row_cached("SELECT user_id FROM agents WHERE id=?", [agent_id], |r| {
-        r.get(0)
-    })?;
-    Ok((!room.allows_poster(conn, user_id)?).then(|| {
-        super::agent_service::ServiceResult::fail(room.posting_mode.refusal(), 403)
-    }))
+    let user_id =
+        conn.query_row_cached("SELECT user_id FROM agents WHERE id=?", [agent_id], |r| {
+            r.get(0)
+        })?;
+    Ok((!room.allows_poster(conn, user_id)?)
+        .then(|| super::agent_service::ServiceResult::fail(room.posting_mode.refusal(), 403)))
 }
 
 enum PostCheck {

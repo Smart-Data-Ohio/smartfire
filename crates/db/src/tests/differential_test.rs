@@ -183,6 +183,7 @@ fn normalized_dump(conn: &Connection, table: &str, order: &str) -> Vec<String> {
                         | "voice_user_limit"
                         | "workspace_category_id"
                         | "workspace_position"
+                        | "posting_mode"
                 )
             {
                 continue;

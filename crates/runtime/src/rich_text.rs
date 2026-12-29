@@ -58,10 +58,9 @@ impl RoomMentions<'_> {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for id in campfire_db::models::direct_room_agent::mentionable_user_ids(
-            self.conn,
-            self.room_id,
-        )? {
+        for id in
+            campfire_db::models::direct_room_agent::mentionable_user_ids(self.conn, self.room_id)?
+        {
             let name = self.conn.query_row(
                 "SELECT COALESCE(nickname,name) FROM users WHERE id=?",
                 [id],

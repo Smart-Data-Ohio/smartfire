@@ -497,10 +497,7 @@ pub fn enqueue_for_message(tx: &mut Tx<'_>, message: &Message) -> Result<()> {
 }
 /// Who a message in a 1:1 between two people wakes. An agent taking part hears it when the
 /// message mentions it, replies to one of its messages, or lands in a thread it is already in.
-fn participant_recipients(
-    tx: &Tx<'_>,
-    message: &Message,
-) -> Result<Vec<(i64, &'static str)>> {
+fn participant_recipients(tx: &Tx<'_>, message: &Message) -> Result<Vec<(i64, &'static str)>> {
     let agents = super::direct_room_agent::participants(tx.conn(), message.room_id)?;
     if agents.is_empty() {
         return Ok(Vec::new());

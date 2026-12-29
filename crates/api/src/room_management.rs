@@ -741,7 +741,10 @@ async fn update_room(c: &mut Ctx) -> Result {
     let (_, room) = set_room(c).await?;
     if room.direct() {
         let input: api::UpdateRoom = body(c).await?;
-        if input.posting_mode().is_some_and(|mode| mode != api::PostingMode::Normal) {
+        if input
+            .posting_mode()
+            .is_some_and(|mode| mode != api::PostingMode::Normal)
+        {
             return Err(fail(
                 c,
                 validation("postingMode", "can't be set on a direct message"),

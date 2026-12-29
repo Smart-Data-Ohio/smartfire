@@ -193,9 +193,7 @@ fn join(tx: &mut Tx<'_>, room_id: i64, agent_id: i64, actor_id: i64) -> Result<(
 }
 
 fn changed(tx: &mut Tx<'_>, room_id: i64) {
-    tx.emit_after_commit(crate::Event::broadcast(&Broadcast::RoomManaged {
-        room_id,
-    }));
+    tx.emit_after_commit(crate::Event::broadcast(&Broadcast::RoomManaged { room_id }));
 }
 
 /// Takes an agent out of the 1:1, ending its access to it at once. Either person, the agent's

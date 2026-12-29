@@ -1315,8 +1315,8 @@ impl Message {
         } else {
             super::message_group_mentions::Author::Person.kinds()
         };
-        let body =
-            body.map(|body| campfire_richtext::markdown::literal_group_mentions_except(&body, kept));
+        let body = body
+            .map(|body| campfire_richtext::markdown::literal_group_mentions_except(&body, kept));
         let body = body
             .as_deref()
             .map(|body| {
