@@ -14,7 +14,7 @@ use crate::concerns::{CurrentAgent, agent_api};
 static METADATA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("mcp_metadata.json")).expect("vendored MCP metadata")
 });
-pub const PERSONAL_TOOLS: [&str; 21] = [
+pub const PERSONAL_TOOLS: [&str; 24] = [
     "get_guide",
     "list_rooms",
     "read_messages",
@@ -36,6 +36,9 @@ pub const PERSONAL_TOOLS: [&str; 21] = [
     "update_step",
     "put_task",
     "list_tasks",
+    "read_channel_doc",
+    "update_channel_doc",
+    "list_channel_doc_versions",
 ];
 pub const PERSONAL_DENIED_TOOLS: [&str; 13] = [
     "request_approval",
@@ -476,14 +479,18 @@ async fn call_tool(c: &mut Ctx, id: Value, params: &Value, agent_id: i64, modern
             } else {
                 let error = result.error.unwrap_or_default();
                 let mut structured = json!({"error":error,"status":status_name(result.status)});
+                let mut text = error.clone();
                 if let Some(payload) = result.payload {
-                    for key in ["cap", "limit", "retry_after"] {
+                    for key in ["cap", "limit", "retry_after", "message", "doc"] {
                         if let Some(value) = payload.get(key) {
                             structured[key] = value.clone();
                         }
                     }
+                    if let Some(message) = payload.get("message").and_then(Value::as_str) {
+                        text = format!("{error}: {message}");
+                    }
                 }
-                json!({"content":[{"type":"text","text":error}],"structuredContent":structured,"isError":true})
+                json!({"content":[{"type":"text","text":text}],"structuredContent":structured,"isError":true})
             };
             Ok(rpc_result(c, id, modern_result(body, modern)))
         }
@@ -641,6 +648,40 @@ async fn execute(
         "list_tasks" => {
             let state = text(args.get("state"));
             Ok(super::tasks::list_operation(c, agent_id, state).await?)
+        }
+        "read_channel_doc" => {
+            let room_id = ruby_i64(required(&args, "room_id")?);
+            Ok(super::docs::show_operation(c, agent_id, room_id).await?)
+        }
+        "update_channel_doc" => {
+            let room_id = ruby_i64(required(&args, "room_id")?);
+            if args.get("body").is_none() {
+                return Err(ToolError::Invalid("Missing required argument: body".into()));
+            }
+            if args.get("base_version").is_none() {
+                return Err(ToolError::Invalid(
+                    "Missing required argument: base_version".into(),
+                ));
+            }
+            Ok(super::docs::update_operation(
+                c,
+                agent_id,
+                room_id,
+                args.get("body").cloned(),
+                args.get("base_version").cloned(),
+            )
+            .await?)
+        }
+        "list_channel_doc_versions" => {
+            let room_id = ruby_i64(required(&args, "room_id")?);
+            Ok(super::docs::versions_operation(
+                c,
+                agent_id,
+                room_id,
+                args.get("before_version").cloned(),
+                args.get("limit").cloned(),
+            )
+            .await?)
         }
         "register_slash_command" | "unregister_slash_command" => {
             let room = ruby_i64(required(&args, "room_id")?);

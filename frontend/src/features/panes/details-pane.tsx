@@ -278,6 +278,7 @@ export function DetailsPane({ roomId }: { readonly roomId: number }) {
             onClick={() => push("pins")}
           />
           <PaneRow icon="file" label="Files" onClick={() => push("files")} />
+          <PaneRow icon="file-text" label="Doc" onClick={() => push("doc")} />
           <li>
             <Link to="/r/$roomId/events" params={{ roomId }} className="details-row">
               <RowContent icon="calendar" label="Events" />

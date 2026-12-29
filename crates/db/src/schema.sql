@@ -1300,3 +1300,20 @@ CREATE TABLE task_notices (
 CREATE INDEX index_task_notices_on_agent ON task_notices (agent_id);
 CREATE UNIQUE INDEX index_task_notices_pending ON task_notices (owner_id, agent_id)
   WHERE delivered_at IS NULL;
+CREATE TABLE room_docs (
+  room_id INTEGER PRIMARY KEY NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  body TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 0,
+  updated_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE room_doc_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+  room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (room_id, version)
+);

@@ -113,6 +113,15 @@ pub trait SyncRenderer: Send + Sync + 'static {
         conn: &Connection,
         messages: &[Message],
     ) -> campfire_db::Result<Vec<MessageCards>>;
+    /// The room's shared channel doc as `room_doc.updated` carries it; `Ok(None)` when absent or
+    /// soft-deleted.
+    fn room_doc(
+        &self,
+        _conn: &Connection,
+        _room_id: i64,
+    ) -> campfire_db::Result<Option<campfire_api_types::RoomDocUpdated>> {
+        Ok(None)
+    }
     /// Runs `job` soon with a reader connection, off the caller's thread: for broadcast points
     /// that have no connection at hand (taking a second reader there could wait on the pool).
     fn defer(&self, job: Box<dyn FnOnce(&Connection) + Send>);
@@ -977,6 +986,39 @@ pub fn events_changed(server: &Cable, change: campfire_db::models::calendar_even
             room_id: change.room_id,
         }),
     );
+}
+
+/// `room_doc.updated` on the room's topic, rendered afresh after commit under the room's
+/// publication lock so rapid saves cannot publish out of version order.
+pub fn room_doc_later(server: &Cable, slot: &RendererSlot, room_id: i64) {
+    let Some(renderer) = slot.get(server) else {
+        return;
+    };
+    let (server, slot) = (server.downgrade(), slot.clone());
+    renderer.defer_unread(Box::new(move |reader| {
+        let Some(server) = server.upgrade() else {
+            return;
+        };
+        let Some(renderer) = slot.get(&server) else {
+            return;
+        };
+        let lock = slot.room_lock(room_id);
+        let _guard = hold(&lock);
+        let mut fetched = None;
+        reader.read(&mut |conn| {
+            fetched = Some(renderer.room_doc(conn, room_id));
+        });
+        match fetched {
+            Some(Ok(Some(updated))) => send(
+                &server,
+                Audience::Topic(room_topic(room_id)),
+                &SyncPayload::RoomDocUpdated(updated),
+                |publication| publication,
+            ),
+            Some(Ok(None)) | None => {}
+            Some(Err(error)) => tracing::warn!(%error, room_id, "sync: room doc not read"),
+        }
+    }));
 }
 
 /// `tasks.changed` on the owner's `user` topic. It says only that something changed, so it needs

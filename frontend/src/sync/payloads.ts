@@ -4,6 +4,7 @@
  * reads. A payload that fails is dropped on its own, so one malformed event can't throw inside a
  * reducer and take the rest of its batch with it.
  */
+import { isRoomDocAuthor } from "../api/errors.ts";
 import {
   arrayOf,
   byKind,
@@ -76,6 +77,7 @@ import type { Reaction } from "../gen/Reaction.ts";
 import type { Room } from "../gen/Room.ts";
 import type { RoomCategory } from "../gen/RoomCategory.ts";
 import type { RoomCategoryRemoved } from "../gen/RoomCategoryRemoved.ts";
+import type { RoomDocUpdated } from "../gen/RoomDocUpdated.ts";
 import type { RoomFilesChanged } from "../gen/RoomFilesChanged.ts";
 import type { RoomRead } from "../gen/RoomRead.ts";
 import type { RoomUnread } from "../gen/RoomUnread.ts";
@@ -856,6 +858,14 @@ export const payloads = {
     statusText: nullableString,
   }),
   "room.files.changed": fieldsOf<RoomFilesChanged>({ roomId: isInt, threadId: isInt }),
+  "room_doc.updated": fieldsOf<RoomDocUpdated>({
+    roomId: isInt,
+    version: isInt,
+    body: isString,
+    bodyHtml: isString,
+    updatedBy: nullOr(isRoomDocAuthor),
+    updatedAt: nullableString,
+  }),
   "room.read": fieldsOf<RoomRead>(roomOnly),
   "room.unread": fieldsOf<RoomUnread>({
     roomId: isInt,

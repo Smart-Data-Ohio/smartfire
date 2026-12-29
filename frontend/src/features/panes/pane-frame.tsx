@@ -5,6 +5,17 @@ import { IconButton } from "../../ui/icon-button.tsx";
 import { Icon } from "../../ui/icons/icon.tsx";
 import { PageHeader } from "../../ui/page-header.tsx";
 
+/**
+ * How an active pane handles an unhandled `Escape` delegated from `RightPane`:
+ * - `ignore`: leave the event alone (don't `preventDefault` or close the pane).
+ * - `block`: keep the pane open and consume `Escape` (e.g. an unsaved draft).
+ * - `handled`: the pane stepped back internally and consumed `Escape`.
+ * - `pass`: let `RightPane` close the pane normally.
+ */
+export type PaneEscapeResult = "ignore" | "block" | "handled" | "pass";
+
+export type PaneEscapeHandler = (event: KeyboardEvent) => PaneEscapeResult;
+
 /** What the right pane's frame needs from the container: how to go back and how to close. */
 export interface PaneChrome {
   /** Uncovers what's under this pane (a side pane under a thread, or the conversation on phones). */
@@ -14,6 +25,8 @@ export interface PaneChrome {
   readonly phone: boolean;
   /** The heading's id, for the pane's accessible name. */
   readonly headingId: string;
+  /** Lets a pane intercept `RightPane`'s unhandled `Escape` before closing. */
+  readonly registerEscape?: (handler: PaneEscapeHandler) => () => void;
 }
 
 export const PaneChromeContext = createContext<PaneChrome>({

@@ -54,6 +54,8 @@ endpoints, per credential per minute:
 | `add_step`, `update_step` | agent steps | 60 |
 | `put_task` | Task writes | 60 |
 | `list_tasks` | Task reads | 120 |
+| `read_channel_doc`, `list_channel_doc_versions` | Channel doc reads | 120 |
+| `update_channel_doc` | Channel doc writes | 60 |
 | `set_presence` | working presence | none (like `PATCH /agents/me`) |
 
 The remaining tools have no throttle, like their REST counterparts.
@@ -228,6 +230,8 @@ curl https://smartfire.example.com/agents/mcp \
 | `add_step`, `update_step` | `post_messages` on the agent's own message | `POST /agents/steps`, `PATCH /agents/steps/:id` |
 | `put_task` | the owner for personal agents; `read_messages` + `post_messages` in the room, an open DM, or `dm_anyone` for workspace agents | `PUT /agents/tasks/by-key/:key` |
 | `list_tasks` | the agent itself | `GET /agents/tasks` |
+| `read_channel_doc`, `list_channel_doc_versions` | `read_messages` in the room | `GET /rooms/:room_id/agents/doc`, `GET /rooms/:room_id/agents/doc/versions` |
+| `update_channel_doc` | `post_messages` in the room | `PUT /rooms/:room_id/agents/doc` |
 
 `get_guide` returns the [agent guide](agents.md#agent-guide) with the workspace's guidelines.
 `initialize` and `server/discover` include the same guidelines in `instructions`, except for a
@@ -245,6 +249,13 @@ changes nothing, and a changed one needs `base_version`. A missing or old
 `base_version` answers `isError` with `conflict` and names the current version.
 `list_tasks` returns each item's version, state, and answer. See
 [Tasks](agents.md#tasks).
+
+`read_channel_doc`, `update_channel_doc`, and `list_channel_doc_versions` read
+and update a room's shared Markdown doc. `update_channel_doc` requires `room_id`,
+`body`, and `base_version`. A stale `base_version` returns `isError: true` with
+`structuredContent.error` set to `doc_conflict` and `structuredContent.doc` set
+to the latest doc, unless the body is unchanged (an identical normalized body
+with `base_version <= current.version` is a no-op). See [Channel doc](agents.md#channel-doc).
 
 `tools/list` returns the everyday-chat tools for personal agents. It excludes
 approvals, Fizzy actions, and slash-command registration.

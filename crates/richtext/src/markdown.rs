@@ -235,7 +235,18 @@ pub fn render(
     mentions: &dyn MentionResolver,
     icons: &dyn IconResolver,
 ) -> Result<String, Error> {
-    if source.chars().count() > SOURCE_LIMIT {
+    render_with_limit(source, SOURCE_LIMIT, mentions, icons)
+}
+
+/// Renders Markdown with a caller-chosen character limit (for example, shared channel docs up to
+/// 64 KiB).
+pub fn render_with_limit(
+    source: &str,
+    char_limit: usize,
+    mentions: &dyn MentionResolver,
+    icons: &dyn IconResolver,
+) -> Result<String, Error> {
+    if source.chars().count() > char_limit {
         return Err(Error::SourceTooLong);
     }
     let (protected, tokens, pattern) = protect_mentions(source);

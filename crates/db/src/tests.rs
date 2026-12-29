@@ -99,6 +99,7 @@ mod rich_text_failure_test;
 mod room_category_test;
 mod room_creation_key_test;
 mod room_delete_test;
+mod room_doc_test;
 mod room_test;
 mod round2_test;
 mod save_touches_test;

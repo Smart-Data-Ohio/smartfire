@@ -99,6 +99,14 @@ export function PaneButtons({ roomId }: { readonly roomId: number }) {
         aria-pressed={isPaneShowing(view, "files")}
         onClick={() => toggle("files")}
       />
+      <IconButton
+        icon="file-text"
+        label="Doc"
+        tooltipPlacement="bottom"
+        className="pane-button"
+        aria-pressed={isPaneShowing(view, "doc")}
+        onClick={() => toggle("doc")}
+      />
       {hasAgents(detail.dmAgents) ? (
         <IconButton
           icon="bot"
@@ -169,6 +177,9 @@ export function PaneMenuItems({ roomId }: { readonly roomId: number }) {
       </MenuItem>
       <MenuItem icon="file" onSelect={() => toggle("files")}>
         Files
+      </MenuItem>
+      <MenuItem icon="file-text" onSelect={() => toggle("doc")}>
+        Doc
       </MenuItem>
     </>
   );

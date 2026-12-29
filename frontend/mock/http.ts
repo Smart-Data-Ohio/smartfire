@@ -3,6 +3,7 @@
  * the S1 routes in server.ts and the S2 modules under s2/.
  */
 import type { ApiError } from "../src/gen/ApiError.ts";
+import type { RoomDoc } from "../src/gen/RoomDoc.ts";
 import type { Json } from "./json.ts";
 
 /** Request headers, names in any case. */
@@ -64,6 +65,7 @@ export class HttpError extends Error {
 /** The `ApiError` variants that carry only a message. */
 type PlainErrorTag = Exclude<
   ApiError["_tag"],
+  | "DocConflict"
   | "StickerLimitReached"
   | "Validation"
   | "RateLimited"
@@ -90,6 +92,12 @@ export const forbidden = (message = "You aren't allowed to do that") =>
 
 /** 409 `Conflict`. */
 export const conflict = (message: string) => plainError(409, "Conflict", message);
+
+const DOC_CONFLICT: ApiError["_tag"] = "DocConflict";
+
+/** 409 `DocConflict` carrying the authoritative latest channel doc. */
+export const docConflict = (message: string, doc: RoomDoc) =>
+  new HttpError(409, { _tag: DOC_CONFLICT, message, doc });
 
 const STICKER_LIMIT: ApiError["_tag"] = "StickerLimitReached";
 

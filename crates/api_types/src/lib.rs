@@ -61,6 +61,8 @@ mod public_pages;
 mod reaction;
 mod read;
 mod room;
+mod room_doc;
+pub use room_doc::*;
 mod room_integrations;
 mod room_management;
 mod templates;

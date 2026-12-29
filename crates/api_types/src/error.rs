@@ -39,6 +39,11 @@ pub enum ApiError {
     NotFound { message: String },
     /// 409: the record changed underneath the request.
     Conflict { message: String },
+    /// 409: the channel doc changed underneath the request; carries the latest doc.
+    DocConflict {
+        message: String,
+        doc: Box<crate::RoomDoc>,
+    },
     /// 409: this huddle has no slots for another user.
     HuddleRoomFull { message: String },
     /// 409: this stage has no audience slot for another listener.
@@ -105,6 +110,7 @@ impl ApiError {
             },
             ApiError::NotFound { .. } => 404,
             ApiError::Conflict { .. }
+            | ApiError::DocConflict { .. }
             | ApiError::HuddleRoomFull { .. }
             | ApiError::StageAudienceFull { .. }
             | ApiError::FizzyThreadLocked { .. } => 409,

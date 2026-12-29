@@ -84,6 +84,7 @@ import { createOAuth } from "./s2/oauth.ts";
 import { createPanes } from "./s2/panes.ts";
 import { createPeople } from "./s2/people.ts";
 import { clientMessageIdOf, draftFiles, driveCards, parseMessage } from "./s2/posting.ts";
+import { createRoomDocs } from "./s2/room-doc.ts";
 import { MESSAGE_IDS, SCHEDULED_IDS, THREAD_IDS } from "./s2/seed.ts";
 import { createSettings } from "./s2/settings.ts";
 import { createSignIn } from "./s2/sign-in.ts";
@@ -1455,6 +1456,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
   );
 
   const events = createEvents(ctx);
+  const roomDocs = createRoomDocs(ctx);
   const cards = createCards(ctx, uploads, events);
   const fizzy = createFizzy(ctx, threads);
 
@@ -1489,6 +1491,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     ...composer.routes,
     ...createDirects(ctx).routes,
     ...createPanes(ctx).routes,
+    ...roomDocs.routes,
     ...activity.routes,
     ...saved.routes,
     ...settings.routes,
@@ -1986,6 +1989,16 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
           json: tasks.propose(text("title"), stringArrayField(body, "options") ?? []),
         };
 
+      case "room-doc":
+        return {
+          status: 200,
+          json: roomDocs.writeAs(
+            intField(body, "roomId") ?? ROOM_IDS.general,
+            intField(body, "userId") ?? USER_IDS.priya,
+            stringField(body, "body") ?? "",
+          ),
+        };
+
       case "drive-picker-files":
         return { status: 200, json: pickerFiles() };
       case "fizzy":
@@ -2139,6 +2152,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       for (const run of waitingJoins) run();
 
       uploads.reset();
+      roomDocs.reset();
       admin.lapseSudo(false);
       composer.stop();
       saved.stop();

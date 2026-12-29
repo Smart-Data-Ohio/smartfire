@@ -53,6 +53,7 @@ export function paneRoute(
     case "pins":
       return "/r/$roomId/pins";
     case "members":
+    case "doc":
     case "stage":
     case "details":
       return null;
@@ -96,6 +97,7 @@ export const PANE_TITLES = {
   pins: "Pinned messages",
   files: "Files",
   threads: "Threads",
+  doc: "Doc",
   stage: "Stage",
   details: "Details",
 } as const satisfies Record<PaneKind, string>;

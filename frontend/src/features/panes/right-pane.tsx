@@ -2,6 +2,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   Suspense,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -14,7 +15,12 @@ import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
 import { loadForUpdate } from "../../service-worker/update-required.ts";
 import { useStore } from "../../store/store.ts";
 import { usePendingVisible } from "../shell/route-pending.tsx";
-import { type PaneChrome, PaneChromeContext, PaneFrame } from "./pane-frame.tsx";
+import {
+  type PaneChrome,
+  PaneChromeContext,
+  type PaneEscapeHandler,
+  PaneFrame,
+} from "./pane-frame.tsx";
 import { PANE_TITLES, type RightPaneView, viewKey } from "./pane-selection.ts";
 import { PaneListSkeleton } from "./pane-states.tsx";
 import { useOpenPane, useOpenPaneFrom } from "./pane-store.ts";
@@ -89,6 +95,31 @@ function escapeIsTaken(event: KeyboardEvent): boolean {
   );
 }
 
+/** Runs `RightPane`'s `Escape` dispatch so tests exercise the exact production gate. */
+export function dispatchPaneEscape(
+  event: KeyboardEvent,
+  guard: PaneEscapeHandler | null,
+  closeTop: () => void,
+): void {
+  if (event.key !== "Escape" || escapeIsTaken(event)) {
+    return;
+  }
+
+  const outcome = guard?.(event) ?? "pass";
+
+  if (outcome === "ignore") {
+    return;
+  }
+
+  event.preventDefault();
+
+  if (outcome === "block" || outcome === "handled") {
+    return;
+  }
+
+  closeTop();
+}
+
 // The panes load on demand: the first open fetches its chunk, and an idle moment after the right
 // pane first mounts fetches the rest.
 const loadThreadPane = () => loadForUpdate(() => import("../threads/thread-pane.tsx"));
@@ -102,6 +133,8 @@ const loadMembersPane = () => loadForUpdate(() => import("./members-pane.tsx"));
 const loadPinsPane = () => loadForUpdate(() => import("./pins-pane.tsx"));
 
 const loadFilesPane = () => loadForUpdate(() => import("./files-pane.tsx"));
+
+const loadDocPane = () => loadForUpdate(() => import("./doc-pane.tsx"));
 
 const loadStagePane = () => loadForUpdate(() => import("../huddle/stage-pane.tsx"));
 
@@ -143,6 +176,12 @@ const FilesPane = lazy(async () => {
   return { default: module.FilesPane };
 });
 
+const DocPane = lazy(async () => {
+  const module = await loadDocPane();
+
+  return { default: module.DocPane };
+});
+
 const StagePane = lazy(async () => {
   const module = await loadStagePane();
 
@@ -173,6 +212,7 @@ function preloadPanes(): void {
       loadMembersPane,
       loadPinsPane,
       loadFilesPane,
+      loadDocPane,
       loadStagePane,
       loadDetailsPane,
     ]) {
@@ -221,6 +261,8 @@ function PaneBody({ roomId, view }: { readonly roomId: number; readonly view: Ri
           return <FilesPane roomId={roomId} />;
         case "threads":
           return <ThreadsPane roomId={roomId} />;
+        case "doc":
+          return <DocPane roomId={roomId} />;
         case "stage":
           return <StagePane roomId={roomId} />;
         case "details":
@@ -338,6 +380,17 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
   useEffect(preloadPanes, []);
 
   const { closeTop } = navigation;
+  const escapeGuardRef = useRef<PaneEscapeHandler | null>(null);
+
+  const registerEscape = useCallback((handler: PaneEscapeHandler) => {
+    escapeGuardRef.current = handler;
+
+    return () => {
+      if (escapeGuardRef.current === handler) {
+        escapeGuardRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) {
@@ -345,12 +398,7 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || escapeIsTaken(event)) {
-        return;
-      }
-
-      event.preventDefault();
-      closeTop();
+      dispatchPaneEscape(event, escapeGuardRef.current, closeTop);
     };
 
     window.addEventListener("keydown", onKeyDown);
@@ -378,6 +426,7 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
     onClose: navigation.closeAll,
     phone,
     headingId,
+    registerEscape,
   };
 
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {

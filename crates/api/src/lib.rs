@@ -49,6 +49,7 @@ pub mod oauth;
 pub mod organize;
 pub mod people;
 pub mod public_pages;
+pub mod room_doc;
 pub mod room_integrations;
 pub mod room_management;
 pub mod search;
@@ -99,6 +100,7 @@ pub fn routes(app: &AppState) -> Router<Kit> {
     Router::new()
         .merge(oauth::routes(app.config.oauth_issuer().is_some()))
         .merge(tasks::routes())
+        .merge(room_doc::routes())
         .route(
             "/api/v1/public_pages/{page}",
             get(action(public_pages::show_json)),

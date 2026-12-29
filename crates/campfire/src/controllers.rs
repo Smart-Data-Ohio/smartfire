@@ -129,6 +129,8 @@ mod personal_agent_tests;
 #[cfg(test)]
 mod posting_mode_tests;
 #[cfg(test)]
+mod room_doc_tests;
+#[cfg(test)]
 mod writer_use_tests;
 
 /// Anything that can serve a route: every `async fn(&mut Ctx) -> Result` qualifies.
@@ -399,6 +401,9 @@ fn handler(endpoint: &str) -> Arc<dyn Action> {
         "agents/pins#destroy" => arc(agents::pending::pins_destroy),
         "agents/polls#create" => arc(agents::pending::polls_create),
         "agents/polls#show" => arc(agents::pending::polls_show),
+        "agents/docs#show" => arc(agents::docs::show),
+        "agents/docs#update" => arc(agents::docs::update),
+        "agents/docs#versions" => arc(agents::docs::versions),
         "agents/fizzy/boards#index" => arc(agents::integrations::fizzy_boards),
         "agents/fizzy/boards#show" => arc(agents::integrations::fizzy_board),
         "agents/fizzy/cards#search" => arc(agents::integrations::fizzy_search),

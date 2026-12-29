@@ -1,6 +1,8 @@
 import { Data, Match } from "effect";
 import type { ApiError as WireApiError } from "../gen/ApiError.ts";
 import type { ApiErrorResponse as WireApiErrorResponse } from "../gen/ApiErrorResponse.ts";
+import type { RoomDoc } from "../gen/RoomDoc.ts";
+import type { RoomDocAuthor } from "../gen/RoomDocAuthor.ts";
 import type { SudoRetry } from "../gen/SudoRetry.ts";
 import type { SudoState } from "../gen/SudoState.ts";
 import type { ThreadAccessRefusal } from "../gen/ThreadAccessRefusal.ts";
@@ -8,6 +10,7 @@ import type { TwoFactorRequirement } from "../gen/TwoFactorRequirement.ts";
 import {
   arrayOf,
   type Guard,
+  isBoolean,
   isInt,
   isString,
   literal,
@@ -44,6 +47,12 @@ export class NotFound extends Data.TaggedError("NotFound")<{ readonly message: s
 
 /** 409: the record changed underneath the request. */
 export class Conflict extends Data.TaggedError("Conflict")<{ readonly message: string }> {}
+
+/** 409: the channel doc changed underneath the request; carries the latest doc. */
+export class DocConflict extends Data.TaggedError("DocConflict")<{
+  readonly message: string;
+  readonly doc: RoomDoc;
+}> {}
 
 export class HuddleRoomFull extends Data.TaggedError("HuddleRoomFull")<{
   readonly message: string;
@@ -116,6 +125,7 @@ export type ApiError =
   | TwoFactorRequired
   | NotFound
   | Conflict
+  | DocConflict
   | HuddleRoomFull
   | StageAudienceFull
   | StickerLimitReached
@@ -145,6 +155,25 @@ export const isSudoState: Guard<SudoState> = struct({
 const isTwoFactorRequirement: Guard<TwoFactorRequirement> = struct({
   kind: literal(["setup", "challenge"]),
   location: isString,
+});
+
+export const isRoomDocAuthor: Guard<RoomDocAuthor> = struct({
+  id: isInt,
+  name: isString,
+  avatarUrl: isString,
+  role: literal(["member", "administrator", "bot"]),
+  bot: isBoolean,
+});
+
+const isRoomDoc: Guard<RoomDoc> = struct({
+  roomId: isInt,
+  body: isString,
+  bodyHtml: isString,
+  version: isInt,
+  updatedBy: nullOr(isRoomDocAuthor),
+  updatedAt: nullOr(isString),
+  canEdit: isBoolean,
+  maxBytes: isInt,
 });
 
 const messageOnly = struct({
@@ -187,6 +216,7 @@ const isWireApiError: Guard<WireApiError> = union(
     requirement: isTwoFactorRequirement,
   }),
   struct({ _tag: literal(["StickerLimitReached"]), message: isString, capacity: isInt }),
+  struct({ _tag: literal(["DocConflict"]), message: isString, doc: isRoomDoc }),
   struct({ _tag: literal(["Validation"]), message: isString, fields: recordOf(arrayOf(isString)) }),
   struct({ _tag: literal(["RateLimited"]), message: isString, retryAfter: isInt }),
   struct({
@@ -211,6 +241,7 @@ export const toApiError = (error: WireApiError): ApiError =>
       TwoFactorRequired: (wire) => new TwoFactorRequired(wire),
       NotFound: (wire) => new NotFound(wire),
       Conflict: (wire) => new Conflict(wire),
+      DocConflict: (wire) => new DocConflict(wire),
       HuddleRoomFull: (wire) => new HuddleRoomFull(wire),
       StageAudienceFull: (wire) => new StageAudienceFull(wire),
       StickerLimitReached: (wire) => new StickerLimitReached(wire),

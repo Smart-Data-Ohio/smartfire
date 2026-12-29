@@ -1075,6 +1075,87 @@
         "agents/tasks",
         "index"
       ]
+    },
+    {
+      "name": "read_channel_doc",
+      "description": "Read the shared versioned Markdown doc for a room. Returns version 0 and an empty body before the first save.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "integer",
+            "description": "Room ID."
+          }
+        },
+        "required": [
+          "room_id"
+        ]
+      },
+      "throttle": [
+        120,
+        "agents/docs",
+        "show"
+      ]
+    },
+    {
+      "name": "update_channel_doc",
+      "description": "Replace a room's shared Markdown doc using optimistic locking (base_version). Silent write (no mention notifications or unread pings). Returns conflict with the latest doc if base_version is stale, unless the body is unchanged.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "integer",
+            "description": "Room ID."
+          },
+          "body": {
+            "type": "string",
+            "description": "Full Markdown document body (up to 65,536 UTF-8 bytes; empty string clears the doc)."
+          },
+          "base_version": {
+            "type": "integer",
+            "description": "Current version of the doc being replaced (0 before first save)."
+          }
+        },
+        "required": [
+          "room_id",
+          "body",
+          "base_version"
+        ]
+      },
+      "throttle": [
+        60,
+        "agents/docs",
+        "update"
+      ]
+    },
+    {
+      "name": "list_channel_doc_versions",
+      "description": "List saved snapshots of a room's shared Markdown doc, newest version first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "integer",
+            "description": "Room ID."
+          },
+          "before_version": {
+            "type": "integer",
+            "description": "Return versions strictly older than this version number."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum snapshots to return (default 50, max 100)."
+          }
+        },
+        "required": [
+          "room_id"
+        ]
+      },
+      "throttle": [
+        120,
+        "agents/docs",
+        "versions"
+      ]
     }
   ]
 }

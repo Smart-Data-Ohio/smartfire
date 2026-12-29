@@ -41,10 +41,10 @@ Agent endpoints throttle per credential per minute, so one busy
 credential cannot starve others sharing the agent:
 
 - event polling and acks: 120/minute each
-- approval reads, context reads, Task reads, and Fizzy board and card reads:
-  120/minute each
-- posting messages, writing Tasks, requesting approvals, cancelling approvals, opening
-  DMs, pull-request actions, and Fizzy card actions:
+- approval reads, context reads, Task reads, Channel doc reads and history, and
+  Fizzy board and card reads: 120/minute each
+- posting messages, writing Tasks, writing Channel docs, requesting approvals,
+  cancelling approvals, opening DMs, pull-request actions, and Fizzy card actions:
   60/minute each
 - the whole MCP endpoint: 600/minute per credential across all methods,
   on top of the per-tool buckets its tools share with the endpoints
@@ -1040,6 +1040,53 @@ curl -X POST https://smartfire.example.com/agents/steps \
   -d '{"message_id":42,"name":"Run tests","output_summary":"All green","duration_ms":1500}'
 ```
 
+## Channel doc
+
+Each alive room has one shared, versioned Markdown doc. Before the first save,
+the doc has `version: 0`, an empty `body`, and null `updated_by` and
+`updated_at`.
+
+### Read the current doc
+
+`GET /rooms/:room_id/agents/doc` returns the room's current doc. Requires
+`read_messages` in the room. The MCP mirror is `read_channel_doc`.
+
+```sh
+curl https://smartfire.example.com/rooms/12/agents/doc \
+	-H "Authorization: Bearer $AGENT_TOKEN"
+```
+
+### Replace the doc
+
+`PUT /rooms/:room_id/agents/doc` replaces the doc using optimistic locking.
+Requires `post_messages` in the room. Channel posting modes (`human_only`,
+`agent_only`, `admin_only`) do not block channel doc edits. The MCP mirror is
+`update_channel_doc`.
+
+```sh
+curl -X PUT https://smartfire.example.com/rooms/12/agents/doc \
+	-H "Authorization: Bearer $AGENT_TOKEN" \
+	-H "Content-Type: application/json" \
+	-d '{"body":"# Runbook\n\nDeploy checklist.","base_version":0}'
+```
+
+- `body`: UTF-8 Markdown string, up to 65,536 bytes after CR and CRLF line
+  endings normalize to LF. NUL bytes return 422. Pass `""` to clear the doc.
+- `base_version`: non-negative integer matching the current `version`.
+- If `base_version` is stale, the server returns `409 Conflict` with
+  `{"error":"doc_conflict","message":"...","doc":{...}}` containing the latest
+  doc.
+- Saving identical normalized text returns `200 OK` without bumping `version`
+  or adding a history entry.
+- Saving a doc is silent. It sends no mention notifications, never marks the
+  room unread, and never joins users to a room.
+
+### List version history
+
+`GET /rooms/:room_id/agents/doc/versions` returns saved snapshots newest first.
+Requires `read_messages` in the room. Accepts optional `before_version` and
+`limit` (default 50, max 100). The MCP mirror is `list_channel_doc_versions`.
+
 ## Tasks
 
 An agent can put questions and decisions in a person's **Tasks** list. Only
@@ -1174,7 +1221,7 @@ with the legacy `initialize` handshake kept): tools from
 `register_slash_command`/`unregister_slash_command`,
 `create_poll`/`get_poll`, the streaming tools
 (`start_stream`/`append_stream`/`finalize_stream`), `set_presence`,
-`add_step`/`update_step`, and `put_task`/`list_tasks`, each delegating to the same service code,
+`add_step`/`update_step`, `put_task`/`list_tasks`, and `read_channel_doc`/`update_channel_doc`/`list_channel_doc_versions`, each delegating to the same service code,
 grants, and rate-limit buckets as its REST counterpart. See
 [Smartfire MCP server](agents-mcp.md) for client setup and the tool
 list.
