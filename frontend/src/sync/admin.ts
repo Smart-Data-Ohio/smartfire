@@ -173,6 +173,7 @@ export const admin = {
           memberAgentsEnabled: null,
           memberAgentLimit: null,
           description: null,
+          agentGuidelines: null,
           vanitySlug: null,
           ...change,
         }),

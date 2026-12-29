@@ -204,7 +204,13 @@ describe("the user card", () => {
     mutations.mergeUsers([
       person({
         role: "bot",
-        agent: { agentId: 3, kind: "workspace", status: "idle", suspended: false },
+        agent: {
+          agentId: 3,
+          kind: "workspace",
+          status: "idle",
+          suspended: false,
+          ownerName: null,
+        },
       }),
     ]);
     await renderWithCard(<UserCardTrigger userId={PERSON}>Ashley</UserCardTrigger>);
@@ -528,7 +534,13 @@ describe("where the card opens from", () => {
       {
         ...userFixture(7, "Deploy Agent"),
         role: "bot",
-        agent: { agentId: 3, kind: "workspace", status: "idle", suspended: false },
+        agent: {
+          agentId: 3,
+          kind: "workspace",
+          status: "idle",
+          suspended: false,
+          ownerName: null,
+        },
       },
     ]);
 
@@ -1067,7 +1079,13 @@ describe("cards from lists, results and quotes", () => {
     const agent = {
       ...userFixture(12, "Deploy Agent"),
       role: "bot" as const,
-      agent: { agentId: 3, kind: "workspace" as const, status: "idle" as const, suspended: false },
+      agent: {
+        agentId: 3,
+        kind: "workspace" as const,
+        status: "idle" as const,
+        suspended: false,
+        ownerName: null,
+      },
     };
 
     const source = messageFixture(25, 1, { creatorId: 12 });

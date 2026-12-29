@@ -2,7 +2,13 @@
 use super::{ruby_i64, text};
 use crate::app::AppCtx;
 use crate::concerns;
-use crate::controllers::{messages, presenters::page::db_error};
+use crate::controllers::{
+    messages,
+    presenters::{
+        attachments::{self, Assignment},
+        page::db_error,
+    },
+};
 use campfire_db::models::{
     agent_access, agent_context, agent_direct_messages, agent_posting,
     agent_service::{ServiceResult, invalid},
@@ -152,6 +158,87 @@ fn invalid_body(error: campfire_kit::Error) -> Result<ServiceResult> {
     }
 }
 
+fn resolve_idempotency(
+    c: &Ctx,
+    args: &Value,
+    rest: bool,
+    existing_client_id: Option<String>,
+) -> std::result::Result<(Option<String>, bool), ServiceResult> {
+    let (label, raw) = if rest {
+        let Some(value) = c.request.headers.get("idempotency-key") else {
+            return Ok((existing_client_id, false));
+        };
+        let Ok(raw) = value.to_str() else {
+            return Err(ServiceResult::fail(
+                "Idempotency-Key must contain only printable ASCII characters",
+                422,
+            ));
+        };
+        ("Idempotency-Key", raw.to_owned())
+    } else {
+        let Some(value) = args.get("idempotency_key").filter(|v| !v.is_null()) else {
+            return Ok((existing_client_id, false));
+        };
+        let Some(raw) = value.as_str() else {
+            return Err(ServiceResult::fail("idempotency_key must be a string", 422));
+        };
+        ("idempotency_key", raw.to_owned())
+    };
+    let key = raw.trim();
+    if key.is_empty() {
+        return Err(ServiceResult::fail(format!("{label} cannot be blank"), 422));
+    }
+    if key.chars().count() > campfire_db::message::CLIENT_MESSAGE_ID_LIMIT {
+        return Err(ServiceResult::fail(
+            format!(
+                "{label} is too long (maximum is {} characters)",
+                campfire_db::message::CLIENT_MESSAGE_ID_LIMIT
+            ),
+            422,
+        ));
+    }
+    if let Some(body_id) = existing_client_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        && body_id != key
+    {
+        return Err(ServiceResult::fail(
+            format!("{label} does not match client_message_id"),
+            422,
+        ));
+    }
+    Ok((Some(key.to_owned()), true))
+}
+
+fn invalid_attachment() -> campfire_kit::Error {
+    campfire_kit::Error::internal(anyhow::anyhow!(
+        "Could not find or build blob: expected attachable"
+    ))
+}
+
+/// What a strict retry's file must match, read before staging so that a replay stores nothing.
+async fn attachment_identity(
+    c: &Ctx,
+    assignment: &Assignment,
+) -> Result<Option<agent_posting::AttachmentIdentity>> {
+    use agent_posting::AttachmentIdentity;
+    Ok(match assignment {
+        Assignment::Unchanged | Assignment::Delete => None,
+        Assignment::Create(upload) => Some(AttachmentIdentity::Upload {
+            filename: upload.filename.clone(),
+            byte_size: upload.file.size as i64,
+            checksum: upload.checksum().await?,
+        }),
+        Assignment::Signed(signed) => Some(AttachmentIdentity::Blob(attachments::signed_blob_id(
+            c.app(),
+            signed,
+        )?)),
+        Assignment::Existing(blob) => Some(AttachmentIdentity::Blob(blob.id)),
+        Assignment::Invalid => return Err(invalid_attachment()),
+    })
+}
+
 pub async fn post(c: &Ctx, agent_id: i64, args: Value, rest: bool) -> Result<ServiceResult> {
     start(c, agent_id, args, false, rest).await
 }
@@ -178,6 +265,17 @@ async fn start(
             Err(result) => return Ok(result),
         }
     };
+    let strict_idempotency = if streaming {
+        false
+    } else {
+        match resolve_idempotency(c, &args, rest, a.client_message_id.take()) {
+            Ok((key, strict)) => {
+                a.client_message_id = key;
+                strict
+            }
+            Err(result) => return Ok(result),
+        }
+    };
     if !rest && !streaming {
         a.sticker_id = args.get("sticker_id").and_then(Value::as_i64);
     }
@@ -191,20 +289,33 @@ async fn start(
         messages::attachment_assignment(
             &params.permit(&campfire_kit::permit_keys(&["attachment"])),
         )?
+        // A new message has no attachment for a null or empty one to remove.
+        .filter(|assignment| !matches!(assignment, Assignment::Delete))
     } else {
         None
+    };
+    let idempotency_mode = if strict_idempotency {
+        agent_posting::IdempotencyMode::Strict {
+            attachment: match &assignment {
+                Some(assignment) => attachment_identity(c, assignment).await?,
+                None => None,
+            },
+        }
+    } else {
+        agent_posting::IdempotencyMode::Legacy
     };
     // Rails checks replay/budget/Drive before assigning an attachment. Repeat the same
     // permission and service checks in the writer after staging, so a revoked grant wins.
     if assignment.is_some() {
         // Root message construction assigns the attachment before Drive validation;
         // thread posting validates Drive ids before constructing its message.
-        let early_drive = if a.thread_id.is_none() {
+        // Strict Idempotency-Key compares drive_file_ids immediately before staging.
+        let early_drive = if a.thread_id.is_none() && !strict_idempotency {
             agent_posting::DriveInput::Absent
         } else {
             drive.clone()
         };
-        let (attributes, drive) = (a.clone(), early_drive);
+        let (attributes, drive, mode) = (a.clone(), early_drive, idempotency_mode.clone());
         let early = c
             .app()
             .db
@@ -212,7 +323,13 @@ async fn start(
                 if let Some(result) = post_permission(tx, agent_id, attributes.room_id)? {
                     return Ok(Some(result));
                 }
-                match agent_posting::preflight_service(tx, agent_id, &attributes, &drive) {
+                match agent_posting::preflight_service_with_mode(
+                    tx,
+                    agent_id,
+                    &attributes,
+                    &drive,
+                    mode,
+                ) {
                     Err(campfire_db::Error::RecordNotFound(_)) => Ok(Some(reply_not_found())),
                     result => result,
                 }
@@ -227,13 +344,8 @@ async fn start(
         Some(assignment) => Some(messages::stage_attachment(c, assignment).await?),
         None => None,
     };
-    if matches!(
-        attachment,
-        Some(crate::controllers::presenters::attachments::Assignment::Invalid)
-    ) {
-        return Err(campfire_kit::Error::internal(anyhow::anyhow!(
-            "Could not find or build blob: expected attachable"
-        )));
+    if matches!(attachment, Some(Assignment::Invalid)) {
+        return Err(invalid_attachment());
     }
     let in_thread = a.thread_id.is_some();
     let deferred_delivery = !streaming && !in_thread && attachment.is_some();
@@ -264,26 +376,43 @@ async fn start(
                         )?;
                         a.attachment_blob_id = blob.as_ref().map(|blob| blob.id);
                         if !in_thread && let Some(blob) = &blob {
-                            crate::controllers::presenters::attachments::enqueue_analysis(tx, blob);
+                            attachments::enqueue_analysis(tx, blob);
                         }
                     }
                     Ok(())
                 };
                 if deferred_delivery {
-                    agent_posting::save_service_with_preparation(tx, agent_id, a, drive, prepare)
+                    agent_posting::save_service_with_preparation_mode(
+                        tx,
+                        agent_id,
+                        a,
+                        drive,
+                        idempotency_mode,
+                        prepare,
+                    )
                 } else {
-                    agent_posting::post_service_with_preparation(tx, agent_id, a, drive, prepare)
+                    agent_posting::post_service_with_preparation_mode(
+                        tx,
+                        agent_id,
+                        a,
+                        drive,
+                        idempotency_mode,
+                        prepare,
+                    )
                 }
             };
             let mut result = match result {
                 Err(campfire_db::Error::RecordNotFound(_)) => reply_not_found(),
                 result => result?,
             };
-            if matches!(result, agent_posting::PostResult::Denied(_)) {
+            if matches!(
+                result,
+                agent_posting::PostResult::Denied(_) | agent_posting::PostResult::Replayed(_)
+            ) {
                 blob = None;
             }
             if in_thread && let Some(blob) = blob.take() {
-                crate::controllers::presenters::attachments::enqueue_analysis(tx, &blob);
+                attachments::enqueue_analysis(tx, &blob);
                 if let agent_posting::PostResult::Posted(message) = &result {
                     campfire_db::models::message_attachment_processing::schedule(
                         tx, message.id, blob.id,
@@ -369,12 +498,35 @@ async fn present_post(
             })
             .await
         }
+        agent_posting::PostResult::Replayed(message) => {
+            messages::present(c, move |p| {
+                let _snapshot = campfire_db::Snapshot::begin(p.conn)?;
+                let mut payload = p.agent_message_payload(&message)?;
+                payload["thread_id"] = json!(message.thread_id);
+                if streaming {
+                    payload["streaming"] = json!(message.streaming);
+                }
+                Ok(ServiceResult::replayed(payload))
+            })
+            .await
+        }
     }
 }
 
 pub async fn dm(c: &Ctx, agent_id: i64, args: Value, rest: bool) -> Result<ServiceResult> {
-    let a = match canonical(c, &args, rest, true).await? {
+    let mut a = match canonical(c, &args, rest, true).await? {
         Ok(a) => a,
+        Err(result) => return Ok(result),
+    };
+    let mode = match resolve_idempotency(c, &args, rest, a.client_message_id.take()) {
+        Ok((key, strict)) => {
+            a.client_message_id = key;
+            if strict {
+                agent_posting::IdempotencyMode::Strict { attachment: None }
+            } else {
+                agent_posting::IdempotencyMode::Legacy
+            }
+        }
         Err(result) => return Ok(result),
     };
     let drive = drive(&args, rest);
@@ -388,16 +540,30 @@ pub async fn dm(c: &Ctx, agent_id: i64, args: Value, rest: bool) -> Result<Servi
         .app()
         .db
         .write(move |tx| {
-            agent_direct_messages::open_and_post(tx, agent_id, target, a, drive, &audit)
+            agent_direct_messages::open_and_post_with_mode(
+                tx, agent_id, target, a, drive, mode, &audit,
+            )
         })
         .await
         .map_err(db_error)?;
     match outcome {
         agent_direct_messages::DirectMessageResult::Denied(result) => Ok(result),
-        agent_direct_messages::DirectMessageResult::Posted {room,message} => messages::present(c,move |p| {
-        let _snapshot = campfire_db::Snapshot::begin(p.conn)?;
-            Ok(ServiceResult::ok(json!({"room":{"id":room.id,"name":room.name,"direct":true},"message":p.agent_message_payload(&message)?,"thread_id":message.thread_id}),201))
-        }).await,
+        agent_direct_messages::DirectMessageResult::Posted {
+            room,
+            message,
+            replayed,
+        } => {
+            messages::present(c, move |p| {
+                let _snapshot = campfire_db::Snapshot::begin(p.conn)?;
+                let payload = json!({"room":{"id":room.id,"name":room.name,"direct":true},"message":p.agent_message_payload(&message)?,"thread_id":message.thread_id});
+                Ok(if replayed {
+                    ServiceResult::replayed(payload)
+                } else {
+                    ServiceResult::ok(payload, 201)
+                })
+            })
+            .await
+        }
     }
 }
 

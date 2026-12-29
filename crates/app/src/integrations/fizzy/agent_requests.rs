@@ -226,6 +226,7 @@ pub fn create(
             status: 422,
             payload: Some(json!({"errors":hash})),
             error: Some(sentence(errors.full_messages())),
+            replayed: false,
         });
     }
     if let Some(denial) = budget(tx, agent, owner, limit, zone)? {

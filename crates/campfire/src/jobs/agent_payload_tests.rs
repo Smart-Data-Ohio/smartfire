@@ -1,5 +1,5 @@
 use super::*;
-use crate::controllers::presenters::test_support::TestApp;
+use crate::controllers::presenters::test_support::{TestApp, without_suggested_responder};
 use campfire_db::Timestamp;
 use campfire_db::models::agent_delivery as domain;
 use campfire_db::models::{
@@ -132,7 +132,11 @@ pub fn compare_payload_matrix(tx: &mut campfire_db::Tx<'_>) -> campfire_db::Resu
             panic!("{key}: missing message");
         };
         assert!(sync_message.is_some());
-        assert_eq!(body, vectors["payloads"][key].as_str().unwrap(), "{key}");
+        assert_eq!(
+            without_suggested_responder(&body),
+            vectors["payloads"][key].as_str().unwrap(),
+            "{key}"
+        );
         Ok(())
     };
     assert_message("message_private", &RepositoryAccess::default())?;

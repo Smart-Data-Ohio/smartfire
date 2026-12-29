@@ -151,8 +151,32 @@ pub(super) async fn check(case: &Value) {
         "{name}: {}",
         reply.text()
     );
+    let mut raw_body = reply.text();
+    if case["setup"]["polling"] == true {
+        let body = reply.json();
+        let events = body["events"]
+            .as_array()
+            .or_else(|| body["result"]["structuredContent"]["events"].as_array());
+        if let Some(events) = events {
+            for event in events {
+                if matches!(
+                    event["event_type"].as_str(),
+                    Some("mention" | "reply" | "direct_message")
+                ) {
+                    assert_eq!(
+                        event["suggested_responder"],
+                        serde_json::json!(false),
+                        "{name}: expected suggested_responder=false"
+                    );
+                }
+            }
+        }
+        raw_body = raw_body
+            .replace(r#","suggested_responder":false"#, "")
+            .replace(r#",\"suggested_responder\":false"#, "");
+    }
     assert_eq!(
-        reply.text(),
+        raw_body,
         case["response_body"].as_str().unwrap(),
         "{name}"
     );

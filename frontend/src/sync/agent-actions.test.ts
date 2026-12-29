@@ -38,6 +38,7 @@ function directory(ids: readonly number[]): AgentDirectory {
           kind: "personal" as const,
           status: "idle" as const,
           suspended: false,
+          ownerName: null,
         },
       })),
       userFixture(2),

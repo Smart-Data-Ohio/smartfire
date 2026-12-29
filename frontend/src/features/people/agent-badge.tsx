@@ -53,7 +53,7 @@ export function AgentBadgeFor({
           Bot
         </span>
       ) : (
-        <AgentTag kind={identity.agentKind} />
+        <AgentTag kind={identity.agentKind} ownerName={identity.ownerName} />
       )}
       {showStatus ? (
         <span className="agent-state" data-tone={tone}>
@@ -76,14 +76,26 @@ export function AppTag() {
   );
 }
 
-function AgentTag({ kind }: { readonly kind: string }) {
+function AgentTag({
+  kind,
+  ownerName,
+}: {
+  readonly kind: string;
+  readonly ownerName: string | null;
+}) {
   const icon = agentKindIcon(kind);
   const label = agentKindLabel(kind);
 
+  const owner =
+    kind === "personal" && ownerName !== null && ownerName.trim() !== "" ? ownerName.trim() : null;
+
+  const title = owner === null ? label : `${label} of ${owner}`;
+
   return (
-    <span className="agent-badge" data-kind={icon === null ? undefined : kind} title={label}>
+    <span className="agent-badge" data-kind={icon === null ? undefined : kind} title={title}>
       {icon === null ? null : <Icon name={icon} size={10} />}
-      Agent
+      <span>Agent</span>
+      {owner === null ? null : <span className="agent-badge-owner"> · {owner}</span>}
       {icon === null ? null : <span className="visually-hidden"> ({label.toLowerCase()})</span>}
     </span>
   );

@@ -93,6 +93,7 @@ export const isWorkspace = fieldsOf<Workspace>({
   memberAgentLimit: isInt,
   version: isString,
   description: isString,
+  agentGuidelines: isString,
   vanitySlug: nullableString,
   vanityUrl: nullableString,
 });

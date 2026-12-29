@@ -443,6 +443,11 @@ export function createAgents(
     return record;
   };
 
+  const ownerNameOf = (kind: string, ownerId: number | null): string | null =>
+    kind === "workspace" || ownerId === null
+      ? null
+      : (ctx.world().users.get(ownerId)?.name ?? null);
+
   // --- seed ---
 
   const seedUser = (seed: AgentSeed, now: number): User => {
@@ -458,7 +463,13 @@ export function createAgents(
       hasAvatar: held?.hasAvatar ?? false,
       customStatus: null,
       avatarIcon: seed.avatarIcon,
-      agent: { agentId: seed.id, kind: seed.kind, status: seed.status, suspended: seed.suspended },
+      agent: {
+        agentId: seed.id,
+        kind: seed.kind,
+        status: seed.status,
+        suspended: seed.suspended,
+        ownerName: ownerNameOf(seed.kind, seed.ownerId),
+      },
       botAvatar: null,
       createdAt: held?.createdAt ?? iso(now - seed.createdDaysAgo * DAY),
       updatedAt: held?.updatedAt ?? rowTimestamp(now - seed.createdDaysAgo * DAY),
@@ -775,6 +786,7 @@ export function createAgents(
           kind: record.row.kind,
           status: record.row.status,
           suspended: record.row.suspended,
+          ownerName: ownerNameOf(record.row.kind, record.row.ownerId),
         },
       });
     }
@@ -983,6 +995,7 @@ export function createAgents(
           kind: bot.kind,
           suspended: row.suspended,
           status: row.status,
+          ownerName: ownerNameOf(bot.kind, row.ownerId),
         },
         updatedAt: touchedRow(now, held?.updatedAt ?? row.updatedAt),
       };

@@ -14,6 +14,10 @@ afkPolicy: AfkPolicy | null, name: string | null, restrictRoomCreationToAdminist
  */
 description: string | null,
 /**
+ * An empty string clears the agent guidelines; null leaves them unchanged.
+ */
+agentGuidelines: string | null,
+/**
  * An empty string removes the alias; null leaves it unchanged.
  */
 vanitySlug: string | null, };

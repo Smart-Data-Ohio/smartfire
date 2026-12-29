@@ -37,7 +37,7 @@ fn capture(key: &str, result: PostResult) -> Option<Message> {
             json!({"status":r.status,"payload":r.payload,"error":r.error}),
             None,
         ),
-        PostResult::Posted(m) => (
+        PostResult::Posted(m) | PostResult::Replayed(m) => (
             json!({"status":if ["start","replay"].contains(&key) {201} else {200},"payload":{"source":m.markdown_source,"streaming":m.streaming,"creator_id":m.creator_id,"edited_at":m.edited_at.map(crate::models::agent_payloads::json_time)},"error":null}),
             Some(*m),
         ),

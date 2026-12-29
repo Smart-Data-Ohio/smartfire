@@ -24,6 +24,7 @@ const workspace: Workspace = {
   memberAgentLimit: 3,
   version: "test",
   description: "",
+  agentGuidelines: "",
   vanitySlug: null,
   vanityUrl: null,
 };
@@ -264,4 +265,43 @@ it("keeps AFK settings read-only for members", async () => {
   );
   expect(screen.queryByRole("combobox", { name: "AFK voice room" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Save AFK policy" })).toBeNull();
+});
+
+it("saves, validates, and clears agent guidelines for admins only", async () => {
+  const next = { ...workspace, agentGuidelines: "Reply in thread." };
+  const save = vi.spyOn(admin, "updateWorkspace").mockResolvedValue(next);
+  const replace = vi.fn();
+  await renderInRouter(
+    <AdminContext value={{ workspace, replace }}>
+      <WorkspaceSection />
+    </AdminContext>,
+  );
+  const input = screen.getByRole("textbox", { name: "Agent guidelines" });
+  const button = screen.getByRole("button", { name: "Save guidelines" });
+
+  fireEvent.change(input, { target: { value: "x".repeat(16_001) } });
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(button).toHaveProperty("disabled", true);
+
+  fireEvent.change(input, { target: { value: "bad\u0000text" } });
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(button).toHaveProperty("disabled", true);
+
+  fireEvent.change(input, { target: { value: "  Reply in thread.  " } });
+  expect(button).toHaveProperty("disabled", false);
+  fireEvent.click(button);
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ agentGuidelines: "Reply in thread." }));
+  await waitFor(() => expect(replace).toHaveBeenCalledWith(next));
+
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.click(button);
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ agentGuidelines: "" }));
+  cleanup();
+
+  await renderInRouter(
+    <AdminContext value={{ workspace: { ...workspace, canAdminister: false }, replace: () => {} }}>
+      <WorkspaceSection />
+    </AdminContext>,
+  );
+  expect(screen.queryByRole("textbox", { name: "Agent guidelines" })).toBeNull();
 });

@@ -1,9 +1,10 @@
 //! Agents::EventPolling. Request-specific message presentation is supplied by the
 //! caller, keeping REST and MCP on the same domain without depending on HTML.
-use super::agent_delivery::{AgentEvent, ruby_i64};
+use super::agent_delivery::{AgentEvent, MESSAGE_TYPES, ruby_i64};
 use super::agent_payloads::{RepositoryAccess, compact, json_time};
+use crate::rich_text::{BasicRichText, RichText};
 use crate::sql::{query_all, query_one};
-use crate::{Connection, Message, Result, Timestamp};
+use crate::{Agent, ChannelThread, Connection, Message, Result, Room, Timestamp, User};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -14,13 +15,36 @@ pub fn poll(
     limit: Option<&Value>,
     now: Timestamp,
     access: &RepositoryAccess,
+    presenter: impl FnMut(&Message) -> Result<Value>,
+) -> Result<Value> {
+    poll_with_rich_text(
+        conn,
+        agent_id,
+        since,
+        limit,
+        now,
+        access,
+        &BasicRichText,
+        presenter,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn poll_with_rich_text(
+    conn: &Connection,
+    agent_id: i64,
+    since: Option<&Value>,
+    limit: Option<&Value>,
+    now: Timestamp,
+    access: &RepositoryAccess,
+    rich_text: &dyn RichText,
     mut presenter: impl FnMut(&Message) -> Result<Value>,
 ) -> Result<Value> {
     let since = since.map_or(0, ruby_i64);
     let limit = limit.filter(|v| !blank(v)).map(ruby_i64);
     let events = super::agent_event_access::readable_page(conn, agent_id, since, limit)?;
     let next_since = events.last().map_or(since, |e| e.id);
-    let context = PollContext::load(conn, agent_id, now, access, &events)?;
+    let context = PollContext::load(conn, agent_id, now, access, rich_text, &events)?;
     let mut payloads = vec![];
     for event in events {
         if let Some(payload) = context.payload(&event, &mut presenter)? {
@@ -28,13 +52,14 @@ pub fn poll(
         }
     }
     if !access.valid(conn)? {
-        return poll(
+        return poll_with_rich_text(
             conn,
             agent_id,
             Some(&json!(since)),
             limit.as_ref().map(|value| json!(value)).as_ref(),
             now,
             &RepositoryAccess::default(),
+            rich_text,
             presenter,
         );
     }
@@ -46,6 +71,17 @@ pub fn event_payload(
     event: &AgentEvent,
     now: Timestamp,
     access: &RepositoryAccess,
+    presenter: impl FnMut(&Message) -> Result<Value>,
+) -> Result<Option<Value>> {
+    event_payload_with_rich_text(conn, event, now, access, &BasicRichText, presenter)
+}
+
+pub fn event_payload_with_rich_text(
+    conn: &Connection,
+    event: &AgentEvent,
+    now: Timestamp,
+    access: &RepositoryAccess,
+    rich_text: &dyn RichText,
     mut presenter: impl FnMut(&Message) -> Result<Value>,
 ) -> Result<Option<Value>> {
     let fallback = RepositoryAccess::default();
@@ -59,6 +95,7 @@ pub fn event_payload(
         event.agent_id,
         now,
         access,
+        rich_text,
         std::slice::from_ref(event),
     )?
     .payload(event, &mut presenter)
@@ -80,6 +117,7 @@ struct PollContext<'a> {
     owner_id: Option<i64>,
     now: Timestamp,
     access: &'a RepositoryAccess,
+    rich_text: &'a dyn RichText,
     rooms: HashMap<i64, Value>,
     actors: HashMap<i64, Value>,
 }
@@ -89,6 +127,7 @@ impl<'a> PollContext<'a> {
         agent_id: i64,
         now: Timestamp,
         access: &'a RepositoryAccess,
+        rich_text: &'a dyn RichText,
         events: &[AgentEvent],
     ) -> Result<Self> {
         let owner_id = conn.query_row(
@@ -122,6 +161,7 @@ impl<'a> PollContext<'a> {
             owner_id,
             now,
             access,
+            rich_text,
             rooms,
             actors,
         })
@@ -205,6 +245,14 @@ impl<'a> PollContext<'a> {
                 self.owner_id,
                 &self.access.in_event(e.id),
             )?;
+            if MESSAGE_TYPES.contains(&e.event_type.as_str()) {
+                payload["suggested_responder"] = json!(suggested_responder(
+                    self.conn,
+                    self.rich_text,
+                    self.agent_id,
+                    &message,
+                )?);
+            }
         }
         Ok(Some(payload))
     }
@@ -249,4 +297,82 @@ impl<'a> PollContext<'a> {
             },
         )
     }
+}
+
+/// Advisory turn-taking hint for message events (`mention`, `reply`, `direct_message`).
+/// Never alters delivery, suppression, or `event_type`.
+pub(super) fn suggested_responder(
+    conn: &Connection,
+    rich_text: &dyn RichText,
+    agent_id: i64,
+    message: &Message,
+) -> Result<bool> {
+    let Some(author) = User::find_by_id(conn, message.creator_id)? else {
+        return Ok(false);
+    };
+    if author.is_bot() || Agent::for_user(conn, author.id)?.is_some() {
+        return Ok(false);
+    }
+    let Some(room) = Room::find_by_id(conn, message.room_id)? else {
+        return Ok(false);
+    };
+    if room.direct() {
+        return Ok(false);
+    }
+    let Some(thread_id) = message.thread_id else {
+        return Ok(false);
+    };
+    let Some(thread) = ChannelThread::find_by_id(conn, thread_id)? else {
+        return Ok(false);
+    };
+    if thread.locked_at.is_some() {
+        return Ok(false);
+    }
+    let Some(agent) = Agent::find(conn, agent_id)? else {
+        return Ok(false);
+    };
+    if !super::agent_access::may_post(conn, &agent, message.room_id, Some(thread_id))? {
+        return Ok(false);
+    }
+    let explicit = message.parent_room_mentionees(conn, rich_text)?;
+    if !explicit.is_empty() {
+        return Ok(explicit.iter().any(|user| user.id == agent.user_id));
+    }
+    if super::message_group_mentions::used(conn, message)? {
+        return Ok(
+            super::message_group_mentions::recipients(conn, message, false)?
+                .iter()
+                .any(|user| user.id == agent.user_id),
+        );
+    }
+    if message.reply_target_deleted_at.is_some() {
+        return Ok(false);
+    }
+    // As with a mention, an agent that can't answer isn't replaced by another. The replied-to
+    // message is in this thread, or is its root.
+    if let Some(reply_to_id) = message.reply_to_message_id
+        && let Some(reply) = Message::find_by_id(conn, reply_to_id)?
+        && let Some(reply_agent) = Agent::for_user(conn, reply.creator_id)?
+    {
+        return Ok(reply_agent.id == agent.id);
+    }
+    // The agent that spoke last in the thread, back to the author of the thread's root.
+    let candidate_ids: Vec<i64> = query_all(
+        conn,
+        "SELECT a.id FROM (
+             SELECT creator_id, id AS position FROM messages WHERE thread_id=?1 AND id<?2 AND system_note=0 AND streaming=0
+             UNION ALL
+             SELECT creator_id, 0 AS position FROM messages WHERE id=?3 AND system_note=0 AND streaming=0
+         ) m JOIN agents a ON a.user_id=m.creator_id GROUP BY a.id ORDER BY MAX(m.position) DESC",
+        rusqlite::params![thread_id, message.id, thread.parent_message_id],
+        |row| row.get(0),
+    )?;
+    for other_id in candidate_ids {
+        if let Some(other) = Agent::find(conn, other_id)?
+            && super::agent_access::may_post(conn, &other, message.room_id, Some(thread_id))?
+        {
+            return Ok(other.id == agent.id);
+        }
+    }
+    Ok(false)
 }

@@ -335,7 +335,13 @@ function seedUsers(now: number): Map<number, User> {
       agent:
         person.role === "bot"
           ? // One agent per bot; the mock reuses the bot user's id as the agent id.
-            { agentId: person.id, kind: "workspace", status: "idle", suspended: false }
+            {
+              agentId: person.id,
+              kind: "workspace",
+              status: "idle",
+              suspended: false,
+              ownerName: null,
+            }
           : null,
       botAvatar: null,
       createdAt: timestamp(now - person.joinedDaysAgo * DAY),

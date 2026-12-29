@@ -11,6 +11,7 @@ fn badge() -> AgentBadge {
         kind: AgentKind::Personal,
         status: AgentStatus::Working,
         suspended: false,
+        owner_name: Some("Riel".into()),
     }
 }
 
@@ -211,7 +212,7 @@ fn an_agent_user_carries_its_badge_and_icon() {
                 "animated": false,
                 "stillUrl": "/assets/icons/github.svg",
             },
-            "agent": {"agentId": 3, "kind": "personal", "status": "working", "suspended": false},
+            "agent": {"agentId": 3, "kind": "personal", "status": "working", "suspended": false, "ownerName": "Riel"},
             "botAvatar": null,
             "createdAt": "2026-09-26T12:26:46.848Z",
             "updatedAt": "2026-10-06T09:16:00.123789Z",
