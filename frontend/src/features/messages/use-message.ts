@@ -1,7 +1,7 @@
 import { useAnnouncementRoom } from "../../store/announcements.ts";
 import type { MessageDTO } from "../../store/model.ts";
 import { useStore } from "../../store/store.ts";
-import { type MessagePermissions, messagePermissions } from "./permissions.ts";
+import { type MessagePermissions, messagePermissions, roomPostingMode } from "./permissions.ts";
 
 /** The signed-in person's id, or `null` before boot. */
 export function useViewerId(): number | null {
@@ -14,6 +14,7 @@ export function useMessagePermissions(message: MessageDTO): MessagePermissions {
   const viewerRole = useStore((state) => state.me?.user.role ?? null);
   const roomKind = useStore((state) => state.rooms[message.roomId]?.detail?.room.kind ?? null);
 
+  const postingMode = useStore((state) => roomPostingMode(state, message.roomId));
   const announcement = useAnnouncementRoom(message.roomId);
 
   const threadStatus = useStore((state) =>
@@ -24,6 +25,7 @@ export function useMessagePermissions(message: MessageDTO): MessagePermissions {
     viewerId,
     viewerRole,
     roomKind,
+    postingMode,
     threadStatus,
     announcement,
   });

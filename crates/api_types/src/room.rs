@@ -24,6 +24,26 @@ pub struct Room {
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
     pub announcement: bool,
+    /// Who may post here. Direct messages are always `normal`.
+    #[serde(default)]
+    #[ts(as = "Option<PostingMode>", optional)]
+    pub posting_mode: PostingMode,
+}
+
+/// `rooms.posting_mode`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PostingMode {
+    /// Everyone with access to the room.
+    #[default]
+    Normal,
+    /// People only: no agents or bots.
+    HumanOnly,
+    /// Agents and bots only, administrators included.
+    AgentOnly,
+    /// Workspace administrators only, not their personal agents.
+    AdminOnly,
 }
 
 /// `rooms.type`.
@@ -115,6 +135,39 @@ pub struct RoomDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub group_capable: Option<bool>,
+    /// 1:1 direct messages between two people only. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub dm_agents: Option<DirectAgents>,
+}
+
+/// The personal agents around a 1:1 between two people. Their entries are in
+/// [`RoomDetail::users`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DirectAgents {
+    /// Taking part, in the order they joined.
+    pub participating: Vec<DirectAgent>,
+    /// The viewer's own agents that could join.
+    pub addable: Vec<DirectAgent>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DirectAgent {
+    pub agent_id: i64,
+    pub user_id: i64,
+    pub owner_id: i64,
+}
+
+/// `POST /api/v1/rooms/:id/dm_agents`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct AddDirectAgent {
+    pub agent_id: i64,
 }
 
 /// The first unread root message and how many root messages follow it, as the classic room page

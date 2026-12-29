@@ -1213,6 +1213,23 @@ describe("group mention confirmation", () => {
       expect(check).not.toHaveBeenCalled();
     },
   );
+  it.each([
+    { kinds: ["agents"], audience: "agents" },
+    { kinds: ["myagents", "agents"], audience: "agents" },
+    { kinds: ["humans"], audience: "people" },
+    { kinds: ["agents", "channel"], audience: "recipients" },
+  ])("names the audience for $kinds", async ({ kinds, audience }) => {
+    vi.spyOn(composerActions, "checkGroupMentions").mockResolvedValue({
+      kinds,
+      count: 6,
+      confirm: true,
+    });
+    const { input } = compose();
+    fireEvent.change(input, { target: { value: kinds.map((kind) => `@${kind}`).join(" ") } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByRole("alertdialog", { name: `Notify 6 ${audience}?` });
+  });
+
   it("uses the server decision for five people", async () => {
     vi.spyOn(composerActions, "checkGroupMentions").mockResolvedValue({
       kinds: ["channel"],
@@ -1439,6 +1456,14 @@ describe("group mention confirmation", () => {
     const { input, send } = compose();
     fireEvent.keyDown(input, { key: "Enter" });
     await screen.findByRole("alertdialog", { name: "Notify people?" });
+    expect(send).not.toHaveBeenCalled();
+  });
+  it("names agents when the check fails on an agent-only mention", async () => {
+    vi.spyOn(composerActions, "checkGroupMentions").mockRejectedValue(new Error("offline"));
+    const { input, send } = compose();
+    fireEvent.change(input, { target: { value: "Heads up @agents now" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByRole("alertdialog", { name: "Notify agents?" });
     expect(send).not.toHaveBeenCalled();
   });
 });

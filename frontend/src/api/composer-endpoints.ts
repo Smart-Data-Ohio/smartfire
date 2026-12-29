@@ -161,7 +161,7 @@ export const sendScheduledNow = Effect.fn("api.sendScheduledNow")(function* (
 const isRecipientCount: Guard<number> = (value): value is number => isInt(value) && value >= 0;
 
 const isGroupMentionCheck: Guard<GroupMentionCheck> = struct({
-  kinds: arrayOf(literal(["channel", "here", "everyone"])),
+  kinds: arrayOf(literal(["channel", "here", "everyone", "agents", "humans", "myagents"])),
   count: nullOr(isRecipientCount),
   confirm: isBoolean,
 });

@@ -454,6 +454,11 @@ impl CalendarEvent {
     }
     fn announce_in_channel(&self, tx: &mut Tx<'_>) -> Result<()> {
         use crate::broadcasts::Broadcast;
+        if !crate::Room::find(tx.conn(), self.room_id)?
+            .allows_poster(tx.conn(), self.organizer_id)?
+        {
+            return Ok(());
+        }
         let url = format!(
             "{}/rooms/{}/events/{}",
             tx.env().default_url_origin,

@@ -7,4 +7,8 @@ export type UserSuggestion = { user: User,
  * Display names can repeat or change. Legacy `@[Exact Name]` tokens still resolve by name.
  * Nullable for compatibility with older servers that cannot mention duplicate names.
  */
-mentionToken: string | null, };
+mentionToken: string | null,
+/**
+ * An agent not in this 1:1 yet: naming it brings it in.
+ */
+joinsOnMention?: boolean, };

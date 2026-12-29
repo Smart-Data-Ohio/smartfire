@@ -491,6 +491,14 @@ pub fn routes(app: &AppState) -> Router<Kit> {
             get(action(directory::members)),
         )
         .route(
+            "/api/v1/rooms/{room_id}/dm_agents",
+            post(unparsed_action(directory::add_dm_agent)),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/dm_agents/{agent_id}",
+            delete(action(directory::remove_dm_agent)),
+        )
+        .route(
             "/api/v1/rooms/{room_id}/files",
             get(action(directory::files)),
         )

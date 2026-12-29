@@ -195,7 +195,10 @@ pub use people::{
 pub use presence::{Presence, PresenceList, UserPresence};
 pub use reaction::{Boost, CreateBoost, MessageReactions, Reaction};
 pub use read::{MarkRoomsRead, MarkUnread, ReadState, RoomRead, RoomUnread, RoomsRead};
-pub use room::{Involvement, Membership, Room, RoomDetail, RoomKind, StageRole, UnreadDivider};
+pub use room::{
+    AddDirectAgent, DirectAgent, DirectAgents, Involvement, Membership, PostingMode, Room,
+    RoomDetail, RoomKind, StageRole, UnreadDivider,
+};
 pub use room_integrations::{
     GithubEventChoice, GithubSubscription, GithubSubscriptionList, InboundEmail,
     SubscribeGithubRepository, UpdateGithubSubscription,

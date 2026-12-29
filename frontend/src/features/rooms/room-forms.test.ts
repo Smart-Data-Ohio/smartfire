@@ -51,6 +51,7 @@ function form(patch: Partial<RoomForm> = {}): RoomForm {
     topic: null,
     voiceBitrate: null,
     voiceUserLimit: null,
+    postingMode: "normal",
     ...patch,
   };
 }
@@ -149,6 +150,31 @@ describe("updateBody", () => {
       type: "closed",
       userIds: [2, 1],
     });
+  });
+});
+
+describe("posting mode", () => {
+  const draft = { name: "news", iconName: null, userIds: [1] };
+
+  it("asks for a new room's mode only when it isn't everyone", () => {
+    expect(createBody("open", { ...draft, postingMode: "normal" }, null, "key")).not.toHaveProperty(
+      "postingMode",
+    );
+    expect(
+      createBody("closed", { ...draft, postingMode: "admin_only" }, null, "key"),
+    ).toMatchObject({ postingMode: "admin_only" });
+  });
+
+  it("sends a changed mode and nothing for an unchanged one", () => {
+    const saved = form({ postingMode: "human_only" });
+
+    expect(updateBody(saved, "closed", { ...draft, postingMode: "human_only" })).not.toHaveProperty(
+      "postingMode",
+    );
+    expect(updateBody(saved, "closed", { ...draft, postingMode: "agent_only" })).toMatchObject({
+      postingMode: "agent_only",
+    });
+    expect(isDirty(saved, saved.type, { ...draft, postingMode: "normal" })).toBe(true);
   });
 });
 

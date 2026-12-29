@@ -393,6 +393,11 @@ pub(crate) fn messaging(
                 app.broadcasts.sync_membership_row(*membership_id);
             }
         }
+        Broadcast::RoomManaged { room_id } => {
+            if let Some(app) = app {
+                app.broadcasts.sync_management_sidebar_rows(*room_id);
+            }
+        }
         Broadcast::UserStatus { user_id } => {
             status_badge(cable, app, *user_id, committed)?;
         }

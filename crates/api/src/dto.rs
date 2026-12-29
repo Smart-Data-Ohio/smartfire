@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use campfire_api_types as api;
 use campfire_app::app::AppState;
+use campfire_db::models::direct_room_agent;
 use campfire_db::{
     CachedStatements, Connection, Involvement, Membership, Message, MessagePin, Result, Role, Room,
     RoomType, Snapshot, StageRole, Status, Timestamp, User, UserStatusSettings,
@@ -411,6 +412,25 @@ pub fn room(room: &Room) -> api::Room {
         voice_bitrate: room.voice_bitrate,
         voice_user_limit: room.voice_user_limit,
         announcement: room.announcement,
+        posting_mode: posting_mode(room.posting_mode),
+    }
+}
+
+pub fn posting_mode(mode: campfire_db::PostingMode) -> api::PostingMode {
+    match mode {
+        campfire_db::PostingMode::Normal => api::PostingMode::Normal,
+        campfire_db::PostingMode::HumanOnly => api::PostingMode::HumanOnly,
+        campfire_db::PostingMode::AgentOnly => api::PostingMode::AgentOnly,
+        campfire_db::PostingMode::AdminOnly => api::PostingMode::AdminOnly,
+    }
+}
+
+pub fn room_posting_mode(mode: api::PostingMode) -> campfire_db::PostingMode {
+    match mode {
+        api::PostingMode::Normal => campfire_db::PostingMode::Normal,
+        api::PostingMode::HumanOnly => campfire_db::PostingMode::HumanOnly,
+        api::PostingMode::AgentOnly => campfire_db::PostingMode::AgentOnly,
+        api::PostingMode::AdminOnly => campfire_db::PostingMode::AdminOnly,
     }
 }
 
@@ -1457,6 +1477,19 @@ pub fn room_category(category: campfire_db::RoomCategory) -> api::RoomCategory {
     }
 }
 
+fn direct_agents(agents: Vec<campfire_db::Agent>) -> Vec<api::DirectAgent> {
+    agents
+        .into_iter()
+        .filter_map(|agent| {
+            Some(api::DirectAgent {
+                agent_id: agent.id,
+                user_id: agent.user_id,
+                owner_id: agent.owner_id?,
+            })
+        })
+        .collect()
+}
+
 pub fn room_detail(
     conn: &Connection,
     secrets: &Secrets,
@@ -1501,6 +1534,19 @@ pub fn room_detail(
                 count,
             }
         });
+    let dm_agents = if room.direct() && direct_room_agent::is_person_pair(conn, room.id)? {
+        Some(api::DirectAgents {
+            participating: direct_agents(direct_room_agent::participants(conn, room.id)?),
+            addable: direct_agents(direct_room_agent::addable(conn, room.id, viewer.id)?),
+        })
+    } else {
+        None
+    };
+    let agent_user_ids: Vec<i64> = dm_agents
+        .iter()
+        .flat_map(|agents| agents.participating.iter().chain(&agents.addable))
+        .map(|agent| agent.user_id)
+        .collect();
     Ok(api::RoomDetail {
         room: self::room(room),
         membership: self::membership(&membership),
@@ -1511,10 +1557,15 @@ pub fn room_detail(
         users: users(
             conn,
             secrets,
-            direct_member_ids.iter().chain(&member_preview_ids).copied(),
+            direct_member_ids
+                .iter()
+                .chain(&member_preview_ids)
+                .chain(&agent_user_ids)
+                .copied(),
             now,
         )?,
         group_capable: group_capable(room, &direct_member_ids),
+        dm_agents,
         direct_member_ids,
         member_preview_ids,
         unread,
@@ -1665,8 +1716,12 @@ pub fn forward_destinations(
     search: &ForwardSearch,
     now: Timestamp,
 ) -> Result<api::ForwardDestinationList> {
-    let mut rooms = Room::for_user(conn, viewer.id)?;
-    rooms.retain(|room| search.room_id.is_none_or(|id| id == room.id));
+    let mut rooms = Vec::new();
+    for room in Room::for_user(conn, viewer.id)? {
+        if search.room_id.is_none_or(|id| id == room.id) && room.allows_poster(conn, viewer.id)? {
+            rooms.push(room);
+        }
+    }
     rooms.sort_by_cached_key(|room| room.name.as_ref().map(|name| name.to_ascii_lowercase()));
     let mut direct_names = HashMap::<i64, Vec<String>>::new();
     let mut statement = conn.prepare_cached(

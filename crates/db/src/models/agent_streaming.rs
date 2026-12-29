@@ -1,7 +1,7 @@
 //! Agents::Streaming and Message::StreamTrailingBroadcastJob's domain half.
 use super::{
     agent_access,
-    agent_posting::{self, PostResult, PostingCheck},
+    agent_posting::{self, PostResult},
     agent_service::{ServiceResult, invalid},
 };
 use crate::sql::query_all;
@@ -65,10 +65,8 @@ pub fn start(tx: &mut Tx<'_>, agent_id: i64, mut a: NewMessage) -> Result<PostRe
         }
         None
     };
-    match agent_posting::prepare(tx, agent_id, a.room_id, a.client_message_id.as_deref())? {
-        PostingCheck::Replay(m) => return Ok(PostResult::Posted(m)),
-        PostingCheck::Budget(p) => return Ok(PostResult::Denied(ServiceResult::budget(p))),
-        PostingCheck::Allowed => {}
+    if let Some(result) = agent_posting::prepare_service(tx, agent_id, &a)? {
+        return Ok(result);
     }
     a.creator_id =
         tx.conn()
@@ -123,6 +121,11 @@ fn find_own(tx: &Tx<'_>, agent_id: i64, id: i64, streaming_only: bool) -> Result
             "Forbidden: agent lacks post_messages capability",
             403,
         )));
+    }
+    if let Some(refusal) =
+        agent_posting::posting_mode_refusal(tx.conn(), agent_id, message.room_id)?
+    {
+        return Ok(PostResult::Denied(refusal));
     }
     if streaming_only && !message.streaming {
         return Ok(PostResult::Denied(ServiceResult::fail(

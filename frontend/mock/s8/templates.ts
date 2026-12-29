@@ -15,6 +15,8 @@ import type { createRoomManagement } from "./rooms.ts";
 
 const FILE_LIMIT = 1024 * 1024;
 
+const POSTING_MODES = ["normal", "human_only", "agent_only", "admin_only"] as const;
+
 const KINDS: readonly TemplateRoomKind[] = ["open", "closed", "voice", "stage"];
 
 const BITRATES = [48000, 64000, 96000, 128000, 256000, 384000];
@@ -70,6 +72,7 @@ function roomOf(value: Json): TemplateRoom {
     "announcement",
     "voiceBitrate",
     "voiceUserLimit",
+    "postingMode",
   ]);
 
   const kind = KINDS.find((kind) => kind === room.kind);
@@ -90,6 +93,7 @@ function roomOf(value: Json): TemplateRoom {
     announcement: boolean(room.announcement),
     voiceBitrate: nullableInteger(room.voiceBitrate),
     voiceUserLimit: nullableInteger(room.voiceUserLimit),
+    postingMode: POSTING_MODES.find((mode) => mode === room.postingMode) ?? "normal",
   };
 }
 
@@ -195,6 +199,7 @@ export function createTemplates(
       announcement: room.announcement ?? false,
       voiceBitrate: room.voiceBitrate ?? null,
       voiceUserLimit: room.voiceUserLimit ?? null,
+      postingMode: room.postingMode ?? "normal",
     };
   };
 
@@ -383,6 +388,7 @@ export function createTemplates(
             announcement: room.announcement,
             voiceBitrate: room.voiceBitrate,
             voiceUserLimit: room.voiceUserLimit,
+            postingMode: room.postingMode ?? "normal",
           };
 
           world.workspacePlacements.set(record.room.id, { categoryId, position });

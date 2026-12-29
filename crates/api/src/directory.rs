@@ -7,12 +7,13 @@ use std::collections::BTreeSet;
 use campfire_api_types as api;
 use campfire_app::app::AppCtx;
 use campfire_db::models::direct_room::MAX_MEMBERS;
+use campfire_db::models::direct_room_agent;
 use campfire_db::models::room_members;
 use campfire_db::models::workspace_presence_lease::Presence as LeasePresence;
 use campfire_db::{Involvement, Membership, Room, User, UserStar};
 use campfire_kit::{Ctx, Error, Result, StatusCode};
 use campfire_rooms::controllers::rooms::{audit_room, directs};
-use campfire_runtime::concerns;
+use campfire_runtime::concerns::{self, cast_integer};
 use campfire_runtime::context::db_error;
 
 use crate::dto;
@@ -46,6 +47,14 @@ endpoint!(
 endpoint!(
     /// `GET /api/v1/rooms/:room_id/members`
     members => index_members
+);
+endpoint!(
+    /// `POST /api/v1/rooms/:room_id/dm_agents`
+    add_dm_agent => post_dm_agent
+);
+endpoint!(
+    /// `DELETE /api/v1/rooms/:room_id/dm_agents/:agent_id`
+    remove_dm_agent => delete_dm_agent
 );
 endpoint!(
     /// `PUT /api/v1/users/:user_id/star`
@@ -395,6 +404,83 @@ async fn patch_direct(c: &mut Ctx) -> Result {
             Err(not_a_group(c, "name", "be renamed"))
         }
         Err(error) => Err(db_error(error)),
+    }
+}
+
+// --- Agents in 1:1 direct messages ----------------------------------------------------------------
+
+async fn post_dm_agent(c: &mut Ctx) -> Result {
+    before_actions(c).await?;
+    let room = direct_room(c).await?;
+    let input: api::AddDirectAgent = body(c).await?;
+    let viewer = concerns::require_current_user(c)?.clone();
+    let updated = room.clone();
+    let result = c
+        .app()
+        .db
+        .write(move |tx| direct_room_agent::add(tx, &updated, input.agent_id, &viewer))
+        .await
+        .map_err(db_error)?;
+    if let Err(refusal) = result {
+        return Err(refused_agent(c, refusal));
+    }
+    let detail = room_detail(c, room.id).await?;
+    c.json(StatusCode::OK, &detail)
+}
+
+/// Either person, the agent's owner or an administrator: the last two needn't be in the room,
+/// so the model decides who may, and a non-member gets no room back.
+async fn delete_dm_agent(c: &mut Ctx) -> Result {
+    before_actions(c).await?;
+    let id = |key: &str| c.param_str(key).and_then(cast_integer);
+    let (Some(room_id), Some(agent_id)) = (id("room_id"), id("agent_id")) else {
+        return Err(Error::NotFound);
+    };
+    let viewer = concerns::require_current_user(c)?.clone();
+    let viewer_id = viewer.id;
+    let (member, result) = c
+        .app()
+        .db
+        .write(move |tx| {
+            let room = Room::find(tx.conn(), room_id)?;
+            if !room.direct() || room.deleted() {
+                return Err(campfire_db::Error::RecordNotFound("Room"));
+            }
+            let member =
+                Membership::find_by_room_and_user(tx.conn(), room_id, viewer_id)?.is_some();
+            let result = direct_room_agent::remove(tx, &room, agent_id, &viewer)?;
+            Ok((member, result))
+        })
+        .await
+        .map_err(db_error)?;
+    if let Err(refusal) = result {
+        return Err(refused_agent(c, refusal));
+    }
+    if !member {
+        return Ok(c.head(StatusCode::NO_CONTENT));
+    }
+    let detail = room_detail(c, room_id).await?;
+    c.json(StatusCode::OK, &detail)
+}
+
+fn refused_agent(c: &mut Ctx, refusal: direct_room_agent::Refusal) -> Error {
+    use direct_room_agent::Refusal;
+    match refusal {
+        Refusal::NotAPair => fail(
+            c,
+            validation(
+                "agentId",
+                "can only join a direct message between two people",
+            ),
+        ),
+        Refusal::NotAllowed => fail(
+            c,
+            api::ApiError::Forbidden {
+                message: "You can only add your own agents".into(),
+            },
+        ),
+        Refusal::NotFound => Error::NotFound,
+        Refusal::Unavailable => fail(c, validation("agentId", "isn't available")),
     }
 }
 

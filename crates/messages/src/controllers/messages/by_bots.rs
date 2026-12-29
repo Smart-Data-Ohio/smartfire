@@ -58,8 +58,7 @@ async fn create_action(c: &mut Ctx) -> Result {
     let client_id =
         campfire_db::models::agent_posting::client_ids::ClientId::from_json(input.as_ref());
     let client_message_id = client_id.stored;
-    // Posting's replay/budget checks precede attachment validation and staging. The final
-    // write repeats the check in its transaction so concurrent posts cannot overrun a cap.
+    // Replay, posting mode and budget are checked here before staging and again in the writer.
     let (user_id, room_id, replay_id) = (
         require_current_user(c)?.id,
         room.id,

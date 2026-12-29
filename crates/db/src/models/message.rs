@@ -99,6 +99,9 @@ pub struct NewMessage {
     pub system_note: bool,
     /// Generated announcements can name a human creator without being authored messages.
     pub suppress_group_mentions: bool,
+    /// Copied here on someone else's behalf, whose right to post the caller has checked. The
+    /// room's posting mode doesn't apply to the named creator.
+    pub relayed: bool,
     /// Text another service wrote: it names people and groups without mentioning them.
     /// Incoming webhook posts always count as such.
     pub outside_text: bool,
@@ -599,6 +602,14 @@ impl Message {
         loaded_associations: bool,
     ) -> Result<Self> {
         let importing = imported_time.is_some();
+        // Imports keep history and system notes aren't posts; every authored post is checked.
+        if !importing
+            && !attributes.system_note
+            && !attributes.relayed
+            && let Some(room) = Room::find_by_id(tx.conn(), attributes.room_id)?
+        {
+            room.check_poster(tx.conn(), attributes.creator_id)?;
+        }
         if attributes.outside_text
             || matches!(
                 attributes.webhook,
@@ -611,18 +622,29 @@ impl Message {
                 .as_deref()
                 .map(campfire_richtext::markdown::literal_person_mentions);
         }
-        let groups_enabled = !importing
+        let authored = !importing
             && !attributes.suppress_group_mentions
             && !attributes.system_note
             && attributes.webhook.is_none()
             && attributes.forwarded_from_message_id.is_none()
-            && attributes.forwarded_at.is_none()
-            && super::message_group_mentions::person(tx.conn(), attributes.creator_id)?;
-        let mut prepared = Self::rendered_body(tx, &attributes)?;
-        if (!groups_enabled || attributes.markdown_source.is_none())
-            && let Some(body) = &mut prepared
-        {
-            body.html = campfire_richtext::markdown::literal_group_mentions(&body.html);
+            && attributes.forwarded_at.is_none();
+        let author = if authored {
+            super::message_group_mentions::author(tx.conn(), attributes.creator_id)?
+        } else {
+            super::message_group_mentions::Author::Other
+        };
+        let groups_enabled = author != super::message_group_mentions::Author::Other;
+        let joining_author_id = (author == super::message_group_mentions::Author::Person
+            && !attributes.streaming)
+            .then_some(attributes.creator_id);
+        let mut prepared = Self::rendered_body(tx, &attributes, joining_author_id)?;
+        if let Some(body) = &mut prepared {
+            let kept = match attributes.markdown_source {
+                Some(_) => author.kinds(),
+                None => &[],
+            };
+            body.html =
+                campfire_richtext::markdown::literal_group_mentions_except(&body.html, kept);
         }
         let body = prepared.as_ref().map(|body| body.html.as_str());
         Self::validate_with_associations(tx.conn(), &attributes, true, loaded_associations)?
@@ -746,6 +768,14 @@ impl Message {
         }
 
         if !message.streaming {
+            // Join before @myagents snapshots the participants in this same message.
+            if let (Some(author_id), Some(body)) = (joining_author_id, body) {
+                let named = tx
+                    .rich_text()
+                    .try_mentioned_user_ids(tx.conn(), body)
+                    .map_err(crate::Error::Other)?;
+                super::direct_room_agent::add_mentioned(tx, message.room_id, author_id, &named)?;
+            }
             super::message_group_mentions::reconcile(tx, &message, None)?;
             if !importing {
                 message.invite_mentionees(tx, message.creator_id)?;
@@ -827,12 +857,16 @@ impl Message {
 
     /// `render_markdown_body`: the body a Markdown source renders to, when it's within the
     /// limit (a longer one fails validation instead); otherwise the body given, likewise.
-    fn rendered_body(tx: &Tx<'_>, attributes: &NewMessage) -> Result<Option<PreparedBody>> {
+    fn rendered_body(
+        tx: &Tx<'_>,
+        attributes: &NewMessage,
+        joining_author_id: Option<i64>,
+    ) -> Result<Option<PreparedBody>> {
         match &attributes.markdown_source {
             Some(source) if source.chars().count() <= SOURCE_LIMIT => {
                 let rendered = tx
                     .rich_text()
-                    .render_markdown(tx.conn(), source, attributes.room_id)
+                    .render_markdown(tx.conn(), source, attributes.room_id, joining_author_id)
                     .map_err(crate::error::Error::Other)?;
                 // Assigning Markdown to Rails' Action Text body canonicalizes before save.
                 Ok(Some(Self::prepare_body(tx, &rendered, true)?))
@@ -1257,7 +1291,7 @@ impl Message {
                 if source.chars().count() <= SOURCE_LIMIT {
                     let rendered = tx
                         .rich_text()
-                        .render_markdown(conn, source, self.room_id)
+                        .render_markdown(conn, source, self.room_id, None)
                         .map_err(crate::error::Error::Other)?;
                     Some(
                         [Some(rendered), changes.legacy_attachment_snapshot.clone()]
@@ -1274,13 +1308,13 @@ impl Message {
             _ => changes.body.clone(),
         };
         let groups_enabled = super::message_group_mentions::enabled(conn, self.id)?;
-        let body = body.map(|body| {
-            if groups_enabled && markdown_source.is_some() {
-                body
-            } else {
-                campfire_richtext::markdown::literal_group_mentions(&body)
-            }
-        });
+        let kept = if !groups_enabled || markdown_source.is_none() {
+            &[][..]
+        } else {
+            super::message_group_mentions::author(conn, self.creator_id)?.kinds()
+        };
+        let body = body
+            .map(|body| campfire_richtext::markdown::literal_group_mentions_except(&body, kept));
         let body = body
             .as_deref()
             .map(|body| {
@@ -1364,6 +1398,7 @@ impl Message {
             thread_id: self.thread_id,
             system_note: self.system_note,
             suppress_group_mentions: !groups_enabled,
+            relayed: false,
             outside_text: false,
             streaming: self.streaming,
             markdown_source: markdown_source.clone(),
@@ -2295,13 +2330,16 @@ impl Message {
                 None => false,
                 Some(agent) => {
                     agent.active(tx.conn())?
-                        && (agent.kind != crate::AgentKind::Personal
-                            || crate::models::agent_access::may_post(
+                        && match agent.kind {
+                            crate::AgentKind::Personal => crate::models::agent_access::may_post(
                                 tx.conn(),
                                 agent,
                                 self.room_id,
                                 self.thread_id,
-                            )?)
+                            )?,
+                            crate::AgentKind::Workspace => Room::find(tx.conn(), self.room_id)?
+                                .allows_poster(tx.conn(), self.creator_id)?,
+                        }
                 }
             };
             if !allowed {

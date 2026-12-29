@@ -4,20 +4,58 @@ use std::collections::{BTreeSet, HashSet};
 use campfire_richtext::markdown::{GroupMention, group_mentions};
 use rusqlite::{Connection, params};
 
-use super::{agent::Agent, workspace_presence_lease::Presence};
+use super::{agent::Agent, agent_access, direct_room_agent, workspace_presence_lease::Presence};
 use crate::sql::CachedStatements;
 use crate::{
-    Involvement, Membership, Message, Result, Room, ThreadInvolvement, Timestamp, Tx, User,
-    UserStatusSettings, WorkspacePresenceLease,
+    ChannelThread, Involvement, Membership, Message, Result, Room, ThreadInvolvement, Timestamp,
+    Tx, User, UserStatusSettings, WorkspacePresenceLease,
 };
 
 pub const CONFIRMATION_THRESHOLD: usize = 6;
 
 pub fn person(conn: &Connection, user_id: i64) -> Result<bool> {
-    let Some(user) = User::find_by_id(conn, user_id)? else {
-        return Ok(false);
+    Ok(author(conn, user_id)? == Author::Person)
+}
+
+/// Who is posting, as far as group mentions care.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Author {
+    Person,
+    Agent,
+    Other,
+}
+
+/// Every group word a person may use.
+pub const ALL_KINDS: [GroupMention; 6] = [
+    GroupMention::Channel,
+    GroupMention::Here,
+    GroupMention::Everyone,
+    GroupMention::Agents,
+    GroupMention::Humans,
+    GroupMention::MyAgents,
+];
+
+impl Author {
+    /// Agents may call on the people and agents they work with; the room-wide words, and
+    /// agents of one's own, stay a person's.
+    pub fn kinds(self) -> &'static [GroupMention] {
+        match self {
+            Self::Person => &ALL_KINDS,
+            Self::Agent => &[GroupMention::Agents, GroupMention::Humans],
+            Self::Other => &[],
+        }
+    }
+}
+
+pub fn author(conn: &Connection, user_id: i64) -> Result<Author> {
+    let Some(user) = User::find_by_id(conn, user_id)?.filter(User::is_active) else {
+        return Ok(Author::Other);
     };
-    Ok(user.is_active() && !user.is_bot() && Agent::for_user(conn, user_id)?.is_none())
+    Ok(match Agent::for_user(conn, user_id)? {
+        Some(agent) if agent.active(conn)? => Author::Agent,
+        None if !user.is_bot() => Author::Person,
+        _ => Author::Other,
+    })
 }
 
 #[derive(Default)]
@@ -36,6 +74,22 @@ impl Audience {
     }
 }
 
+/// A public channel thread starts without followers. Agents can already read it via the room.
+pub fn new_public_thread(
+    conn: &Connection,
+    room_id: i64,
+    author: i64,
+    source: &str,
+) -> Result<Audience> {
+    let mut kinds = kinds(source)?;
+    kinds.retain(|kind| matches!(kind, GroupMention::Agents | GroupMention::MyAgents));
+    if kinds.is_empty() {
+        return Ok(Audience::default());
+    }
+    let recipients = agents(conn, room_id, None, author, &kinds)?;
+    Ok(Audience { kinds, recipients })
+}
+
 pub fn resolve(
     conn: &Connection,
     room_id: i64,
@@ -48,9 +102,36 @@ pub fn resolve(
         kinds: kinds(source)?,
         recipients: Vec::new(),
     };
-    if audience.kinds.is_empty() || !person(conn, author)? {
+    if audience.kinds.is_empty() {
         return Ok(audience);
     }
+    let allowed = self::author(conn, author)?.kinds();
+    let (agent_kinds, people_kinds): (Vec<_>, Vec<_>) = audience
+        .kinds
+        .iter()
+        .copied()
+        .filter(|kind| allowed.contains(kind))
+        .partition(|kind| matches!(kind, GroupMention::Agents | GroupMention::MyAgents));
+    if !people_kinds.is_empty() {
+        audience.recipients = people(conn, room_id, thread_id, author, &people_kinds, now)?;
+    }
+    if !agent_kinds.is_empty() {
+        let recipients = agents(conn, room_id, thread_id, author, &agent_kinds)?;
+        audience.recipients.extend(recipients);
+    }
+    Ok(audience)
+}
+
+/// The members a people word reaches, by their own notification choices.
+fn people(
+    conn: &Connection,
+    room_id: i64,
+    thread_id: Option<i64>,
+    author: i64,
+    kinds: &[GroupMention],
+    now: Timestamp,
+) -> Result<Vec<(GroupMention, i64)>> {
+    let mut recipients = Vec::new();
     let room = Room::find(conn, room_id)?;
     let members = Membership::for_room_with_users(conn, room_id)?;
     let ids = members
@@ -65,7 +146,7 @@ pub fn resolve(
     let followers = thread_id
         .map(|id| thread_followers(conn, room_id, id))
         .transpose()?;
-    let presence = if audience.kinds.contains(&GroupMention::Here) {
+    let presence = if kinds.contains(&GroupMention::Here) {
         WorkspacePresenceLease::presence_by_user_id(conn, &ids, now)?
     } else {
         Default::default()
@@ -97,13 +178,56 @@ pub fn resolve(
             && settings.effective_presence(Presence::Online) == Presence::Online
             && !settings.manual_dnd_active(now)
             && !settings.out_of_office(now);
-        for &kind in &audience.kinds {
+        for &kind in kinds {
             if kind != GroupMention::Here || online {
-                audience.recipients.push((kind, user.id));
+                recipients.push((kind, user.id));
             }
         }
     }
-    Ok(audience)
+    Ok(recipients)
+}
+
+/// The live agents an agent word reaches: those that can read the conversation, members or
+/// taking part in the 1:1. `@myagents` keeps only the author's own.
+fn agents(
+    conn: &Connection,
+    room_id: i64,
+    thread_id: Option<i64>,
+    author: i64,
+    kinds: &[GroupMention],
+) -> Result<Vec<(GroupMention, i64)>> {
+    let member_ids: Vec<i64> = crate::sql::query_all(
+        conn,
+        "SELECT user_id FROM memberships WHERE room_id=? ORDER BY user_id",
+        [room_id],
+        |r| r.get(0),
+    )?;
+    let mut candidates = Agent::for_users(conn, &member_ids)?;
+    candidates.extend(direct_room_agent::participants(conn, room_id)?);
+    let thread = thread_id
+        .map(|id| ChannelThread::find(conn, id))
+        .transpose()?;
+    let mut recipients = Vec::new();
+    for agent in candidates {
+        if agent.user_id == author
+            || agent.paused()
+            || !agent.active(conn)?
+            || !agent_access::capability_for_agent(conn, agent.id, "read_messages", Some(room_id))?
+        {
+            continue;
+        }
+        if let Some(thread) = &thread
+            && !agent_access::thread_readable(conn, &agent, thread)?
+        {
+            continue;
+        }
+        for &kind in kinds {
+            if kind != GroupMention::MyAgents || agent.owner_id == Some(author) {
+                recipients.push((kind, agent.user_id));
+            }
+        }
+    }
+    Ok(recipients)
 }
 
 /// Unfollowing a thread leaves a `mentions` membership, which only a personal mention reaches.

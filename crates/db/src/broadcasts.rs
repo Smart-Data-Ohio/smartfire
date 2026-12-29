@@ -31,6 +31,10 @@ pub enum Broadcast {
     MembershipChanged {
         membership_id: i64,
     },
+    /// Who takes part in a room changed with no membership row: every member's open room reloads.
+    RoomManaged {
+        room_id: i64,
+    },
     UserStatus {
         user_id: i64,
     },

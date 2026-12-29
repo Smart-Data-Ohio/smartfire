@@ -37,6 +37,7 @@ import { NOTE_TO_SELF_PLACEHOLDER, roomIsNoteToSelf } from "../directs/note-to-s
 import { startHuddleFromCommand } from "../huddle/slash-huddle.ts";
 import { editLastOwnMessage } from "../messages/edit-last.ts";
 import { stickerText } from "../messages/message-files.ts";
+import { postingRefusal, roomPostingMode } from "../messages/permissions.ts";
 import { notePosted } from "../room/follow-posted.ts";
 import { AttachmentTray } from "./attachments/attachment-tray.tsx";
 import { DropOverlay, useDropTarget } from "./attachments/drop-zone.tsx";
@@ -288,6 +289,24 @@ function fitHeight(textarea: HTMLTextAreaElement): void {
 /** The commands that post what the author typed after them (`/remind` after its time). */
 const POSTING_COMMANDS: ReadonlySet<string> = new Set(["me", "remind", "shrug"]);
 
+export function Composer(props: ComposerProps) {
+  const closed = useStore((state) =>
+    postingRefusal(roomPostingMode(state, props.roomId), state.me?.user.role ?? null),
+  );
+
+  if (closed !== null) {
+    return (
+      <div className="composer">
+        <p className="composer-closed" role="status">
+          {closed}
+        </p>
+      </div>
+    );
+  }
+
+  return <ComposerForm {...props} />;
+}
+
 /**
  * The Markdown composer grows with its text to half the viewport. It sends by button on mobile
  * and supports desktop shortcuts. It formats with the toolbar or the chords, completes `@` `:` `/`
@@ -295,7 +314,7 @@ const POSTING_COMMANDS: ReadonlySet<string> = new Set(["me", "remind", "shrug"])
  * previews, and schedules. It keeps a per-conversation draft and tells the room you're typing.
  * While an agent replies here, its border carries the beam.
  */
-export function Composer({
+function ComposerForm({
   roomId,
   threadId = null,
   newThread,

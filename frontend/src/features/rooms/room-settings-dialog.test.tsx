@@ -48,6 +48,7 @@ function closedForm(patch: Partial<RoomForm> = {}): RoomForm {
     topic: null,
     voiceBitrate: null,
     voiceUserLimit: null,
+    postingMode: "normal",
     ...patch,
   };
 }

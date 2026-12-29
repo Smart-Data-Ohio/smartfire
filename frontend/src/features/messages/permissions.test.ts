@@ -30,6 +30,39 @@ describe("message permissions", () => {
     });
   });
 
+  it.each(["agent_only", "admin_only"] as const)(
+    "keeps reading and existing threads available in a %s room",
+    (postingMode) => {
+      const context = { ...member, postingMode };
+      expect(messagePermissions(own, context)).toMatchObject({
+        edit: false,
+        reply: false,
+        thread: false,
+        fizzy: false,
+        pin: true,
+        react: true,
+        save: true,
+        forward: true,
+        markUnread: true,
+      });
+
+      const existing = messageFixture(3, ROOM, {
+        thread: {
+          threadId: 4,
+          visibility: "public",
+          replyCount: 1,
+          lastReplyAt: "2026-03-02T16:00:00Z",
+          replierIds: [9],
+        },
+      });
+
+      expect(messagePermissions(existing, context).thread).toBe(true);
+      expect(messagePermissions(own, { ...context, viewerRole: "administrator" }).reply).toBe(
+        postingMode === "admin_only",
+      );
+    },
+  );
+
   it("refuses edits and deletes on system notes", () => {
     const note = messageFixture(3, ROOM, { creatorId: 7, systemNote: true });
 

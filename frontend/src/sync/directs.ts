@@ -15,6 +15,10 @@ export const directs = {
     runAction(directActions.create(userIds)),
   addMembers: (roomId: number, userIds: readonly number[]): Promise<RoomDetail> =>
     runAction(directActions.addMembers(roomId, userIds)),
+  addAgent: (roomId: number, agentId: number): Promise<RoomDetail> =>
+    runAction(directActions.addAgent(roomId, agentId)),
+  removeAgent: (roomId: number, agentId: number): Promise<RoomDetail> =>
+    runAction(directActions.removeAgent(roomId, agentId)),
   rename: (roomId: number, name: string | null): Promise<RoomDetail> =>
     runAction(directActions.rename(roomId, name)),
   close: (roomId: number): Promise<boolean> => runAction(directActions.close(roomId)),

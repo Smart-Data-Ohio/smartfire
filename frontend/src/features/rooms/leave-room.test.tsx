@@ -572,6 +572,7 @@ describe("room settings", () => {
       topic: null,
       voiceBitrate: null,
       voiceUserLimit: null,
+      postingMode: "normal",
       ...patch,
     };
   }

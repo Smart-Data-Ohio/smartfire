@@ -410,7 +410,9 @@ pub fn enqueue_for_message(tx: &mut Tx<'_>, message: &Message) -> Result<()> {
         |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
     )?;
     let mut recipients: Vec<(i64, &str)> = Vec::new();
-    if room.direct() {
+    if room.direct() && super::direct_room_agent::is_person_pair(tx.conn(), room.id)? {
+        recipients = participant_recipients(tx, message)?;
+    } else if room.direct() {
         recipients.extend(
             members
                 .iter()
@@ -449,8 +451,11 @@ pub fn enqueue_for_message(tx: &mut Tx<'_>, message: &Message) -> Result<()> {
             continue;
         }
         if let Some(thread_id) = message.thread_id
-            && !crate::ChannelThread::find(tx.conn(), thread_id)?
-                .readable_by(tx.conn(), agent.user_id)?
+            && !super::agent_access::thread_readable(
+                tx.conn(),
+                &agent,
+                &crate::ChannelThread::find(tx.conn(), thread_id)?,
+            )?
         {
             continue;
         }
@@ -490,6 +495,62 @@ pub fn enqueue_for_message(tx: &mut Tx<'_>, message: &Message) -> Result<()> {
     }
     Ok(())
 }
+/// Who a message in a 1:1 between two people wakes. An agent taking part hears it when the
+/// message mentions it, replies to one of its messages, or lands in a thread it is already in.
+fn participant_recipients(tx: &Tx<'_>, message: &Message) -> Result<Vec<(i64, &'static str)>> {
+    let agents = super::direct_room_agent::participants(tx.conn(), message.room_id)?;
+    if agents.is_empty() {
+        return Ok(Vec::new());
+    }
+    let named = match message.body_html(tx.conn())? {
+        Some(html) if !message.forwarded() => tx
+            .rich_text()
+            .try_mentioned_user_ids(tx.conn(), &html)
+            .map_err(crate::Error::Other)?,
+        _ => Vec::new(),
+    };
+    let grouped: Vec<i64> = query_all(
+        tx.conn(),
+        "SELECT user_id FROM message_group_mentions WHERE message_id=? AND kind IN ('agents','myagents')",
+        [message.id],
+        |r| r.get(0),
+    )?;
+    let replied_to = match message.reply_to_message_id {
+        Some(id) => Message::find_by_id(tx.conn(), id)?.map(|source| source.creator_id),
+        None => None,
+    };
+    let mut recipients = Vec::new();
+    for agent in agents {
+        if agent.user_id == message.creator_id
+            || !super::agent_access::capability_for_agent(
+                tx.conn(),
+                agent.id,
+                "read_messages",
+                Some(message.room_id),
+            )?
+        {
+            continue;
+        }
+        if named.contains(&agent.user_id) || grouped.contains(&agent.user_id) {
+            recipients.push((agent.id, "mention"));
+            continue;
+        }
+        let joined_thread = match message.thread_id {
+            Some(thread_id) => exists(
+                tx.conn(),
+                "SELECT 1 FROM messages WHERE thread_id=?1 AND creator_id=?2 AND id!=?3 \
+                 UNION ALL SELECT 1 FROM channel_threads t JOIN messages parent ON parent.id=t.parent_message_id WHERE t.id=?1 AND parent.creator_id=?2",
+                params![thread_id, agent.user_id, message.id],
+            )?,
+            None => false,
+        };
+        if replied_to == Some(agent.user_id) || joined_thread {
+            recipients.push((agent.id, "reply"));
+        }
+    }
+    Ok(recipients)
+}
+
 fn enqueue_webhook(tx: &mut Tx<'_>, e: &AgentEvent, wait: Duration) {
     tx.emit_after_commit(Event::job_in(
         wait,

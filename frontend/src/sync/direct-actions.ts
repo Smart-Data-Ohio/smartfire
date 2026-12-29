@@ -96,6 +96,25 @@ export const addMembers = Effect.fn("directs.addMembers")(function* (
   );
 });
 
+/** Brings one of the viewer's agents into a 1:1 between two people. */
+export const addAgent = Effect.fn("directs.addAgent")(function* (roomId: number, agentId: number) {
+  return yield* withRowTicket((since) =>
+    api.addDirectAgent(roomId, agentId).pipe(Effect.flatMap((detail) => landDetail(detail, since))),
+  );
+});
+
+/** Takes an agent out of a 1:1 between two people. */
+export const removeAgent = Effect.fn("directs.removeAgent")(function* (
+  roomId: number,
+  agentId: number,
+) {
+  return yield* withRowTicket((since) =>
+    api
+      .removeDirectAgent(roomId, agentId)
+      .pipe(Effect.flatMap((detail) => landDetail(detail, since))),
+  );
+});
+
 /** Names a group DM (blank or `null` goes back to the members' names). */
 export const rename = Effect.fn("directs.rename")(function* (roomId: number, name: string | null) {
   const trimmed = name?.trim() ?? "";

@@ -16,6 +16,7 @@ import { GithubSubscriptions } from "./github-subscriptions.tsx";
 import { InboundEmailSection } from "./inbound-email.tsx";
 import LeaveRoomDialog from "./leave-room-dialog.tsx";
 import { MemberList } from "./member-list.tsx";
+import { PostingField } from "./posting-field.tsx";
 import {
   DEFAULT_VOICE_BITRATE,
   hasMemberList,
@@ -215,6 +216,7 @@ export default function RoomSettingsDialog({
           topic: form.topic ?? "",
           voiceBitrate: form.voiceBitrate,
           voiceUserLimit: form.voiceUserLimit,
+          postingMode: form.postingMode,
         });
       },
       (failure: Error) => {
@@ -539,6 +541,12 @@ export default function RoomSettingsDialog({
             </p>
           ) : null}
         </div>
+        {readOnly ? null : (
+          <PostingField
+            value={draft.postingMode ?? "normal"}
+            onChange={(postingMode) => edit({ postingMode })}
+          />
+        )}
         {bitrateEditable ? (
           <>
             <div className="field">

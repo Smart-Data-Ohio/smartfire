@@ -69,6 +69,10 @@ pub async fn set_root_room(c: &mut Ctx) -> Result<Room> {
 /// `messages#preview`'s rendering: `source` as a message in `room_id` would present it.
 pub async fn render_preview(c: &Ctx, room_id: i64, source: String) -> Result<String> {
     let (app, request_host) = (c.app().clone(), Some(c.request.host()));
+    let joining_author_id = require_current_user(c)
+        .ok()
+        .filter(|user| !user.is_bot())
+        .map(|user| user.id);
     c.app()
         .db
         .read(move |conn| {
@@ -76,7 +80,7 @@ pub async fn render_preview(c: &Ctx, room_id: i64, source: String) -> Result<Str
                 .db
                 .env()
                 .rich_text
-                .render_markdown(conn, &source, room_id)
+                .render_markdown(conn, &source, room_id, joining_author_id)
                 .map_err(campfire_db::Error::Other)?;
             let resolver = DbResolver::new(conn, &app.secrets, app.clock.now());
             crate::rich_text::markdown_presentation(
@@ -221,6 +225,7 @@ pub async fn update_markdown_source(
                 },
             )?;
             changes.add_attachment_blob_ids = blobs.iter().map(|blob| blob.id).collect();
+            Room::find(tx.conn(), message.room_id)?.check_poster(tx.conn(), actor_id)?;
             message.edit(tx, changes)?;
             for blob in &blobs {
                 attachments::enqueue_analysis(tx, blob);
@@ -250,6 +255,10 @@ fn render_record_invalid(c: &mut Ctx, error: Error) -> Result {
     let Error::Internal(error) = error else {
         return Err(error);
     };
+    if let Some(campfire_db::Error::PostingRestricted(mode)) = error.downcast_ref() {
+        let body = serde_json::json!({ "error": mode.refusal() }).to_string();
+        return Ok(c.render(StatusCode::FORBIDDEN, &format::JSON, body));
+    }
     let Some(campfire_db::Error::RecordInvalid(errors)) =
         error.downcast_ref::<campfire_db::Error>()
     else {
@@ -848,6 +857,7 @@ pub(crate) async fn update_message(
             {
                 return Err(campfire_db::Error::RecordNotFound("ChannelThread"));
             }
+            Room::find(tx.conn(), message.room_id)?.check_poster(tx.conn(), actor_id)?;
             let blob = attachment_blob(tx, attachment, attributes.attachment_policy, "attachment")?;
             if attachment_given {
                 message.replace_attachment_for(tx, blob.as_ref().map(|blob| blob.id), actor_id)?;

@@ -85,10 +85,12 @@ fn capability_policy_sql(agent: &str, room: &str, cap: &str, event_history: bool
     ))")
 }
 
-/// Owner conversations never join the bot: event delivery continues to require membership.
+/// Owner conversations never join the bot, so they send it no events unless it takes part in a
+/// 1:1 (`direct_room_agent`). Removing it from one ends this access there.
 pub fn owner_dm_sql(agent: &str, room: &str) -> String {
+    let removed = super::direct_room_agent::removed_sql(agent, room);
     format!(
-        "{agent}.kind='personal' AND {agent}.owner_id!={agent}.user_id AND EXISTS (SELECT 1 FROM rooms owner_dm JOIN memberships owner_member ON owner_member.room_id=owner_dm.id AND owner_member.user_id={agent}.owner_id WHERE owner_dm.id=({room}) AND owner_dm.type='Rooms::Direct' AND owner_dm.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM memberships bot_member WHERE bot_member.room_id=owner_dm.id AND bot_member.user_id={agent}.user_id))"
+        "{agent}.kind='personal' AND {agent}.owner_id!={agent}.user_id AND NOT {removed} AND EXISTS (SELECT 1 FROM rooms owner_dm JOIN memberships owner_member ON owner_member.room_id=owner_dm.id AND owner_member.user_id={agent}.owner_id WHERE owner_dm.id=({room}) AND owner_dm.type='Rooms::Direct' AND owner_dm.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM memberships bot_member WHERE bot_member.room_id=owner_dm.id AND bot_member.user_id={agent}.user_id))"
     )
 }
 
@@ -111,10 +113,13 @@ pub fn chosen_capabilities(conn: &Connection, agent_id: i64) -> Result<Option<Ve
         .transpose()
 }
 
-/// Whether a personal agent may still post here. Its unfinished streams outlive its access.
+/// Whether an agent may still post here. Its unfinished streams outlive its access.
 pub fn may_post(conn: &Connection, agent: &Agent, room: i64, thread: Option<i64>) -> Result<bool> {
+    let Some(found) = find_room(conn, agent, room)? else {
+        return Ok(false);
+    };
     Ok(!agent.paused()
-        && find_room(conn, agent, room)?.is_some()
+        && found.allows_poster(conn, agent.user_id)?
         && capability_for_agent(conn, agent.id, "post_messages", Some(room))?
         && match thread {
             Some(id) => thread_readable(conn, agent, &ChannelThread::find(conn, id)?)?,
@@ -296,8 +301,8 @@ pub fn has_capability_anywhere(conn: &Connection, agent_id: i64, capability: &st
 }
 
 /// Whether any room could send the agent events. Only the rooms it could be are checked: those a
-/// workspace agent was granted, and those a personal one is in (an owner DM it isn't in sends
-/// none).
+/// workspace agent was granted, those a personal one is in, and the 1:1s it takes part in (an
+/// owner DM it is neither in nor part of sends none).
 pub fn receives_events(conn: &Connection, agent_id: i64) -> Result<bool> {
     Ok(conn.query_row(
         &format!(
@@ -307,8 +312,12 @@ pub fn receives_events(conn: &Connection, agent_id: i64) -> Result<bool> {
                 UNION ALL
                 SELECT member.room_id FROM agents a JOIN memberships member ON member.user_id=a.user_id
                 WHERE a.id=?1 AND a.kind='personal'
+                UNION ALL
+                SELECT dra.room_id FROM direct_room_agents dra JOIN agents a ON a.id=dra.agent_id
+                WHERE a.id=?1 AND ({})
              ) event_room WHERE ({}))",
             capability_sql("?1", "NULL", "'read_messages'"),
+            super::direct_room_agent::participating_sql("a", "dra.room_id"),
             capability_sql("?1", "event_room.room_id", "'read_messages'")
         ),
         [agent_id],

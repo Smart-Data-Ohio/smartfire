@@ -56,6 +56,8 @@ async fn spa_api_fizzy_message_creation_http_matrix() {
         "revoked",
         "probe_failure",
         "locked",
+        "restricted",
+        "restricted_after_create",
         "locked_after_create",
         "long_reply",
         "nonmember",
@@ -178,6 +180,15 @@ async fn run(case: &str, api_mode: bool) -> (serde_json::Value, Vec<(String, Str
             .await
             .unwrap();
     }
+    if case == "restricted" {
+        app.db()
+            .write(move |tx| {
+                campfire_db::Room::find(tx.conn(), room_id)?
+                    .update_posting_mode(tx, campfire_db::PostingMode::AgentOnly)
+            })
+            .await
+            .unwrap();
+    }
     if matches!(case, "locked" | "locked_new") {
         let id = thread.as_ref().unwrap().id;
         app.db()
@@ -243,7 +254,8 @@ async fn run(case: &str, api_mode: bool) -> (serde_json::Value, Vec<(String, Str
         None
     };
     drop(listener);
-    let gate = (case == "locked_after_create").then(|| Arc::new(ResponseGate::default()));
+    let gate = matches!(case, "locked_after_create" | "restricted_after_create")
+        .then(|| Arc::new(ResponseGate::default()));
     let mut create_route = Route::new(
         "POST",
         "127.0.0.1",
@@ -344,10 +356,14 @@ async fn run(case: &str, api_mode: bool) -> (serde_json::Value, Vec<(String, Str
     });
     let locker = gate.map(|gate| {
         let db = app.db().clone();
-        let id = thread.as_ref().unwrap().id;
+        let thread_id = thread.as_ref().map(|thread| thread.id);
         tokio::spawn(async move {
             gate.entered.notified().await;
             db.write(move |tx| {
+                let Some(id) = thread_id else {
+                    return campfire_db::Room::find(tx.conn(), room_id)?
+                        .update_posting_mode(tx, campfire_db::PostingMode::AgentOnly);
+                };
                 tx.conn().execute(
                     "UPDATE channel_threads SET locked_at=? WHERE id=?",
                     rusqlite::params![tx.now(), id],
@@ -393,6 +409,7 @@ async fn run(case: &str, api_mode: bool) -> (serde_json::Value, Vec<(String, Str
             | "wrong_room_thread"
             | "wrong_room_thread_post" => StatusCode::NOT_FOUND,
             "locked" => StatusCode::CONFLICT,
+            "restricted" => StatusCode::FORBIDDEN,
             "new_failure" | "probe_failure" | "create_unreachable" | "invalid_unreachable" => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
@@ -473,7 +490,9 @@ async fn run(case: &str, api_mode: bool) -> (serde_json::Value, Vec<(String, Str
             "readonly" => "FizzyReadOnly",
             "no_connection" => "FizzyNotConnected",
             "locked" => "FizzyThreadLocked",
-            "long_reply" | "enqueue_rollback" | "locked_after_create" => "FizzyReplyFailed",
+            "restricted" => "Forbidden",
+            "long_reply" | "enqueue_rollback" | "locked_after_create"
+            | "restricted_after_create" => "FizzyReplyFailed",
             "refused" | "create_failure" => "FizzyRefused",
             _ => panic!("unexpected case: {case}"),
         };
@@ -498,6 +517,11 @@ async fn run(case: &str, api_mode: bool) -> (serde_json::Value, Vec<(String, Str
             ),
             "no_connection" => assert_eq!(message, "Connect Fizzy on your profile first."),
             "locked" => assert_eq!(message, "This thread is locked"),
+            "restricted" => {
+                assert!(message.contains("Only agents can post"));
+                let received = server.as_ref().unwrap().received.lock().unwrap();
+                assert_eq!(received.len(), 0);
+            }
             "refused" => assert_eq!(
                 message,
                 "Fizzy refused the new card (Fizzy refused: Board denied)."
@@ -508,7 +532,10 @@ async fn run(case: &str, api_mode: bool) -> (serde_json::Value, Vec<(String, Str
             "create_unreachable" => {
                 assert!(message.starts_with("Fizzy refused the new card (Could not reach Fizzy ("))
             }
-            "long_reply" | "enqueue_rollback" | "locked_after_create" => {
+            "long_reply"
+            | "enqueue_rollback"
+            | "locked_after_create"
+            | "restricted_after_create" => {
                 assert!(
                     message.starts_with(
                         "Fizzy card #580 created, but the reply could not be posted ("
@@ -517,10 +544,10 @@ async fn run(case: &str, api_mode: bool) -> (serde_json::Value, Vec<(String, Str
                 assert_eq!(json["number"], "580");
                 assert_eq!(json["url"], url);
                 if case != "long_reply" {
-                    let details = if case == "locked_after_create" {
-                        "This thread is locked"
-                    } else {
-                        "A local error prevented posting the reply"
+                    let details = match case {
+                        "locked_after_create" => "This thread is locked",
+                        "restricted_after_create" => "Only agents can post in this channel",
+                        _ => "A local error prevented posting the reply",
                     };
                     assert_eq!(
                         message,

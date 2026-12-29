@@ -70,6 +70,7 @@ function openForm(users: readonly User[]): RoomForm {
     topic: null,
     voiceBitrate: null,
     voiceUserLimit: null,
+    postingMode: "normal",
   };
 }
 

@@ -480,3 +480,80 @@ fn group_mentions_announcement_copies_stay_literal_including_legacy_edits() {
     });
     assert!(ids(&t, &edit(&t, copy, "@everyone")).is_empty());
 }
+
+/// `(kind, user)` saved for a message.
+fn saved(t: &TestDb, message: &Message) -> Vec<(String, i64)> {
+    let message = message.id;
+    t.read(|conn| {
+        Ok(conn
+            .prepare("SELECT kind,user_id FROM message_group_mentions WHERE message_id=? ORDER BY kind,user_id")?
+            .query_map([message], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+}
+
+fn post_as(t: &TestDb, author: &str, source: &str) -> Message {
+    let (author, source) = (id(author), source.to_owned());
+    t.write(move |tx| {
+        Message::create(
+            tx,
+            NewMessage {
+                room_id: id("designers"),
+                creator_id: author,
+                markdown_source: Some(source),
+                ..Default::default()
+            },
+        )
+    })
+}
+
+#[test]
+fn agent_group_words_reach_member_agents_and_keep_the_owner_at_posting_time() {
+    let t = setup();
+    t.write(|tx| crate::Room::find(tx.conn(), id("designers"))?.grant_to(tx, &[id("bender")]));
+    let row = |kind: &str, user: &str| (kind.to_owned(), id(user));
+
+    let mine = post_as(&t, "david", "@myagents");
+    assert_eq!(saved(&t, &mine), [row("myagents", "bender")]);
+    assert!(saved(&t, &post_as(&t, "jason", "@myagents")).is_empty());
+    assert_eq!(
+        saved(&t, &post_as(&t, "jason", "@agents")),
+        [row("agents", "bender")]
+    );
+    let humans = post_as(&t, "david", "@humans");
+    let people: std::collections::BTreeSet<_> =
+        saved(&t, &humans).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(
+        people,
+        [id("jason"), id("jz"), id("kevin")].into_iter().collect()
+    );
+
+    // An agent may call people and other agents, never `@channel`, and not itself.
+    let from_agent = post_as(&t, "bender", "@channel @agents @humans @myagents");
+    let kinds: std::collections::BTreeSet<_> = saved(&t, &from_agent)
+        .into_iter()
+        .map(|(kind, _)| kind)
+        .collect();
+    assert_eq!(kinds, ["humans".to_owned()].into_iter().collect());
+
+    // Ownership is as it was when the message was posted.
+    t.write(|tx| {
+        tx.conn().execute(
+            "UPDATE agents SET owner_id=? WHERE id=?",
+            [id("jason"), id("bender_agent")],
+        )?;
+        Ok(())
+    });
+    assert_eq!(saved(&t, &mine), [row("myagents", "bender")]);
+    assert!(ids(&t, &mine).contains(&id("bender")));
+
+    // A suspended agent is left out.
+    t.write(|tx| {
+        tx.conn().execute(
+            "UPDATE agents SET suspended_at='2026-01-01 00:00:00' WHERE id=?",
+            [id("bender_agent")],
+        )?;
+        Ok(())
+    });
+    assert!(saved(&t, &post_as(&t, "david", "@agents")).is_empty());
+}

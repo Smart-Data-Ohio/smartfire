@@ -2,8 +2,11 @@
 //! each one): direct uploads, autocomplete, slash commands, preview and scheduled messages.
 //! Each reuses the classic action's lookup or write, so the classic pages see the same frames.
 
+use std::collections::HashSet;
+
 use campfire_api_types as api;
 use campfire_app::app::AppCtx;
+use campfire_db::models::direct_room_agent;
 use campfire_db::models::message_group_mentions::{self, Audience, CONFIRMATION_THRESHOLD};
 use campfire_db::{
     ChannelThread, Message, NewScheduledMessage, Room, ScheduledMessage, UserStatusSettings,
@@ -160,8 +163,19 @@ async fn index_user_suggestions(c: &mut Ctx) -> Result {
                 return Ok(None);
             }
             let room = room.flatten().map(|room| room.id);
-            let (users, _) =
+            let (mut users, _) =
                 autocomplete_users::page(conn, room, query.as_deref(), 0, USER_SUGGESTIONS)?;
+            let mut joining = HashSet::new();
+            if let Some(room) = room {
+                for (agent, joins) in
+                    direct_room_agent::suggestions(conn, room, viewer, query.as_deref())?
+                {
+                    if joins {
+                        joining.insert(agent.id);
+                    }
+                    users.push(agent);
+                }
+            }
             let ids = users.iter().map(|user| user.id).collect::<Vec<_>>();
             let settings = UserStatusSettings::for_ids(conn, &ids)?;
             let extras = dto::UserExtras::load(conn, users.iter())?;
@@ -175,6 +189,7 @@ async fn index_user_suggestions(c: &mut Ctx) -> Result {
                             mention_token: Some(campfire_richtext::markdown::user_mention_token(
                                 user.id,
                             )),
+                            joins_on_mention: joining.contains(&user.id),
                         })
                     })
                     .collect::<Vec<_>>(),
@@ -927,7 +942,7 @@ async fn check_group_mentions(c: &mut Ctx) -> Result {
                 None => input.markdown_source,
             };
             let mut thread_id = thread_id;
-            let mut starts_empty = false;
+            let mut new_public_thread = false;
             if let Some(new_thread) = &input.new_thread {
                 let existing = match new_thread.parent_message_id {
                     Some(id) => {
@@ -939,16 +954,16 @@ async fn check_group_mentions(c: &mut Ctx) -> Result {
                     }
                     None => None,
                 };
-                // One the author can't read isn't told apart from one that doesn't exist.
                 match existing {
                     Some(thread) if thread.readable_by(conn, author)? => {
                         thread_id = Some(thread.id);
                     }
-                    Some(_) => starts_empty = true,
-                    None => {
-                        starts_empty = new_thread.visibility == api::ThreadVisibility::Private
-                            || !room.direct();
+                    Some(_) => return Ok(Audience::default()),
+                    None if new_thread.visibility == api::ThreadVisibility::Private => {
+                        return Ok(Audience::default());
                     }
+                    // A public DM thread enrolls everyone.
+                    None => new_public_thread = !room.direct(),
                 }
             }
             if let Some(previous) = &input.previous_markdown_source
@@ -956,9 +971,13 @@ async fn check_group_mentions(c: &mut Ctx) -> Result {
             {
                 return Ok(Audience::default());
             }
-            // A new thread has no followers yet, except a direct room's, which enrolls everyone.
-            if starts_empty {
-                return Ok(Audience::default());
+            if new_public_thread {
+                return message_group_mentions::new_public_thread(
+                    conn,
+                    room.id,
+                    author,
+                    &markdown_source,
+                );
             }
             message_group_mentions::resolve(conn, room.id, thread_id, author, &markdown_source, now)
         })

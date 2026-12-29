@@ -49,6 +49,10 @@ pub struct TemplateRoom {
     pub announcement: bool,
     pub voice_bitrate: Option<i64>,
     pub voice_user_limit: Option<i64>,
+    /// Absent from older template files.
+    #[serde(default)]
+    #[ts(as = "Option<crate::PostingMode>", optional)]
+    pub posting_mode: crate::PostingMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

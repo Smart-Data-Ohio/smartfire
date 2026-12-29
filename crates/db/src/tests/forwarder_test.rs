@@ -102,6 +102,32 @@ fn forward_one(t: &TestDb, source: &Message, room: &str, note: Option<&'static s
 }
 
 #[test]
+fn a_restricted_destination_refuses_the_whole_forward_before_copying_blobs() {
+    let t = frozen();
+    let message = source(&t);
+    let copier = Copier::default();
+    t.write(|tx| {
+        crate::Room::find(tx.conn(), id("watercooler"))?
+            .update_posting_mode(tx, crate::PostingMode::AgentOnly)
+    });
+    let result = forward(
+        &t,
+        &message,
+        vec![
+            Destination::room(id("designers")),
+            Destination::room(id("watercooler")),
+        ],
+        None,
+        &copier,
+    );
+    assert!(matches!(
+        result,
+        Err(Error::PostingRestricted(crate::PostingMode::AgentOnly))
+    ));
+    assert!(copier.made.lock().unwrap().is_empty());
+}
+
+#[test]
 fn forwards_snapshot_webhook_embeds_and_attribution_after_source_deletion() {
     use crate::models::channel_webhook::{ChannelWebhook, WebhookMessage};
     use serde_json::json;

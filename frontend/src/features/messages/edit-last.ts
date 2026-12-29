@@ -2,7 +2,7 @@ import type { MessageDTO } from "../../store/model.ts";
 import type { State } from "../../store/state.ts";
 import { store } from "../../store/store.ts";
 import { startEditing } from "./editing-store.ts";
-import { messagePermissions } from "./permissions.ts";
+import { messagePermissions, roomPostingMode } from "./permissions.ts";
 
 /**
  * The newest message the viewer may edit in a conversation's loaded window: the room's root
@@ -26,6 +26,7 @@ export function lastEditableMessage(
 
   const context = {
     viewerId,
+    postingMode: roomPostingMode(state, roomId),
     viewerRole: state.me?.user.role ?? null,
     roomKind: state.rooms[roomId]?.detail?.room.kind ?? null,
     threadStatus: threadId === null ? null : (state.threads[threadId]?.status ?? null),

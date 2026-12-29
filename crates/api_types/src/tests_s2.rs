@@ -397,6 +397,7 @@ fn autocomplete_round_trips() {
         suggestions: vec![UserSuggestion {
             user: user(),
             mention_token: Some("@[Ada Lovelace]".into()),
+            joins_on_mention: false,
         }],
     })
     .unwrap();

@@ -37,6 +37,7 @@ const form: RoomForm = {
   topic: null,
   voiceBitrate: null,
   voiceUserLimit: null,
+  postingMode: "normal",
 };
 
 const seed = () => {

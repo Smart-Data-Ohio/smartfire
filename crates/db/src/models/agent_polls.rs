@@ -18,6 +18,9 @@ pub fn create(
             403,
         )));
     }
+    if let Some(refusal) = agent_posting::posting_mode_refusal(tx.conn(), agent_id, room_id)? {
+        return Ok(Err(refusal));
+    }
     if let Some(denial) = agent_posting::check_budget(tx, agent_id, agent_posting::Cap::Messages)? {
         return Ok(Err(ServiceResult::budget(denial)));
     }

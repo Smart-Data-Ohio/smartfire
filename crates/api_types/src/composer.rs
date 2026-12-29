@@ -30,6 +30,10 @@ pub struct UserSuggestion {
     /// Display names can repeat or change. Legacy `@[Exact Name]` tokens still resolve by name.
     /// Nullable for compatibility with older servers that cannot mention duplicate names.
     pub mention_token: Option<String>,
+    /// An agent not in this 1:1 yet: naming it brings it in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub joins_on_mention: bool,
 }
 
 /// Where an icon comes from (`Icons::lookup` order: brand, then custom, then emoji).

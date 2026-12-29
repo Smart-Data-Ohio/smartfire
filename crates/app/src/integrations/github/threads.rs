@@ -138,6 +138,7 @@ pub fn discuss(
     if let Some(existing) = PullRequestThread::for_room_pr(tx.conn(), room_id, pull_request_id)? {
         return Ok(existing);
     }
+    Room::find(tx.conn(), room_id)?.check_poster(tx.conn(), user_id)?;
     let thread = ChannelThread::create(
         tx,
         campfire_db::NewChannelThread {

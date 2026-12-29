@@ -151,11 +151,15 @@ pub fn can_subscribe(conn: &Connection, agent: i64, arguments: &Arguments) -> Re
         return super::agent_access::receives_events(conn, agent);
     };
     let capability = super::agent_access::event_capability_sql("?1", "r.id", "'read_messages'");
+    let participating = super::direct_room_agent::participating_sql("a", "r.id");
     for room in rooms {
         if !exists(
             conn,
             &format!(
-                "SELECT 1 FROM rooms r JOIN memberships member ON member.room_id=r.id JOIN agents a ON a.user_id=member.user_id WHERE a.id=?1 AND r.id=?2 AND ({capability})"
+                "SELECT 1 FROM rooms r JOIN agents a ON a.id=?1 WHERE r.id=?2
+                 AND (EXISTS (SELECT 1 FROM memberships m WHERE m.room_id=r.id AND m.user_id=a.user_id)
+                      OR ({participating}))
+                 AND ({capability})"
             ),
             params![agent, room],
         )? {

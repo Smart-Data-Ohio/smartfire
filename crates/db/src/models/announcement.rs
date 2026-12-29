@@ -439,11 +439,23 @@ pub fn deliver(tx: &mut Tx<'_>, publication: i64) -> crate::Result<Vec<(Message,
             )?;
             changed.push((copy, false));
         } else {
+            // A follow posts for whoever set it up, so that person must be able to post there.
+            let follower = query_one(
+                tx.conn(),
+                "SELECT creator_id FROM announcement_follows WHERE source_room_id=? AND target_room_id=?",
+                [source.room_id, room_id],
+                |r| r.get::<_, i64>(0),
+            )?
+            .unwrap_or(source.creator_id);
+            if !Room::find(tx.conn(), room_id)?.allows_poster(tx.conn(), follower)? {
+                continue;
+            }
             let mut copy = Message::create(
                 tx,
                 NewMessage {
                     room_id,
                     creator_id: source.creator_id,
+                    relayed: true,
                     suppress_group_mentions: true,
                     body: body.clone(),
                     copied_body: true,

@@ -9,6 +9,8 @@ export function mentionsViewer(
     viewerId !== null &&
     (message.bodyHtml.includes(`data-user-id="${viewerId}"`) ||
       (viewerId !== message.creatorId &&
-        /<span\b[^>]*\sdata-group-mention="(?:channel|here|everyone)"/.test(message.bodyHtml)))
+        /<span\b[^>]*\sdata-group-mention="(?:channel|here|everyone|humans)"/.test(
+          message.bodyHtml,
+        )))
   );
 }

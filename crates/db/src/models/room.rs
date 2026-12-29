@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::database::Tx;
 use crate::error::{Errors, OptionalExt, Result};
 use crate::events::Event;
-use crate::models::{Membership, Message, StageRole, User};
+use crate::models::{Agent, Membership, Message, StageRole, User};
 use crate::sql::{self, CachedStatements, field, placeholders, query_all, query_one};
 use crate::time::Timestamp;
 
@@ -72,6 +72,65 @@ impl FromSql for RoomType {
     }
 }
 
+/// Who may post in a room. Direct messages always behave as [`PostingMode::Normal`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PostingMode {
+    /// Everyone with access to the room.
+    #[default]
+    Normal,
+    /// People only: no agents or bots.
+    HumanOnly,
+    /// Agents and bots only, workspace administrators included.
+    AgentOnly,
+    /// Workspace administrators only, not their personal agents.
+    AdminOnly,
+}
+
+impl PostingMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::HumanOnly => "human_only",
+            Self::AgentOnly => "agent_only",
+            Self::AdminOnly => "admin_only",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "normal" => Some(Self::Normal),
+            "human_only" => Some(Self::HumanOnly),
+            "agent_only" => Some(Self::AgentOnly),
+            "admin_only" => Some(Self::AdminOnly),
+            _ => None,
+        }
+    }
+
+    /// What a refused poster is told.
+    pub fn refusal(self) -> &'static str {
+        match self {
+            Self::Normal => "You can't post in this channel",
+            Self::HumanOnly => "Only people can post in this channel",
+            Self::AgentOnly => "Only agents can post in this channel",
+            Self::AdminOnly => "Only administrators can post in this channel",
+        }
+    }
+}
+
+impl ToSql for PostingMode {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(ToSqlOutput::from(self.as_str()))
+    }
+}
+
+impl FromSql for PostingMode {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let name = value.as_str()?;
+        Self::from_name(name)
+            .ok_or_else(|| FromSqlError::Other(format!("unknown posting mode {name:?}").into()))
+    }
+}
+
 /// How an open room grants initial memberships on creation or conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenRoomGrants {
@@ -115,6 +174,7 @@ pub struct Room {
     pub voice_bitrate: Option<i64>,
     pub voice_user_limit: Option<i64>,
     pub workspace_category_id: Option<i64>,
+    pub posting_mode: PostingMode,
 }
 
 /// `user.rooms`: `has_many :rooms, -> { alive }, through: :memberships` (`app/models/user.rb`).
@@ -153,12 +213,13 @@ impl Room {
             voice_bitrate: field(row, "voice_bitrate")?,
             voice_user_limit: field(row, "voice_user_limit")?,
             workspace_category_id: field(row, "workspace_category_id")?,
+            posting_mode: field(row, "posting_mode")?,
         })
     }
 
     /// The room's columns as `r_<column>`, for a join that reads its rows with
     /// [`Room::from_prefixed_row`].
-    pub(crate) const PREFIXED_COLUMNS: &str = r#""rooms"."id" AS r_id, "rooms"."created_at" AS r_created_at, "rooms"."creator_id" AS r_creator_id, "rooms"."deleted_at" AS r_deleted_at, "rooms"."destroy_enqueued_at" AS r_destroy_enqueued_at, "rooms"."direct_member_key" AS r_direct_member_key, "rooms"."icon_name" AS r_icon_name, "rooms"."inbound_email_token" AS r_inbound_email_token, "rooms"."name" AS r_name, "rooms"."pins_changed_at" AS r_pins_changed_at, "rooms"."type" AS r_type, "rooms"."updated_at" AS r_updated_at, "rooms"."topic" AS r_topic, "rooms"."announcement" AS r_announcement, "rooms"."voice_bitrate" AS r_voice_bitrate, "rooms"."voice_user_limit" AS r_voice_user_limit, "rooms"."workspace_category_id" AS r_workspace_category_id"#;
+    pub(crate) const PREFIXED_COLUMNS: &str = r#""rooms"."id" AS r_id, "rooms"."created_at" AS r_created_at, "rooms"."creator_id" AS r_creator_id, "rooms"."deleted_at" AS r_deleted_at, "rooms"."destroy_enqueued_at" AS r_destroy_enqueued_at, "rooms"."direct_member_key" AS r_direct_member_key, "rooms"."icon_name" AS r_icon_name, "rooms"."inbound_email_token" AS r_inbound_email_token, "rooms"."name" AS r_name, "rooms"."pins_changed_at" AS r_pins_changed_at, "rooms"."type" AS r_type, "rooms"."updated_at" AS r_updated_at, "rooms"."topic" AS r_topic, "rooms"."announcement" AS r_announcement, "rooms"."voice_bitrate" AS r_voice_bitrate, "rooms"."voice_user_limit" AS r_voice_user_limit, "rooms"."workspace_category_id" AS r_workspace_category_id, "rooms"."posting_mode" AS r_posting_mode"#;
 
     pub(crate) fn from_prefixed_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
@@ -179,6 +240,7 @@ impl Room {
             voice_bitrate: field(row, "r_voice_bitrate")?,
             voice_user_limit: field(row, "r_voice_user_limit")?,
             workspace_category_id: field(row, "r_workspace_category_id")?,
+            posting_mode: field(row, "r_posting_mode")?,
         })
     }
 
@@ -850,6 +912,73 @@ impl Room {
             params![topic, self.updated_at, self.id],
         )?;
         self.topic = topic;
+        Ok(())
+    }
+
+    /// The one authority on who may post here. `bot` is true for agents and legacy bots.
+    pub fn can_post(&self, user: &User, bot: bool) -> bool {
+        if self.direct() || self.posting_mode == PostingMode::Normal {
+            return true;
+        }
+        if bot {
+            // Channel webhook authors are stored deactivated so they stay out of user lists.
+            let active = if user.role == crate::Role::WebhookAuthor {
+                !user.is_banned()
+            } else {
+                user.status == crate::Status::Active
+            };
+            return active && self.allows_active_bot();
+        }
+        if !user.is_active() {
+            return false;
+        }
+        self.posting_mode == PostingMode::HumanOnly
+            || (self.posting_mode == PostingMode::AdminOnly && user.is_administrator())
+    }
+
+    /// Also used before creating the inbound email bot.
+    pub fn allows_active_bot(&self) -> bool {
+        self.direct()
+            || matches!(
+                self.posting_mode,
+                PostingMode::Normal | PostingMode::AgentOnly
+            )
+    }
+
+    /// [`Self::can_post`] for `user_id`.
+    pub fn allows_poster(&self, conn: &Connection, user_id: i64) -> Result<bool> {
+        if self.direct() || self.posting_mode == PostingMode::Normal {
+            return Ok(true);
+        }
+        let user = User::find(conn, user_id)?;
+        let bot = user.is_bot() || Agent::for_user(conn, user_id)?.is_some();
+        Ok(self.can_post(&user, bot))
+    }
+
+    /// Refuses a post by `user_id` that the posting mode doesn't allow.
+    pub fn check_poster(&self, conn: &Connection, user_id: i64) -> Result<()> {
+        if self.allows_poster(conn, user_id)? {
+            Ok(())
+        } else {
+            Err(crate::Error::PostingRestricted(self.posting_mode))
+        }
+    }
+
+    pub fn update_posting_mode(&mut self, tx: &mut Tx<'_>, mode: PostingMode) -> Result<()> {
+        if mode == self.posting_mode {
+            return Ok(());
+        }
+        if self.direct() {
+            let mut errors = Errors::default();
+            errors.add("posting_mode", "can't be set on a direct message");
+            return errors.into_result();
+        }
+        self.updated_at = tx.now();
+        tx.conn().execute_cached(
+            "UPDATE rooms SET posting_mode=?,updated_at=? WHERE id=?",
+            params![mode, self.updated_at, self.id],
+        )?;
+        self.posting_mode = mode;
         Ok(())
     }
 

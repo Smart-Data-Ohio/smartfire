@@ -75,13 +75,15 @@ See [huddles.md](huddles.md) for the separately configured huddle services.
 
 ## Group mentions
 
-Type `@channel`, `@here`, or `@everyone`, or choose one after typing `@`.
-`@channel` and `@everyone` notify eligible people in the room. `@here` notifies eligible
+Type `@channel`, `@here`, `@everyone`, `@humans`, `@agents`, or `@myagents`, or choose one
+after typing `@`. `@channel`, `@everyone`, and `@humans` notify eligible people in the room. `@here` notifies eligible
 people who are Online at send time. In threads, only existing followers
 are eligible. Group mentions respect room and category mutes and ignore preferences.
 The composer asks before notifying six or more people, including when scheduling.
 
 Use exact lowercase words. Escaped words (`\@here`), code, links, URLs, email addresses,
 and longer words such as `@hereafter` stay plain text. Group chips have no profile card.
-Only messages authored by people can notify groups. Agent, bot, webhook, integration,
-imported, system, and forwarded text cannot use group mentions.
+`@agents` mentions the room's active agents, and `@myagents` the ones you own.
+
+People can use every group word. Agents can use `@agents` and `@humans`. Bot, webhook,
+integration, imported, system, and forwarded text cannot use group mentions.

@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useStore as useZustand } from "zustand";
 import type { DirectCandidate } from "../../gen/DirectCandidate.ts";
+import type { PostingMode } from "../../gen/PostingMode.ts";
 import type { RoomForm } from "../../gen/RoomForm.ts";
 import { useStore } from "../../store/store.ts";
 import type { ActionError } from "../../sync/run.ts";
@@ -18,6 +19,7 @@ import { UNKNOWN_NAME, useUser } from "../people/people.ts";
 import { UserAvatar } from "../people/user-avatar.tsx";
 import { KindCards } from "./kind-cards.tsx";
 import { newRoomPreset } from "./new-room-store.ts";
+import { PostingField } from "./posting-field.tsx";
 import {
   availableChannels,
   type Channel,
@@ -346,6 +348,7 @@ export default function NewRoomDialog({ open, onOpenChange }: NewRoomDialogProps
   const [addEveryone, setAddEveryone] = useState(false);
   const [name, setName] = useState("");
   const [iconName, setIconName] = useState<string | null>(null);
+  const [postingMode, setPostingMode] = useState<PostingMode>("normal");
   const [members, setMembers] = useState<readonly number[]>([]);
   const [step, setStep] = useState<Step>("details");
   const [direction, setDirection] = useState<"forward" | "back">("forward");
@@ -371,6 +374,7 @@ export default function NewRoomDialog({ open, onOpenChange }: NewRoomDialogProps
       setAddEveryone(false);
       setName("");
       setIconName(null);
+      setPostingMode("normal");
       setMembers([]);
       setStep("details");
       setDirection("forward");
@@ -394,6 +398,7 @@ export default function NewRoomDialog({ open, onOpenChange }: NewRoomDialogProps
   const dirty =
     name !== "" ||
     iconName !== null ||
+    postingMode !== "normal" ||
     members.length > 0 ||
     addEveryone ||
     step !== "details" ||
@@ -449,6 +454,7 @@ export default function NewRoomDialog({ open, onOpenChange }: NewRoomDialogProps
     const draft = {
       name,
       iconName,
+      postingMode,
       userIds: kind === "open" ? (addEveryone ? [] : members) : [viewerId, ...members],
       addEveryone: kind === "open" && addEveryone,
     };
@@ -614,6 +620,7 @@ export default function NewRoomDialog({ open, onOpenChange }: NewRoomDialogProps
                 />
               </div>
             ) : null}
+            <PostingField value={postingMode} onChange={setPostingMode} />
             {kind === "open" ? (
               <div className="room-privacy room-open-members">
                 <Toggle
