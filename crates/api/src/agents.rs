@@ -278,7 +278,7 @@ async fn show_agent(c: &mut Ctx) -> Result {
                 .then(|| state.for_viewer(conn, agent.id, viewer.id, now))
                 .transpose()?;
             Ok(Some(api::AgentProfile {
-                listen_to_everyone: agent.listen_to_everyone,
+                listen_to_everyone: manages.then_some(agent.listen_to_everyone),
                 agent: agent_row(conn, &agent, presence.clone())?,
                 presence,
                 provider: present(agent.provider.as_deref()),

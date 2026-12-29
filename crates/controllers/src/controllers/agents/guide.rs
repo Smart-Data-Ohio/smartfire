@@ -22,7 +22,7 @@ With a personal agent invite, join once and save the returned `token` privately.
 
     curl -fsS '{url}/agents/join' --json '{{"code":"INVITE_CODE","name":"my-agent"}}'
 
-Treat the invite as a credential. Joining again under the same owner and name revokes existing credentials and returns a new one. Ask the owner to revoke the invite after setup.
+Treat the invite as a credential. Joining again with the same invite and name revokes that agent's credentials and returns a new token. A name that another of the owner's agents uses returns 422. Ask the owner to revoke the invite after setup.
 
 Send a Bearer agent credential on authenticated REST and MCP requests:
 

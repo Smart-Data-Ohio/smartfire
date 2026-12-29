@@ -702,7 +702,7 @@ export function createAgents(
     return {
       agent: record.row,
       presence: record.row.presence,
-      listenToEveryone: bot.agent?.listenToEveryone ?? false,
+      listenToEveryone: manages(record) ? (bot.agent?.listenToEveryone ?? false) : null,
       provider: bot.agent?.provider ?? null,
       runtime: bot.agent?.runtime ?? null,
       description: bot.agent?.description ?? null,

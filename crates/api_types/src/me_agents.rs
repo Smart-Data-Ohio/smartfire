@@ -261,17 +261,14 @@ pub struct AgentPingTrust {
 #[ts(export)]
 pub struct CreateAgentInvite {
     pub label: Option<String>,
-    #[serde(default, alias = "room_ids")]
+    #[serde(default)]
     pub room_ids: Vec<i64>,
     #[serde(default)]
     pub capabilities: Vec<String>,
-    #[serde(alias = "wake_policy")]
     pub wake_policy: Option<WakePolicy>,
-    #[serde(default, alias = "listen_to_everyone")]
+    #[serde(default)]
     pub listen_to_everyone: bool,
-    #[serde(alias = "max_uses")]
     pub max_uses: Option<i64>,
-    #[serde(alias = "expires_at")]
     pub expires_at: Option<Timestamp>,
 }
 

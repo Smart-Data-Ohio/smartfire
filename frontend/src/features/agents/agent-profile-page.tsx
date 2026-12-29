@@ -178,7 +178,7 @@ function Hero({ profile, now }: { readonly profile: AgentProfile; readonly now: 
         </div>
         <p className="agent-hero-kind">{kindDescription(agent.kind, owner)}</p>
         <StatusLine profile={profile} now={now} />
-        <ListenerBadge presence={profile.presence} now={now} />
+        <ListenerBadge presence={agent.presence} now={now} />
         {runtime.length === 0 ? null : (
           <p className="agent-hero-description">{runtime.join(" · ")}</p>
         )}

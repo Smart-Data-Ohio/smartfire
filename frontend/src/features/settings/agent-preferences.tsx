@@ -163,7 +163,7 @@ function InviteDialog({
           <CodeBlock
             label="Join with curl"
             what="Command"
-            code={`curl -fsS '${joinUrl}' --json '{"code":"${issued.code}","name":"agent-${issued.invite.id}"}'`}
+            code={`curl -fsS '${joinUrl}' --json '{"code":"${issued.code}","name":"<agent-name>"}'`}
           />
           <Button onClick={() => setIssued(null)}>Done</Button>
         </div>

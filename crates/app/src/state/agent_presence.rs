@@ -145,9 +145,17 @@ impl State {
         cursor: Option<i64>,
         has_events: bool,
     ) {
-        if let Some(agent) = self.0.agents.lock().unwrap().get_mut(&id) {
-            agent.polled(poll, listens, cursor, has_events);
-        }
+        // A poll is authenticated, so an agent not loaded yet was seen when it polled.
+        self.0
+            .agents
+            .lock()
+            .unwrap()
+            .entry(id)
+            .or_insert_with(|| Snapshot {
+                last_seen_at: Some(poll.at),
+                ..Default::default()
+            })
+            .polled(poll, listens, cursor, has_events);
     }
 
     pub fn for_viewer(
@@ -161,19 +169,8 @@ impl State {
         if let Some(listens) = &mut s.listens
             && !listens.channel_ids.is_empty()
         {
-            let mut query = conn.prepare("SELECT r.id FROM rooms r JOIN memberships m ON r.id=m.room_id
-                WHERE m.user_id=? AND r.deleted_at IS NULL AND r.id IN (SELECT value FROM json_each(?)) ORDER BY r.id")?;
-            let ids = query.query_map(
-                params![viewer, json!(listens.channel_ids).to_string()],
-                |r| r.get::<_, i64>(0),
-            )?;
-            listens.channel_ids.clear();
-            for room in ids {
-                let room = room?;
-                if agent_access::reads_room(conn, viewer, room)? {
-                    listens.channel_ids.push(room);
-                }
-            }
+            listens.channel_ids =
+                agent_access::joined_readable_rooms(conn, viewer, Some(&listens.channel_ids))?;
         }
         Ok(AgentPresence {
             health: s.health(now),
@@ -204,7 +201,7 @@ impl State {
         let written = db.write(move |tx| {
             let mut update = tx.conn().prepare(
                 "UPDATE agents SET
-                 last_seen_at=CASE WHEN last_seen_at>?1 THEN last_seen_at ELSE ?1 END,
+                 last_seen_at=CASE WHEN ?1 IS NULL OR last_seen_at>?1 THEN last_seen_at ELSE ?1 END,
                  last_poll_at=?2,presence_listens_json=?3,presence_cursor=?4,presence_cursor_since=?5,
                  presence_waiting=?6,presence_waiting_since=?7 WHERE id=?8"
             )?;

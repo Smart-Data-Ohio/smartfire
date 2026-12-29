@@ -11,9 +11,11 @@ use campfire_controllers::controllers::agents::runtime;
 use campfire_db::{
     AgentCredential, NewUser, Timestamp, Tx, User, WakePolicy,
     agent_invite::{Defaults, Invite},
-    audit_log::Context,
+    audit_log::{AuditLog, Context, NewAuditLog, Target},
+    personal_agents::Access,
 };
 use campfire_kit::{Ctx, Error, Kit, RateLimit, Result, StatusCode, action, unparsed_action};
+use campfire_runtime::concerns;
 use jiff::SignedDuration;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -53,6 +55,39 @@ fn present(invite: Invite) -> api::AgentInvite {
         revoked_at: invite.revoked_at.map(Timestamp::to_wire),
         created_at: invite.created_at.to_wire(),
     }
+}
+
+/// The invite as the audit log records it, never with its code or digest.
+fn audit_invite(
+    tx: &Tx<'_>,
+    invite: &Invite,
+    action: &str,
+    context: &Context,
+) -> campfire_db::Result<()> {
+    let d = &invite.defaults;
+    AuditLog::record(
+        tx,
+        NewAuditLog {
+            action: action.into(),
+            target: Some(Target {
+                record_type: "AgentInvite".into(),
+                id: invite.id,
+                label: d.label.clone(),
+            }),
+            changes: Some(json!({
+                "id": invite.id,
+                "label": d.label,
+                "max_uses": d.max_uses,
+                "room_ids": d.room_ids,
+                "capabilities": d.capabilities,
+                "wake_policy": d.wake_policy,
+                "listen_to_everyone": d.listen_to_everyone
+            })),
+            ..Default::default()
+        },
+        context,
+    )?;
+    Ok(())
 }
 
 async fn list_invites(c: &mut Ctx) -> Result {
@@ -98,12 +133,15 @@ async fn create_invite(c: &mut Ctx) -> Result {
         max_uses: input.max_uses,
         expires_at,
     };
+    let context = audit_context(c)?;
     let (invite, code) = c
         .app()
         .db
         .write(move |tx| {
             enabled(tx.conn())?;
-            Invite::create(tx, owner, defaults)
+            let (invite, code) = Invite::create(tx, owner, defaults)?;
+            audit_invite(tx, &invite, "agent_invite.create", &context)?;
+            Ok((invite, code))
         })
         .await
         .map_err(saved_error)?;
@@ -122,11 +160,15 @@ async fn revoke_invite(c: &mut Ctx) -> Result {
         .param_str("id")
         .and_then(|v| v.parse().ok())
         .ok_or(Error::NotFound)?;
+    let context = audit_context(c)?;
     c.app()
         .db
         .write(move |tx| {
             enabled(tx.conn())?;
-            Invite::revoke(tx, owner, id)
+            if let Some(invite) = Invite::revoke(tx, owner, id)? {
+                audit_invite(tx, &invite, "agent_invite.revoke", &context)?;
+            }
+            Ok(())
         })
         .await
         .map_err(saved_error)?;
@@ -150,6 +192,7 @@ fn throttle(c: &mut Ctx) -> Result<()> {
 }
 
 async fn invite_status(c: &mut Ctx) -> Result {
+    concerns::reject_banned_ip_always(c).await?;
     throttle(c)?;
     let code = c.param_str("code").ok_or(Error::NotFound)?.to_owned();
     let now = c.app().db.env().now();
@@ -180,10 +223,13 @@ struct Join {
     code: String,
     name: String,
     display_name: Option<String>,
+    /// Absent leaves it as it is; `null` clears it.
+    #[serde(default, deserialize_with = "crate::admin::given")]
     runtime: Option<Value>,
 }
 
 async fn redeem(c: &mut Ctx) -> Result {
+    concerns::reject_banned_ip(c).await?;
     throttle(c)?;
     let input: Join = serde_json::from_slice(&c.read_body(16384).await)
         .map_err(|_| fail(c, validation("body", "must include a code and name")))?;
@@ -222,11 +268,10 @@ async fn redeem(c: &mut Ctx) -> Result {
                 invite.owner_id,
                 Some(tx.now().since(SignedDuration::from_hours(90 * 24))),
             )?;
-            let details = json!({
-                "invite_id": invite.id,
-                "credential_id": credential.id,
-                "created": created
-            });
+            let mut details = Access::of(tx.conn(), &agent)?.audit_details();
+            details["invite_id"] = json!(invite.id);
+            details["credential_id"] = json!(credential.id);
+            details["created"] = json!(created);
             audit(tx, &agent, "agent.join", details, &context)?;
             let bot = User::find(tx.conn(), agent.user_id)?;
             let profile = json!({

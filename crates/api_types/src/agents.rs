@@ -191,7 +191,8 @@ pub struct AgentManagement {
 #[ts(export)]
 pub struct AgentProfile {
     pub presence: Option<AgentPresence>,
-    pub listen_to_everyone: bool,
+    /// Only for an administrator and the owner; `null` for everyone else.
+    pub listen_to_everyone: Option<bool>,
     pub agent: AgentDirectoryRow,
     /// `null` when blank. The classic page joins these with " · ".
     pub provider: Option<String>,
@@ -609,7 +610,6 @@ pub enum ListenMode {
 #[ts(export)]
 pub struct AgentListens {
     pub mode: ListenMode,
-    #[serde(alias = "channel_ids")]
     pub channel_ids: Vec<i64>,
 }
 

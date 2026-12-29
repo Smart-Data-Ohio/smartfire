@@ -111,16 +111,23 @@ impl Invite {
         Ok((invite, code))
     }
 
-    pub fn revoke(tx: &Tx<'_>, owner: i64, id: i64) -> Result<()> {
-        let changed = tx.conn().execute(
-            "UPDATE agent_invites SET revoked_at=COALESCE(revoked_at,?1),updated_at=?1
-             WHERE id=?2 AND owner_id=?3",
-            params![tx.now(), id, owner],
-        )?;
-        if changed == 0 {
-            return Err(missing());
+    /// Revokes the owner's invite. Answers it unless it was revoked already.
+    pub fn revoke(tx: &Tx<'_>, owner: i64, id: i64) -> Result<Option<Self>> {
+        let invite = query_one(
+            tx.conn(),
+            "SELECT * FROM agent_invites WHERE id=? AND owner_id=?",
+            [id, owner],
+            Self::row,
+        )?
+        .ok_or_else(missing)?;
+        if invite.revoked_at.is_some() {
+            return Ok(None);
         }
-        Ok(())
+        tx.conn().execute(
+            "UPDATE agent_invites SET revoked_at=?1,updated_at=?1 WHERE id=?2",
+            params![tx.now(), id],
+        )?;
+        Ok(Some(invite))
     }
 
     pub fn active(conn: &Connection, code: &str, now: Timestamp) -> Result<Self> {
@@ -145,57 +152,63 @@ impl Invite {
             .map(|max| (max - self.uses_count).max(0))
     }
 
+    fn made(&self, conn: &Connection, agent: &Agent) -> Result<bool> {
+        crate::sql::exists(
+            conn,
+            "SELECT 1 FROM agent_invite_redemptions WHERE invite_id=? AND agent_id=?",
+            [self.id, agent.id],
+        )
+    }
+
+    /// Exchanges the invite for the agent named `user.name`, and whether it's new. Only the agent
+    /// this invite made under that name is handed over again, for new credentials. Any other can
+    /// hold wider access than the invite grants, so its name is refused. A suspended one answers
+    /// as an unavailable invite: a new token or a second agent would get around the suspension.
     pub fn redeem(&self, tx: &mut Tx<'_>, user: NewUser) -> Result<(Agent, bool)> {
         let agents = personal_agents::for_owner(tx.conn(), self.owner_id)?;
         let name = user.name.trim().to_lowercase();
-        let mut existing = None;
+        let mut named = Vec::new();
         for agent in &agents {
-            if !agent.suspended()
-                && User::find(tx.conn(), agent.user_id)?
-                    .name
-                    .trim()
-                    .to_lowercase()
-                    == name
-            {
-                existing = Some(agent.clone());
-                break;
+            let bot = User::find(tx.conn(), agent.user_id)?;
+            if bot.name.trim().to_lowercase() == name {
+                named.push(agent);
             }
         }
-        if let Some(ref agent) = existing
-            && crate::sql::exists(
-                tx.conn(),
-                "SELECT 1 FROM agent_invite_redemptions WHERE invite_id=? AND agent_id=?",
-                params![self.id, agent.id],
-            )?
-        {
-            return Ok((agent.clone(), false));
+        if named.iter().any(|agent| agent.suspended()) {
+            return Err(missing());
+        }
+        for agent in &named {
+            if self.made(tx.conn(), agent)? {
+                return Ok(((*agent).clone(), false));
+            }
         }
         if self.remaining() == Some(0) {
             return Err(missing());
         }
-        let created = existing.is_none();
-        let agent = if let Some(agent) = existing {
-            agent
-        } else {
-            if agents.len() as i64 >= Account::first_in(tx)?.settings().member_agent_limit() {
-                return Err(Error::Other(personal_agents::LIMIT_REACHED.into()));
-            }
-            let mut agent = personal_agents::create(tx, user, self.owner_id)?;
-            agent.wake_policy = self.defaults.wake_policy;
-            agent.listen_to_everyone = self.defaults.listen_to_everyone;
-            agent.save(tx)?;
-            let allowed = grantable(tx.conn(), self.owner_id)?;
-            let rooms = self
-                .defaults
-                .room_ids
-                .iter()
-                .copied()
-                .filter(|id| allowed.contains(id))
-                .collect();
-            let access = Access::new(rooms, self.defaults.capabilities.clone())?;
-            personal_agents::replace_access(tx, &agent, self.owner_id, &access)?;
-            agent
-        };
+        if !named.is_empty() {
+            let mut errors = Errors::default();
+            errors.add("name", "is already used by another agent");
+            errors.into_result()?;
+        }
+        if !User::find(tx.conn(), self.owner_id)?.is_administrator()
+            && agents.len() as i64 >= Account::first_in(tx)?.settings().member_agent_limit()
+        {
+            return Err(Error::Other(personal_agents::LIMIT_REACHED.into()));
+        }
+        let mut agent = personal_agents::create(tx, user, self.owner_id)?;
+        agent.wake_policy = self.defaults.wake_policy;
+        agent.listen_to_everyone = self.defaults.listen_to_everyone;
+        agent.save(tx)?;
+        let allowed = grantable(tx.conn(), self.owner_id)?;
+        let rooms = self
+            .defaults
+            .room_ids
+            .iter()
+            .copied()
+            .filter(|id| allowed.contains(id))
+            .collect();
+        let access = Access::new(rooms, self.defaults.capabilities.clone())?;
+        personal_agents::replace_access(tx, &agent, self.owner_id, &access)?;
         tx.conn().execute(
             "INSERT INTO agent_invite_redemptions(invite_id,agent_id) VALUES(?,?)",
             params![self.id, agent.id],
@@ -204,7 +217,7 @@ impl Invite {
             "UPDATE agent_invites SET uses_count=uses_count+1,updated_at=? WHERE id=?",
             params![tx.now(), self.id],
         )?;
-        Ok((agent, created))
+        Ok((agent, true))
     }
 }
 

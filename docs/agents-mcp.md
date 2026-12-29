@@ -148,9 +148,10 @@ curl -fsS https://smartfire.example.com/agents/join \
 ```
 
 Use the returned `token` for the client. Keep the code private and revoke
-it after setup. Using an existing name rotates that agent's credentials,
-including OAuth connections. A repeated redemption for the same agent does
-not consume another use. See [personal agent invites](agents.md#personal-agent-invites).
+it after setup. Joining again with the same code and name rotates that
+agent's credentials, including OAuth connections, and does not consume
+another use. A name that another of the owner's agents uses returns 422. See
+[personal agent invites](agents.md#personal-agent-invites).
 
 With that bearer token, `PATCH /agents/me` accepts public metadata such as
 `{"runtime":{"model":"example","tools":["search"]}}`. Set `runtime` to null

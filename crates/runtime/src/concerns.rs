@@ -544,6 +544,11 @@ pub async fn reject_banned_ip(c: &mut Ctx) -> Result<()> {
     if c.request.is_get() || c.request.is_head() {
         return Ok(());
     }
+    reject_banned_ip_always(c).await
+}
+
+/// [`reject_banned_ip`] on every method, for a GET that checks a secret in its URL.
+pub async fn reject_banned_ip_always(c: &mut Ctx) -> Result<()> {
     let ip = c.request.remote_ip()?.to_string();
     let banned = c
         .app()

@@ -340,15 +340,18 @@ describe("the agent profile", () => {
         profile={{
           ...profile,
           runtime: { harness: "CLI", model: "Example", tools: ["search"] },
-          presence: {
-            lastSeenAt: null,
-            lastPollAt: new Date(NOW).toISOString(),
-            cursor: 10,
-            cursorSince: null,
-            listens: null,
-            waiting: true,
-            waitingSince: new Date(NOW - 12 * 60 * 1000).toISOString(),
-            health: "stuck",
+          agent: {
+            ...profile.agent,
+            presence: {
+              lastSeenAt: null,
+              lastPollAt: new Date(NOW).toISOString(),
+              cursor: 10,
+              cursorSince: null,
+              listens: null,
+              waiting: true,
+              waitingSince: new Date(NOW - 12 * 60 * 1000).toISOString(),
+              health: "stuck",
+            },
           },
         }}
         now={NOW}

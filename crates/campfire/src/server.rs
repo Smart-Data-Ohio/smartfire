@@ -654,7 +654,9 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         _ = app.agent_presence.run(&app.db) => unreachable!(),
         _ = deadline => tracing::warn!("requests still running at shutdown were abandoned"),
     }
-    app.agent_presence.flush(&app.db).await?;
+    if let Err(error) = app.agent_presence.flush(&app.db).await {
+        tracing::warn!(%error, "Could not save agent presence at shutdown");
+    }
     // Jobs first: pushing a message queues its notifications on the Web Push pool.
     jobs.shutdown(SHUTDOWN_GRACE).await;
     if let Some(web_push) = &app.web_push {

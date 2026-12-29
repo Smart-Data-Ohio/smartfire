@@ -186,6 +186,28 @@ pub async fn poll(
         .await
 }
 
+/// `channel_ids` as a list or comma-separated, `None` unless sent. Anything but room ids is
+/// refused: dropping it would leave the agent on a feed it didn't ask for.
+fn requested_channels(c: &Ctx) -> Result<Option<Vec<i64>>> {
+    let ids: Option<Vec<i64>> = match field(c, "channel_ids") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Array(ids)) => ids
+            .iter()
+            .map(|id| id.as_i64().or_else(|| id.as_str()?.trim().parse().ok()))
+            .collect(),
+        Some(Value::String(ids)) => ids.split(',').map(|id| id.trim().parse().ok()).collect(),
+        Some(id) => id.as_i64().map(|id| vec![id]),
+    };
+    if ids.is_none() {
+        return halt(campfire_kit::Response::with_body(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            campfire_kit::response::JSON_UTF8,
+            json!({"error":"channel_ids must be room IDs"}).to_string(),
+        ));
+    }
+    Ok(ids)
+}
+
 #[derive(Clone)]
 struct EventPolling {
     filter: AgentListens,
@@ -195,22 +217,18 @@ struct EventPolling {
 
 impl EventPolling {
     fn for_request(c: &Ctx) -> Result<Self> {
-        let channel_ids = match field(c, "channel_ids") {
-            Some(Value::Array(ids)) => ids.iter().map(ruby_i64).collect::<Vec<_>>(),
-            Some(Value::String(ids)) => ids
-                .split(',')
-                .filter_map(|s| s.trim().parse().ok())
-                .collect(),
-            _ => vec![],
-        };
+        let channel_ids = requested_channels(c)?;
         let mode = match c.param_str("mode") {
             Some("joined") => ListenMode::Joined,
             Some("channels") => ListenMode::Channels,
-            _ if !channel_ids.is_empty() => ListenMode::Channels,
+            _ if channel_ids.is_some() => ListenMode::Channels,
             _ => ListenMode::Addressed,
         };
         Ok(Self {
-            filter: AgentListens { mode, channel_ids },
+            filter: AgentListens {
+                mode,
+                channel_ids: channel_ids.unwrap_or_default(),
+            },
             app: c.app().clone(),
             presentation: super::messages::Presentation::for_request(c)?,
         })
@@ -224,18 +242,11 @@ impl EventPolling {
         if listens.mode == ListenMode::Addressed {
             return Ok(listens);
         }
-        let readable =
-            campfire_db::agent_access::capability_sql("a.id", "m.room_id", "'read_messages'");
-        let mut stmt = conn.prepare(&format!(
-            "SELECT m.room_id FROM memberships m JOIN agents a ON a.user_id=m.user_id
-             WHERE a.id=?1 AND (?2 OR m.room_id IN (SELECT value FROM json_each(?3)))
-             AND ({readable}) ORDER BY m.room_id"
-        ))?;
-        let joined = listens.mode == ListenMode::Joined;
-        let requested = json!(listens.channel_ids).to_string();
-        listens.channel_ids = stmt
-            .query_map(rusqlite::params![agent_id, joined, requested], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
+        let agent = campfire_db::Agent::find(conn, agent_id)?
+            .ok_or(campfire_db::Error::RecordNotFound("Agent"))?;
+        let among = (listens.mode != ListenMode::Joined).then_some(listens.channel_ids.as_slice());
+        listens.channel_ids =
+            campfire_db::agent_access::joined_readable_rooms(conn, agent.user_id, among)?;
         Ok(listens)
     }
 

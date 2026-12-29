@@ -1468,9 +1468,9 @@ describe("personal agent trust and invites", () => {
     expect(issue).toHaveBeenCalledWith(
       expect.objectContaining({ label: "My client", roomIds: [1], maxUses: 1 }),
     );
-    expect(dialog.getByText(/curl -fsS/).textContent).toContain(
-      "https://chat.example.com/agents/join",
-    );
+    const command = dialog.getByText(/curl -fsS/).textContent;
+    expect(command).toContain("https://chat.example.com/agents/join");
+    expect(command).toContain('{"code":"the-new-code","name":"<agent-name>"}');
     expect(dialog.getAllByRole("button", { name: "Copy" })).toHaveLength(2);
     fireEvent.click(dialog.getByRole("button", { name: "Done" }));
     expect(dialog.queryByText(/the-new-code/)).toBeNull();

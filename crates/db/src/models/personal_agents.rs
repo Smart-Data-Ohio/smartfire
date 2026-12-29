@@ -38,6 +38,27 @@ impl Access {
         Ok(access)
     }
 
+    /// What `agent` holds now.
+    pub fn of(conn: &crate::Connection, agent: &Agent) -> Result<Self> {
+        let room_ids = crate::sql::query_all(
+            conn,
+            "SELECT m.room_id FROM memberships m JOIN rooms r ON r.id=m.room_id
+             WHERE m.user_id=? AND r.type!='Rooms::Direct' AND r.deleted_at IS NULL",
+            [agent.user_id],
+            |r| r.get(0),
+        )?;
+        let capabilities = super::agent_access::chosen_capabilities(conn, agent.id)?
+            .unwrap_or_else(|| {
+                super::agent_access::PERSONAL_CAPABILITIES
+                    .map(str::to_owned)
+                    .to_vec()
+            });
+        Ok(Self {
+            room_ids: room_ids.into_iter().collect(),
+            capabilities: capabilities.into_iter().collect(),
+        })
+    }
+
     /// The choice as the audit log records it.
     pub fn audit_details(&self) -> serde_json::Value {
         serde_json::json!({"room_ids": self.room_ids, "capabilities": self.capabilities})

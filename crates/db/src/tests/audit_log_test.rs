@@ -17,6 +17,8 @@ fn action_vocabulary_keeps_rails_actions_and_includes_smartfire_additions() {
     expected.extend([
         json!("workspace_invite.create"),
         json!("workspace_invite.revoke"),
+        json!("agent_invite.create"),
+        json!("agent_invite.revoke"),
     ]);
     let at = expected
         .iter()
@@ -29,6 +31,7 @@ fn action_vocabulary_keeps_rails_actions_and_includes_smartfire_additions() {
             json!("agent.credential.issue"),
             json!("agent.credential.rotate"),
             json!("agent.access.update"),
+            json!("agent.join"),
         ],
     );
     let at = expected

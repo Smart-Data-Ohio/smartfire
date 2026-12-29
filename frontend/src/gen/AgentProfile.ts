@@ -12,7 +12,11 @@ import type { User } from "./User";
  * `presenters::agents::profile`). Any human may read it; an unknown agent is a 404. `grants`
  * and `management` are only for administrators and the agent's owner.
  */
-export type AgentProfile = { presence: AgentPresence | null, listenToEveryone: boolean, agent: AgentDirectoryRow,
+export type AgentProfile = { presence: AgentPresence | null,
+/**
+ * Only for an administrator and the owner; `null` for everyone else.
+ */
+listenToEveryone: boolean | null, agent: AgentDirectoryRow,
 /**
  * `null` when blank. The classic page joins these with " · ".
  */

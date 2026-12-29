@@ -234,18 +234,49 @@ pub fn capability_for_agent(
     )
 }
 
+/// SQL for "`user` can read `room`": anyone who isn't an agent, or an agent with the capability.
+fn reads_sql(user: &str, room: &str) -> String {
+    format!(
+        "(NOT EXISTS (SELECT 1 FROM agents WHERE user_id={user}) OR EXISTS (SELECT 1 FROM agents reader WHERE reader.user_id={user} AND ({})))",
+        event_capability_sql("reader.id", room, "'read_messages'")
+    )
+}
+
 /// Whether a payload for this viewer may carry other people's content from the room. False only
 /// for an agent without `read_messages` there; people and bots without an agent row pass, and
 /// their membership stays a caller check. Follows the event policy, so a workspace agent keeps
 /// its public history of an archived room.
 pub fn reads_room(conn: &Connection, user_id: i64, room_id: i64) -> Result<bool> {
+    static SQL: LazyLock<String> = LazyLock::new(|| format!("SELECT {}", reads_sql("?1", "?2")));
+    Ok(conn.query_row_cached(&SQL, params![user_id, room_id], |row| row.get(0))?)
+}
+
+/// The rooms `user_id` belongs to and can read, limited to `among` when given. An agent also
+/// belongs to each 1:1 it takes part in, where only the two people hold memberships.
+pub fn joined_readable_rooms(
+    conn: &Connection,
+    user_id: i64,
+    among: Option<&[i64]>,
+) -> Result<Vec<i64>> {
     static SQL: LazyLock<String> = LazyLock::new(|| {
         format!(
-            "SELECT NOT EXISTS (SELECT 1 FROM agents WHERE user_id=?1) OR EXISTS (SELECT 1 FROM agents reader WHERE reader.user_id=?1 AND ({}))",
-            event_capability_sql("reader.id", "?2", "'read_messages'")
+            "SELECT r.id FROM rooms r WHERE r.id IN (
+                SELECT m.room_id FROM memberships m WHERE m.user_id=?1
+                UNION
+                SELECT dra.room_id FROM direct_room_agents dra JOIN agents guest ON guest.id=dra.agent_id
+                WHERE guest.user_id=?1 AND ({}))
+             AND r.deleted_at IS NULL AND (?2 IS NULL OR r.id IN (SELECT value FROM json_each(?2)))
+             AND {} ORDER BY r.id",
+            super::direct_room_agent::participating_sql("guest", "dra.room_id"),
+            reads_sql("?1", "r.id")
         )
     });
-    Ok(conn.query_row_cached(&SQL, params![user_id, room_id], |row| row.get(0))?)
+    query_all(
+        conn,
+        &SQL,
+        params![user_id, among.map(|ids| serde_json::json!(ids).to_string())],
+        |row| row.get(0),
+    )
 }
 
 pub fn capabilities_for_agents(

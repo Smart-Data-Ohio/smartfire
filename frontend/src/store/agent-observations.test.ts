@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { userFixture } from "../api/testing.ts";
 import type { AgentDirectoryRow } from "../gen/AgentDirectoryRow.ts";
+import type { AgentPresence } from "../gen/AgentPresence.ts";
 import type { AgentProfile } from "../gen/AgentProfile.ts";
 import type { AgentStatus } from "../gen/AgentStatus.ts";
 import type { User } from "../gen/User.ts";
@@ -58,6 +59,28 @@ describe("agent fields observed outside the row revision", () => {
 
     expect(late.agents.rows[40]).toEqual(fresh);
     expect(late.agents.profiles[40]?.profile?.agent).toEqual(fresh);
+  });
+
+  it("shows a newer directory's listener health on a profile that lands after it", () => {
+    const presence = (health: AgentPresence["health"]): AgentPresence => ({
+      health,
+      lastSeenAt: null,
+      lastPollAt: null,
+      listens: null,
+      cursor: null,
+      cursorSince: null,
+      waiting: null,
+      waitingSince: null,
+    });
+
+    const opened = setProfileLoading(setDirectoryLoading(initialState), 40);
+    const slow = captureAgentRead(opened);
+    const fresh = { ...row, presence: presence("active") };
+    const listed = landDirectory(opened, { agents: [fresh], users: [] }, 1);
+    const stale = { ...row, presence: presence("offline") };
+    const late = landProfile(listed, profile(stale), 1, slow);
+
+    expect(late.agents.profiles[40]?.profile?.agent.presence?.health).toBe("active");
   });
 
   it("an unchanged observation protects fields while a later status revision still lands", () => {

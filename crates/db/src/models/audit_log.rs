@@ -422,6 +422,7 @@ pub const ACTIONS: &[&str] = &[
     "agent.credential.issue",
     "agent.credential.rotate",
     "agent.access.update",
+    "agent.join",
     "agent.credential.revoke",
     "agent.credential.reset",
     "agent.grant.create",
@@ -441,4 +442,6 @@ pub const ACTIONS: &[&str] = &[
     "workspace_icon.destroy",
     "workspace_invite.create",
     "workspace_invite.revoke",
+    "agent_invite.create",
+    "agent_invite.revoke",
 ];

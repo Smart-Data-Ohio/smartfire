@@ -985,7 +985,7 @@ struct StylesUpdate {
 }
 
 /// A key that is present, `null` included: `Some(None)` for `null`, `None` when absent.
-fn given<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
+pub(crate) fn given<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: serde::Deserialize<'de>,

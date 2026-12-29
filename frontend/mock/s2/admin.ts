@@ -224,7 +224,11 @@ export interface AdminModule {
   readonly roomCreationRestricted: () => boolean;
   readonly uploadLimitBytes: () => number;
   readonly stageAudienceBudget: () => number;
-  readonly memberAgentPolicy: () => { enabled: boolean; limit: number };
+  readonly memberAgentPolicy: () => {
+    enabled: boolean;
+    limit: number;
+    pingTrustDefault: Workspace["agentPingTrustDefault"];
+  };
   readonly hasIcon: (name: string) => boolean;
   /** The icons uploaded here, as `:name:` resolves them in reactions and the picker. */
   readonly uploadedIcons: () => readonly Icon[];
@@ -937,6 +941,7 @@ export function createAdmin(
     memberAgentPolicy: () => ({
       enabled: current().memberAgentsEnabled,
       limit: current().memberAgentLimit,
+      pingTrustDefault: current().agentPingTrustDefault,
     }),
     hasIcon: (name) => current().icons.some((icon) => icon.name === name),
     uploadedIcons: () => {

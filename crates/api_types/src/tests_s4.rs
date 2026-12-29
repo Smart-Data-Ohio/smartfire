@@ -236,7 +236,7 @@ fn directory_and_profile_round_trip() {
     );
     let profile = AgentProfile {
         presence: None,
-        listen_to_everyone: false,
+        listen_to_everyone: Some(false),
         agent: directory_row(),
         provider: Some("Anthropic".into()),
         runtime: None,
