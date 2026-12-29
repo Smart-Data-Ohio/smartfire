@@ -409,12 +409,15 @@ async fn rest_and_mcp_share_one_contract_and_its_bounds() {
         arguments["key"] = json!("bounds");
         let (failed, content) = tool(&a, bot, "put_task", arguments).await;
         assert!(failed, "{what}");
-        // REST lists each field's messages, and a tool call joins them into one sentence. A 404 has
-        // no body.
+        // A 404 has no body. A 422 has the same sentence, or each field's messages from it.
         if reply.status.as_u16() == 422 {
-            let errors = reply.json()["errors"].as_object().unwrap().clone();
+            let refusal = reply.json();
             let sentence = content["error"].as_str().unwrap();
-            for message in errors.values().flat_map(|each| each.as_array().unwrap()) {
+            let Some(fields) = refusal["errors"].as_object() else {
+                assert_eq!(refusal["error"], sentence, "{what}");
+                continue;
+            };
+            for message in fields.values().flat_map(|each| each.as_array().unwrap()) {
                 let message = message.as_str().unwrap();
                 assert!(sentence.contains(message), "{what}: {sentence}: {message}");
             }
