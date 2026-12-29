@@ -923,6 +923,36 @@
       "action": "defined"
     },
     {
+      "verb": "GET",
+      "spec": "/rooms/:room_id/agents/doc(.:format)",
+      "endpoint": "agents/docs#show",
+      "name": null,
+      "defaults": {
+        "format": "json"
+      },
+      "action": "defined"
+    },
+    {
+      "verb": "PUT",
+      "spec": "/rooms/:room_id/agents/doc(.:format)",
+      "endpoint": "agents/docs#update",
+      "name": null,
+      "defaults": {
+        "format": "json"
+      },
+      "action": "defined"
+    },
+    {
+      "verb": "GET",
+      "spec": "/rooms/:room_id/agents/doc/versions(.:format)",
+      "endpoint": "agents/docs#versions",
+      "name": null,
+      "defaults": {
+        "format": "json"
+      },
+      "action": "defined"
+    },
+    {
       "verb": "POST",
       "spec": "/rooms/:room_id/agents/github/pull_request_actions(.:format)",
       "endpoint": "agents/github/pull_request_actions#create",

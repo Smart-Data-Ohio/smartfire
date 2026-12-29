@@ -268,6 +268,13 @@ fn broadcast(
                 }
             })
         }
+        campfire_db::models::room_doc::RoomDocChanged::KIND => {
+            decode::<campfire_db::models::room_doc::RoomDocChanged>(request).map(|change| {
+                if let Some(app) = app {
+                    app.broadcasts.sync_room_doc(change.room_id);
+                }
+            })
+        }
         kind => Err(anyhow::anyhow!("no handler for the {kind} broadcast")),
     };
     if let Err(error) = result {

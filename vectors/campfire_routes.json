@@ -1213,6 +1213,30 @@
     },
     {
       "verb": "GET",
+      "path": "/rooms/:room_id/agents/doc(.:format)",
+      "endpoint": "agents/docs#show",
+      "defaults": {
+        "format": "json"
+      }
+    },
+    {
+      "verb": "PUT",
+      "path": "/rooms/:room_id/agents/doc(.:format)",
+      "endpoint": "agents/docs#update",
+      "defaults": {
+        "format": "json"
+      }
+    },
+    {
+      "verb": "GET",
+      "path": "/rooms/:room_id/agents/doc/versions(.:format)",
+      "endpoint": "agents/docs#versions",
+      "defaults": {
+        "format": "json"
+      }
+    },
+    {
+      "verb": "GET",
       "path": "/rooms/:room_id/agents/posts(.:format)",
       "endpoint": "agents/posts#index",
       "defaults": {
@@ -5086,6 +5110,33 @@
         "format": "json",
         "room_id": "1",
         "id": "1"
+      }
+    },
+    {
+      "verb": "GET",
+      "path": "/rooms/1/agents/doc",
+      "endpoint": "agents/docs#show",
+      "params": {
+        "format": "json",
+        "room_id": "1"
+      }
+    },
+    {
+      "verb": "PUT",
+      "path": "/rooms/1/agents/doc",
+      "endpoint": "agents/docs#update",
+      "params": {
+        "format": "json",
+        "room_id": "1"
+      }
+    },
+    {
+      "verb": "GET",
+      "path": "/rooms/1/agents/doc/versions",
+      "endpoint": "agents/docs#versions",
+      "params": {
+        "format": "json",
+        "room_id": "1"
       }
     },
     {

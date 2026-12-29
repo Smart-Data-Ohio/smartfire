@@ -1,0 +1,205 @@
+/* Shared versioned Channel Doc pane: view, Markdown editor, conflict banner, and history. */
+
+@layer app {
+  .doc-pane {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    padding: var(--space-3) var(--space-4) var(--space-4);
+    gap: var(--space-3);
+  }
+
+  .doc-pane-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1-5);
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+    line-height: 1.4;
+  }
+
+  .doc-pane-version {
+    font-family: var(--font-mono);
+    font-weight: var(--weight-medium);
+    color: var(--text);
+  }
+
+  .doc-pane-body {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .doc-pane-banner {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-2-5) var(--space-3);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--mention-bg);
+    color: var(--text);
+    font-size: var(--text-sm);
+  }
+
+  .doc-pane-banner[data-tone="danger"] {
+    border-color: var(--danger);
+    background: var(--danger-soft);
+  }
+
+  .doc-pane-banner-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .doc-pane-banner-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1-5);
+  }
+
+  .doc-pane-conflict-preview {
+    max-height: 220px;
+    overflow-y: auto;
+    padding: var(--space-2-5);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-pane);
+  }
+
+  .doc-pane-editor-wrap {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 240px;
+    gap: var(--space-2);
+  }
+
+  .doc-pane-editor {
+    flex: 1;
+    width: 100%;
+    min-height: 240px;
+    padding: var(--space-3);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--bg-sunken);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    line-height: 1.55;
+    resize: vertical;
+  }
+
+  .doc-pane-editor:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -1px;
+  }
+
+  .doc-pane-editor-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-4) var(--space-3);
+    border-top: 1px solid var(--border);
+  }
+
+  .doc-pane-budget {
+    font-size: var(--text-xs);
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+  }
+
+  .doc-pane-budget[data-over="true"] {
+    color: var(--danger-text);
+    font-weight: var(--weight-semibold);
+  }
+
+  .doc-pane-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-left: auto;
+  }
+
+  .doc-pane-error {
+    margin: 0;
+    color: var(--danger-text);
+    font-size: var(--text-xs);
+  }
+
+  .doc-history {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+    padding: var(--space-3) var(--space-4) var(--space-4);
+    list-style: none;
+  }
+
+  .doc-history-item {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-raised);
+    overflow: hidden;
+  }
+
+  .doc-history-trigger {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-2-5) var(--space-3);
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .doc-history-trigger:hover {
+    background: var(--bg-hover);
+  }
+
+  .doc-history-trigger:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  .doc-history-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-width: 0;
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+  }
+
+  .doc-history-preview {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2-5);
+    padding: var(--space-3);
+    border-top: 1px solid var(--border);
+    background: var(--bg-pane);
+  }
+
+  .doc-history-empty-body {
+    margin: 0;
+    color: var(--text-faint);
+    font-size: var(--text-sm);
+  }
+
+  .doc-history-more {
+    display: flex;
+    justify-content: center;
+    padding: 0 var(--space-4) var(--space-4);
+  }
+}

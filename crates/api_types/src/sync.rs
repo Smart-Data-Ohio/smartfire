@@ -8,7 +8,7 @@ use crate::{
     AgentStepsChanged, ApprovalUpdated, CustomStyles, EventsChanged, HuddleAfkMoved, HuddleNotice,
     HuddlePresence, HuddleRing, HuddleRoleChanged, HuddleSoundboardPlayed, MessageCards,
     MessageDTO, MessageReactions, MessageRemoved, PinState, PollBallot, PollUpdated, RoomCategory,
-    RoomCategoryRemoved, RoomFilesChanged, RoomRead, RoomUnread, SavedChanged, ScheduledMessage,
+    RoomCategoryRemoved, RoomDocUpdated, RoomFilesChanged, RoomRead, RoomUnread, SavedChanged, ScheduledMessage,
     ScheduledMessageRemoved, SidebarRow, SidebarRowRemoved, StageState, StageStreamStopped,
     TasksChanged, Thread, ThreadIndicatorChanged, ThreadRead, ThreadRemoved, ThreadUnread,
     UserPresence,
@@ -256,6 +256,9 @@ pub enum SyncPayload {
     /// [`EventsChanged`]). New.
     #[serde(rename = "events.changed")]
     EventsChanged(EventsChanged),
+    /// On `room:<id>`: the room's shared channel doc changed.
+    #[serde(rename = "room_doc.updated")]
+    RoomDocUpdated(RoomDocUpdated),
     /// On `room:<id>`, or on a private thread's readers' `user` topics: a thread reply there
     /// was posted, edited or deleted, so the room's files may have changed (see
     /// [`RoomFilesChanged`]). New.

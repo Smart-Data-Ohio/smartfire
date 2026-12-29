@@ -61,6 +61,9 @@ import type { MessageRead } from "../gen/MessageRead.ts";
 import type { PinList } from "../gen/PinList.ts";
 import type { Room } from "../gen/Room.ts";
 import type { RoomCategory } from "../gen/RoomCategory.ts";
+import type { RoomDoc } from "../gen/RoomDoc.ts";
+import type { RoomDocUpdated } from "../gen/RoomDocUpdated.ts";
+import type { RoomDocVersionList } from "../gen/RoomDocVersionList.ts";
 import type { RoomForm } from "../gen/RoomForm.ts";
 import type { RoomKind } from "../gen/RoomKind.ts";
 import type { RoomLeft } from "../gen/RoomLeft.ts";
@@ -113,6 +116,7 @@ import { Presence } from "./presence.ts";
 import { keepPushSubscriptionFresh } from "./push-enrollment.ts";
 import * as confirmationActions from "./reauthentication.ts";
 import * as roomActions from "./room-actions.ts";
+import * as roomDocActions from "./room-doc-actions.ts";
 import { ActionError, type ActionFailure, asAction } from "./run.ts";
 import * as savedActions from "./saved-actions.ts";
 import * as scheduledActions from "./scheduled-actions.ts";
@@ -141,6 +145,8 @@ export { afterConfirming, spaReturnPath } from "./reauthentication.ts";
 export type { ChannelFilter, EventPrefill, EventSection, GithubCardScope };
 
 export { withMoreEvents } from "./event-actions.ts";
+
+export type { SaveRoomDocOutcome } from "./room-doc-actions.ts";
 
 const API_BASE = "/api/v1";
 
@@ -779,6 +785,46 @@ export function onWelcomeStale(listener: () => void): () => void {
   };
 }
 
+/** Shared versioned Markdown channel doc per room. */
+const roomDoc = {
+  read: (roomId: number): Promise<RoomDoc> => runAction(roomDocActions.read(roomId)),
+  update: (
+    roomId: number,
+    body: string,
+    baseVersion: number,
+  ): Promise<roomDocActions.SaveRoomDocOutcome> =>
+    runAction(roomDocActions.update(roomId, body, baseVersion)),
+  versions: (
+    roomId: number,
+    options?: { readonly beforeVersion?: number | null; readonly limit?: number },
+  ): Promise<RoomDocVersionList> => runAction(roomDocActions.versions(roomId, options)),
+  watch(
+    roomId: number,
+    onUpdated: (update: RoomDocUpdated) => void,
+    onResyncRoom: () => void,
+  ): () => void {
+    runtime.runFork(roomDocActions.holdRoom(roomId));
+
+    const stopEvents = onSyncEvents((applied) => {
+      for (const update of roomDocActions.roomDocUpdatesFor(applied, roomId)) {
+        onUpdated(update);
+      }
+    });
+
+    const stopResyncs = onResync((topics) => {
+      if (roomDocActions.resyncsRoomDoc(topics, roomId)) {
+        onResyncRoom();
+      }
+    });
+
+    return () => {
+      stopEvents();
+      stopResyncs();
+      runtime.runFork(roomDocActions.releaseRoom(roomId));
+    };
+  },
+};
+
 export const actions = {
   chatSounds: { listen: listenForChatSounds, play: playChatSound },
   messageChimes: { follow: followMessageChimes, view: holdChimeView },
@@ -807,6 +853,7 @@ export const actions = {
   organize,
   workspaceLayout,
   rooms,
+  roomDoc,
   announcements,
   cards,
   events,

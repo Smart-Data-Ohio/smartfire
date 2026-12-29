@@ -103,6 +103,8 @@ const loadPinsPane = () => loadForUpdate(() => import("./pins-pane.tsx"));
 
 const loadFilesPane = () => loadForUpdate(() => import("./files-pane.tsx"));
 
+const loadDocPane = () => loadForUpdate(() => import("./doc-pane.tsx"));
+
 const loadStagePane = () => loadForUpdate(() => import("../huddle/stage-pane.tsx"));
 
 const loadDetailsPane = () => loadForUpdate(() => import("./details-pane.tsx"));
@@ -143,6 +145,12 @@ const FilesPane = lazy(async () => {
   return { default: module.FilesPane };
 });
 
+const DocPane = lazy(async () => {
+  const module = await loadDocPane();
+
+  return { default: module.DocPane };
+});
+
 const StagePane = lazy(async () => {
   const module = await loadStagePane();
 
@@ -173,6 +181,7 @@ function preloadPanes(): void {
       loadMembersPane,
       loadPinsPane,
       loadFilesPane,
+      loadDocPane,
       loadStagePane,
       loadDetailsPane,
     ]) {
@@ -221,6 +230,8 @@ function PaneBody({ roomId, view }: { readonly roomId: number; readonly view: Ri
           return <FilesPane roomId={roomId} />;
         case "threads":
           return <ThreadsPane roomId={roomId} />;
+        case "doc":
+          return <DocPane roomId={roomId} />;
         case "stage":
           return <StagePane roomId={roomId} />;
         case "details":

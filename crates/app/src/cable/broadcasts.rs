@@ -189,6 +189,11 @@ impl Broadcasts {
         sync::events_changed(&self.server, change);
     }
 
+    /// `room_doc.updated` on the room's topic for a change to its shared channel doc.
+    pub fn sync_room_doc(&self, room_id: i64) {
+        sync::room_doc_later(&self.server, &self.sync, room_id);
+    }
+
     /// `message.cards` for each of `messages`, for a card slot's replace a broadcast point
     /// outside this type sent.
     pub fn sync_message_cards(&self, conn: &Connection, messages: &[campfire_db::Message]) {

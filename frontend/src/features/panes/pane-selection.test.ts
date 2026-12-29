@@ -47,6 +47,7 @@ describe("viewKey", () => {
       viewKey({ kind: "new-thread", parentId: 1 }),
       viewKey({ kind: "pane", pane: "pins" }),
       viewKey({ kind: "pane", pane: "files" }),
+      viewKey({ kind: "pane", pane: "doc" }),
     ];
 
     expect(new Set(keys).size).toBe(keys.length);

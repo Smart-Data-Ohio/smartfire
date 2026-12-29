@@ -75,6 +75,7 @@ pub mod rich_text_record;
 pub mod room;
 pub mod room_category;
 pub mod room_counts;
+pub mod room_doc;
 pub mod saved_item;
 pub mod scheduled_message;
 pub mod search;
@@ -128,6 +129,7 @@ pub use push_subscription::{
 pub use rich_text_record::RichTextRecord;
 pub use room::{CreateRoomOptions, OpenRoomGrants, PostingMode, Room, RoomType};
 pub use room_category::RoomCategory;
+pub use room_doc::{RoomDoc, RoomDocChanged, RoomDocVersion, RoomDocVersionPage};
 pub use saved_item::{NewSavedItem, SavedItem, SavedItemChanges};
 pub use scheduled_message::{NewScheduledMessage, ScheduledMessage};
 pub use search::Search;

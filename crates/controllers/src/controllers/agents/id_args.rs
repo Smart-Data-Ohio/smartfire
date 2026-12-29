@@ -25,7 +25,10 @@ fn needs(op: &str, args: &Value) -> bool {
         "create_poll"
         | "register_slash_command"
         | "unregister_slash_command"
-        | "request_approval" => &["room_id"],
+        | "request_approval"
+        | "read_channel_doc"
+        | "update_channel_doc"
+        | "list_channel_doc_versions" => &["room_id"],
         "add_step" => &["message_id"],
         "update_step" => &["step_id"],
         "get_approval" | "cancel_approval" => &["approval_id"],
@@ -73,6 +76,9 @@ pub(super) fn normalize(
         "get_poll",
         "register_slash_command",
         "unregister_slash_command",
+        "read_channel_doc",
+        "update_channel_doc",
+        "list_channel_doc_versions",
     ];
     if room_ops.contains(&op) && args["room_id"].as_array().is_some_and(|a| !a.is_empty()) {
         let owner_scope = format!(
@@ -84,7 +90,14 @@ pub(super) fn normalize(
             conn,
             "rooms",
             &args["room_id"],
-            if matches!(op, "post_message" | "start_stream") {
+            if matches!(
+                op,
+                "post_message"
+                    | "start_stream"
+                    | "read_channel_doc"
+                    | "update_channel_doc"
+                    | "list_channel_doc_versions"
+            ) {
                 &owner_scope
             } else {
                 "AND deleted_at IS NULL AND id IN (SELECT room_id FROM memberships WHERE user_id=?)"

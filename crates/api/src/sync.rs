@@ -308,6 +308,17 @@ impl SyncRenderer for Renderer {
         crate::cards::message_cards(conn, &app, messages)
     }
 
+    fn room_doc(
+        &self,
+        conn: &Connection,
+        room_id: i64,
+    ) -> campfire_db::Result<Option<api::RoomDocUpdated>> {
+        let Some(app) = self.app.upgrade() else {
+            return Ok(None);
+        };
+        crate::room_doc::sync_payload(conn, &app, room_id)
+    }
+
     fn defer(&self, job: Box<dyn FnOnce(&Connection) + Send>) {
         let Some(app) = self.app.upgrade() else {
             return;
@@ -768,6 +779,7 @@ fn event_thread_id(event: &api::SyncEvent) -> Option<i64> {
         | api::SyncPayload::SidebarCategoryUpserted(_)
         | api::SyncPayload::SidebarCategoryRemoved(_)
         | api::SyncPayload::EventsChanged(_)
+        | api::SyncPayload::RoomDocUpdated(_)
         | api::SyncPayload::AgentStatus(_)
         | api::SyncPayload::ApprovalUpdated(_)
         | api::SyncPayload::TasksChanged(_)

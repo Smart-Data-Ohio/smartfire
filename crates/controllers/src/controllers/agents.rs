@@ -8,6 +8,7 @@ use super::presenters::page::db_error;
 // Reviewed human agent pages alongside the REST/MCP service adapters.
 pub mod approvals;
 pub mod conversations;
+pub mod docs;
 mod event_stream;
 pub mod guide;
 mod id_args;
