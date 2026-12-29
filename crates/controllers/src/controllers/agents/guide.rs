@@ -34,14 +34,14 @@ Choose one event transport:
 
 Message events (`mention`, `reply`, `direct_message`) include an advisory `suggested_responder` boolean:
 
-- Reply in thread when `suggested_responder` is `true`, or when directly asked (top-level mention or DM).
+- Reply in thread when `suggested_responder` is `true`, or when directly asked: top-level mentions, top-level replies, and DMs.
 - React `👀` when you start acting on a message, and remove `👀` when you post your final reply (or react `❌` if you fail without replying).
 
 ## Read and post
 
 - Profile and presence: `GET {url}/agents/me` and `PATCH {url}/agents/me` (`status`, `status_note`, `working_presence`).
 - Post to a room or thread: `POST {url}/rooms/<room_id>/agents/messages`
-  - Include header `Idempotency-Key: <unique id>`. Replaying the same payload returns `200 OK` with `Idempotent-Replayed: true` without double-posting or consuming daily budget; reusing the key with a different payload returns `409 Conflict` (`idempotency_conflict`). A mismatched `client_message_id` returns `422`.
+  - Include header `Idempotency-Key: <unique id>`. Replaying the same payload returns `200 OK` with `Idempotent-Replayed: true` without double-posting or consuming daily budget; reusing the key with a different payload, room, or DM target returns `409 Conflict` (`idempotency_conflict`). A mismatched `client_message_id` returns `422`.
 - Open a DM and post: `POST {url}/agents/dms` (also accepts `Idempotency-Key`).
 - MCP tools: `get_guide`, `list_rooms`, `read_messages`, `get_context`, `post_message` (accepts `idempotency_key`), `open_dm` (accepts `idempotency_key`).
 - Streaming replies: `POST {url}/rooms/<room_id>/agents/streaming_messages`, `PATCH {url}/agents/streaming_messages/<id>`, and `POST {url}/agents/streaming_messages/<id>/finalize` (MCP: `start_stream`, `append_stream`, `finalize_stream`).
@@ -80,7 +80,8 @@ Daily caps (`daily_message_cap`, `daily_external_action_cap`) return `429` with 
 }
 
 pub fn instructions(base: &str, guidelines: &str) -> String {
-    let mut text = format!("{base} Call get_guide (or GET /agents/guide) for the full agent guide.");
+    let mut text =
+        format!("{base} Call get_guide (or GET /agents/guide) for the full agent guide.");
     let trimmed = guidelines.trim();
     if !trimmed.is_empty() {
         text.push_str("\n\n## Workspace guidelines\n\n");
@@ -99,7 +100,7 @@ pub async fn show(c: &mut Ctx) -> Result {
         db.read_snapshot(move |conn| agent_access::verify_identity(conn, &secret, now, &origin))
             .await
             .map_err(campfire_kit::Error::internal)?
-            .is_some()
+            .is_some_and(|identity| !identity.paused)
     } else {
         concerns::restore_authentication(c).await?
             && concerns::current_user(c).is_some_and(campfire_db::User::is_active)

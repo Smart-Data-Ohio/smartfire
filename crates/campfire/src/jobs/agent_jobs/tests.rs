@@ -104,6 +104,7 @@ async fn ws11_repository_webhook_uses_the_live_owner_decision() {
     .unwrap();
     let body: serde_json::Value = serde_json::from_slice(&server.received()[0].body).unwrap();
     assert_eq!(body["pull_request"]["title"], "Owner-visible title");
+    assert!(body["suggested_responder"].is_boolean(), "{body}");
 }
 
 #[tokio::test]

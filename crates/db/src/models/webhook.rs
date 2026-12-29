@@ -246,8 +246,10 @@ impl Webhook {
             .replace('<', "\\u003c")
             .replace('>', "\\u003e")
             .replace('&', "\\u0026");
+        let suggested_responder =
+            super::agent_event_polling::suggested_responder(conn, rich_text, agent_id, message)?;
         Ok(format!(
-            r#"{prefix},"drive_attachments":[{attachments}]}},"agent":{{"id":{agent_id},"name":{},"owner":{},"delivery_id":{delivery_id}}},"pull_request":{pr}}}"#,
+            r#"{prefix},"drive_attachments":[{attachments}]}},"agent":{{"id":{agent_id},"name":{},"owner":{},"delivery_id":{delivery_id}}},"pull_request":{pr},"suggested_responder":{suggested_responder}}}"#,
             json_string(&name),
             owner
                 .as_deref()

@@ -2,7 +2,7 @@
 use super::*;
 use crate::app::App;
 use crate::controllers::presenters::test_support::{
-    ALL_TALK, BENDER, BENDER_KEY, SEED_NOW, TestApp,
+    ALL_TALK, BENDER, BENDER_KEY, SEED_NOW, TestApp, without_suggested_responder,
 };
 use crate::integrations::test_support::{FakeResolver, FakeServer, MappingDialer, Route, network};
 use campfire_channels::jobs::integrations as jobs;
@@ -10,6 +10,7 @@ use campfire_db::Agent;
 use campfire_db::models::agent_delivery as domain;
 use campfire_db::models::agent_delivery::AgentEvent;
 use campfire_db::models::agent_delivery::AttemptOutcome;
+use rails_compat::webhook::smartfire_signature;
 use rusqlite::params;
 use serde_json::Value;
 use std::{
@@ -105,19 +106,36 @@ async fn capture(
     }
     let requests = server.received();
     assert_eq!(requests.len(), 1);
-    let expected = &oracle()["cases"][case];
+    let oracle = oracle();
+    let expected = &oracle["cases"][case];
+    let secret = oracle["secret"].as_str().unwrap();
+    let timestamp = expected["timestamp"].as_str().unwrap();
+    let sent = std::str::from_utf8(&requests[0].body).unwrap();
+    // An agent's message events add `suggested_responder` to what Rails sent; nothing else does.
+    let hinted = !matches!(
+        case,
+        "legacy" | "without_context" | "approval" | "completion"
+    );
+    let rails_body = if hinted {
+        without_suggested_responder(sent)
+    } else {
+        sent.to_owned()
+    };
     assert_eq!(
-        requests[0].body,
-        expected["body"].as_str().unwrap().as_bytes(),
+        rails_body,
+        expected["body"].as_str().unwrap(),
         "Rails raw payload {case}"
     );
-    assert_eq!(
-        requests[0].header("X-Smartfire-Timestamp"),
-        expected["timestamp"].as_str()
-    );
+    assert_eq!(requests[0].header("X-Smartfire-Timestamp"), Some(timestamp));
+    let sign = |body: &str| smartfire_signature(secret, timestamp, body.as_bytes());
+    let rails_signature = expected["signature"].as_str();
+    if let Some(signature) = rails_signature {
+        assert_eq!(sign(&rails_body), signature, "Rails signature {case}");
+    }
     assert_eq!(
         requests[0].header("X-Smartfire-Signature"),
-        expected["signature"].as_str()
+        rails_signature.map(|_| sign(sent)).as_deref(),
+        "the signature covers the raw body {case}"
     );
     assert!(!String::from_utf8_lossy(&requests[0].body).contains(BENDER_KEY));
     (app, dir, requests)

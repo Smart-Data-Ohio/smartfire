@@ -97,7 +97,7 @@
           },
           "idempotency_key": {
             "type": "string",
-            "description": "Strict idempotency key: an identical retry returns the original message; a different payload returns a conflict error."
+            "description": "Strict idempotency key: an identical retry returns the original message; a different payload, room, or DM target returns a conflict error."
           },
           "drive_file_ids": {
             "type": "array",
@@ -301,7 +301,7 @@
           },
           "idempotency_key": {
             "type": "string",
-            "description": "Strict idempotency key: an identical retry returns the original message; a different payload returns a conflict error."
+            "description": "Strict idempotency key: an identical retry returns the original message; a different payload, room, or DM target returns a conflict error."
           },
           "drive_file_ids": {
             "type": "array",

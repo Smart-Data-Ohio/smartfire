@@ -1258,6 +1258,10 @@ async fn mcp_events_room_filters_validate_access_canonicalize_and_limit_live_and
         assert_eq!(schema["properties"]["roomIds"]["minItems"], 1);
         assert_eq!(schema["properties"]["roomIds"]["maxItems"], 50);
         assert_eq!(schema["properties"]["roomIds"]["uniqueItems"], true);
+        assert_eq!(
+            event["payloadSchema"]["properties"]["suggested_responder"],
+            json!({"type":"boolean"})
+        );
     }
     let mut p = params("mention");
     p["arguments"] = json!({"roomIds":[inside,ALL_TALK]});

@@ -17,7 +17,16 @@ pub fn poll(
     access: &RepositoryAccess,
     presenter: impl FnMut(&Message) -> Result<Value>,
 ) -> Result<Value> {
-    poll_with_rich_text(conn, agent_id, since, limit, now, access, &BasicRichText, presenter)
+    poll_with_rich_text(
+        conn,
+        agent_id,
+        since,
+        limit,
+        now,
+        access,
+        &BasicRichText,
+        presenter,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -292,7 +301,7 @@ impl<'a> PollContext<'a> {
 
 /// Advisory turn-taking hint for message events (`mention`, `reply`, `direct_message`).
 /// Never alters delivery, suppression, or `event_type`.
-fn suggested_responder(
+pub(super) fn suggested_responder(
     conn: &Connection,
     rich_text: &dyn RichText,
     agent_id: i64,
@@ -329,35 +338,36 @@ fn suggested_responder(
     if !explicit.is_empty() {
         return Ok(explicit.iter().any(|user| user.id == agent.user_id));
     }
-    let group_recipients: Vec<i64> = query_all(
-        conn,
-        "SELECT DISTINCT user_id FROM message_group_mentions WHERE message_id=?",
-        [message.id],
-        |row| row.get(0),
-    )?;
-    if !group_recipients.is_empty() {
-        return Ok(group_recipients.contains(&agent.user_id));
+    if super::message_group_mentions::used(conn, message)? {
+        return Ok(
+            super::message_group_mentions::recipients(conn, message, false)?
+                .iter()
+                .any(|user| user.id == agent.user_id),
+        );
     }
+    if message.reply_target_deleted_at.is_some() {
+        return Ok(false);
+    }
+    // As with a mention, an agent that can't answer isn't replaced by another. The replied-to
+    // message is in this thread, or is its root.
     if let Some(reply_to_id) = message.reply_to_message_id
-        && thread.parent_message_id != Some(reply_to_id)
         && let Some(reply) = Message::find_by_id(conn, reply_to_id)?
-            .filter(|m| m.room_id == message.room_id && m.thread_id == Some(thread_id))
         && let Some(reply_agent) = Agent::for_user(conn, reply.creator_id)?
-        && super::agent_access::may_post(conn, &reply_agent, message.room_id, Some(thread_id))?
     {
         return Ok(reply_agent.id == agent.id);
     }
+    // The agent that spoke last in the thread, back to the author of the thread's root.
     let candidate_ids: Vec<i64> = query_all(
         conn,
-        "SELECT a.id FROM messages m JOIN agents a ON a.user_id=m.creator_id WHERE m.room_id=?1 AND m.thread_id=?2 AND m.id<?3 AND m.system_note=0 ORDER BY m.id DESC",
-        rusqlite::params![message.room_id, thread_id, message.id],
+        "SELECT a.id FROM (
+             SELECT creator_id, id AS position FROM messages WHERE thread_id=?1 AND id<?2 AND system_note=0 AND streaming=0
+             UNION ALL
+             SELECT creator_id, 0 AS position FROM messages WHERE id=?3 AND system_note=0 AND streaming=0
+         ) m JOIN agents a ON a.user_id=m.creator_id GROUP BY a.id ORDER BY MAX(m.position) DESC",
+        rusqlite::params![thread_id, message.id, thread.parent_message_id],
         |row| row.get(0),
     )?;
-    let mut seen = std::collections::HashSet::new();
     for other_id in candidate_ids {
-        if !seen.insert(other_id) {
-            continue;
-        }
         if let Some(other) = Agent::find(conn, other_id)?
             && super::agent_access::may_post(conn, &other, message.room_id, Some(thread_id))?
         {

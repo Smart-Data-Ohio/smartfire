@@ -299,15 +299,27 @@ pub enum DriveInput {
     Invalid,
     Ids(Vec<String>),
 }
-/// Controls replay semantics when an existing `(room_id, creator_id, client_message_id)` row
-/// matches. `Legacy` preserves historic `client_message_id`-only behavior; `Strict` powers
-/// `Idempotency-Key` / `idempotency_key` (200 replay on match, 409 conflict on mismatch).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Controls replay semantics when an earlier message already used the client id. `Legacy`
+/// preserves historic `client_message_id`-only behavior within a room; `Strict` powers
+/// `Idempotency-Key` / `idempotency_key`, which names one message per agent in any room (200
+/// replay on match, 409 conflict on mismatch).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum IdempotencyMode {
     #[default]
     Legacy,
     Strict {
-        has_attachment: bool,
+        attachment: Option<AttachmentIdentity>,
+    },
+}
+/// The file a strict retry must repeat. Each raw upload is saved as its own blob, so its name and
+/// contents identify it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttachmentIdentity {
+    Blob(i64),
+    Upload {
+        filename: String,
+        byte_size: i64,
+        checksum: String,
     },
 }
 #[derive(Debug)]
@@ -322,15 +334,29 @@ enum PostCheck {
     Finished(PostResult),
 }
 
+pub(super) fn idempotency_conflict() -> super::agent_service::ServiceResult {
+    super::agent_service::ServiceResult {
+        payload: Some(json!({
+            "error": "idempotency_conflict",
+            "message": "Idempotency-Key was already used with a different message payload",
+        })),
+        error: Some("idempotency_conflict".into()),
+        status: 409,
+        replayed: false,
+    }
+}
+
 fn matches_strict_payload(
     tx: &Tx<'_>,
     existing: &Message,
     incoming: &NewMessage,
     drive: &DriveInput,
-    has_attachment: bool,
+    attachment: Option<&AttachmentIdentity>,
 ) -> Result<bool> {
-    if existing.thread_id != incoming.thread_id
+    if existing.room_id != incoming.room_id
+        || existing.thread_id != incoming.thread_id
         || existing.reply_to_message_id != incoming.reply_to_message_id
+        || existing.reply_notify_author != incoming.reply_notify_author.unwrap_or(true)
         || existing.sticker_id != incoming.sticker_id
     {
         return Ok(false);
@@ -341,11 +367,13 @@ fn matches_strict_payload(
         false
     } else {
         let existing_html = existing.body_html(tx.conn())?.unwrap_or_default();
+        // As `Message::create_with_options` saves a body without Markdown.
         let incoming_html = match &incoming.body {
-            Some(body) => tx
-                .rich_text()
-                .try_canonicalize_html(tx.conn(), body)
-                .map_err(Error::Other)?,
+            Some(body) => campfire_richtext::markdown::literal_group_mentions(
+                &tx.rich_text()
+                    .try_canonicalize_html(tx.conn(), body)
+                    .map_err(Error::Other)?,
+            ),
             None => String::new(),
         };
         existing_html == incoming_html
@@ -361,12 +389,62 @@ fn matches_strict_payload(
     if existing.drive_file_ids(tx.conn())? != incoming_drive {
         return Ok(false);
     }
-    let existing_has_attachment = crate::sql::exists(
-        tx.conn(),
-        "SELECT 1 FROM active_storage_attachments WHERE record_type='Message' AND record_id=? AND name IN ('attachment','attachments')",
-        [existing.id],
+    matches_attachment(tx.conn(), existing.id, attachment)
+}
+
+fn matches_attachment(
+    conn: &Connection,
+    message_id: i64,
+    incoming: Option<&AttachmentIdentity>,
+) -> Result<bool> {
+    let saved = query_all(
+        conn,
+        "SELECT b.id,b.filename,b.byte_size,b.checksum FROM active_storage_attachments a JOIN active_storage_blobs b ON b.id=a.blob_id WHERE a.record_type='Message' AND a.record_id=? AND a.name IN ('attachment','attachments')",
+        [message_id],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        },
     )?;
-    Ok(has_attachment == existing_has_attachment)
+    Ok(match (saved.as_slice(), incoming) {
+        ([], None) => true,
+        ([(id, ..)], Some(AttachmentIdentity::Blob(blob_id))) => id == blob_id,
+        (
+            [(_, saved_name, saved_size, saved_checksum)],
+            Some(AttachmentIdentity::Upload {
+                filename,
+                byte_size,
+                checksum,
+            }),
+        ) => {
+            saved_name == filename
+                && saved_size == byte_size
+                && saved_checksum.as_ref() == Some(checksum)
+        }
+        _ => false,
+    })
+}
+
+/// The message an `Idempotency-Key` already named, wherever the agent posted it. `room_id` is the
+/// room this request posts in, `None` for a DM that isn't open yet.
+pub(super) fn find_strict_duplicate(
+    conn: &Connection,
+    agent_id: i64,
+    room_id: Option<i64>,
+    incoming: &NewMessage,
+) -> Result<Option<Message>> {
+    let Some(key) = &incoming.client_message_id else {
+        return Ok(None);
+    };
+    let user_id: i64 =
+        conn.query_row_cached("SELECT user_id FROM agents WHERE id=?", [agent_id], |r| {
+            r.get(0)
+        })?;
+    Message::find_duplicate_in_any_room(conn, room_id, user_id, key)
 }
 
 fn check_service(
@@ -374,7 +452,7 @@ fn check_service(
     agent_id: i64,
     a: &NewMessage,
     drive: &DriveInput,
-    mode: IdempotencyMode,
+    mode: &IdempotencyMode,
 ) -> Result<PostCheck> {
     use super::agent_service::{ServiceResult, invalid};
     let thread = if let Some(id) = a.thread_id {
@@ -408,26 +486,20 @@ fn check_service(
         }
         None
     };
+    if let IdempotencyMode::Strict { attachment } = mode
+        && let Some(message) = find_strict_duplicate(tx.conn(), agent_id, Some(a.room_id), a)?
+    {
+        return Ok(PostCheck::Finished(
+            if matches_strict_payload(tx, &message, a, drive, attachment.as_ref())? {
+                PostResult::Replayed(Box::new(message))
+            } else {
+                PostResult::Denied(idempotency_conflict())
+            },
+        ));
+    }
     match prepare(tx, agent_id, a.room_id, a.client_message_id.as_deref())? {
         PostingCheck::Replay(message) => {
-            return Ok(PostCheck::Finished(match mode {
-                IdempotencyMode::Legacy => PostResult::Posted(message),
-                IdempotencyMode::Strict { has_attachment } => {
-                    if matches_strict_payload(tx, &message, a, drive, has_attachment)? {
-                        PostResult::Replayed(message)
-                    } else {
-                        PostResult::Denied(ServiceResult {
-                            payload: Some(json!({
-                                "error": "idempotency_conflict",
-                                "message": "Idempotency-Key was already used with a different message payload",
-                            })),
-                            error: Some("idempotency_conflict".into()),
-                            status: 409,
-                            replayed: false,
-                        })
-                    }
-                }
-            }));
+            return Ok(PostCheck::Finished(PostResult::Posted(message)));
         }
         PostingCheck::Budget(payload) => {
             return Ok(PostCheck::Finished(PostResult::Denied(
@@ -463,7 +535,7 @@ pub fn preflight_service_with_mode(
     drive: &DriveInput,
     mode: IdempotencyMode,
 ) -> Result<Option<PostResult>> {
-    Ok(match check_service(tx, agent_id, a, drive, mode)? {
+    Ok(match check_service(tx, agent_id, a, drive, &mode)? {
         PostCheck::Allowed(_) => None,
         PostCheck::Finished(result) => Some(result),
     })
@@ -553,7 +625,7 @@ pub fn save_service_with_preparation_mode(
     prepare_attachment: impl FnOnce(&mut Tx<'_>, &mut NewMessage) -> Result<()>,
 ) -> Result<PostResult> {
     use super::agent_service::invalid;
-    let mut thread = match check_service(tx, agent_id, &a, &drive, mode)? {
+    let mut thread = match check_service(tx, agent_id, &a, &drive, &mode)? {
         PostCheck::Allowed(thread) => thread,
         PostCheck::Finished(result) => return Ok(result),
     };

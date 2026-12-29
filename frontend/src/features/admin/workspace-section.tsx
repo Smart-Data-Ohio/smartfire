@@ -166,7 +166,6 @@ function AgentGuidelinesForm({ workspace }: { readonly workspace: Workspace }) {
       admin.updateWorkspace({ agentGuidelines: guidelines.trim() }).then(
         (next) => {
           replace(next);
-          setGuidelines(next.agentGuidelines);
           toast({ title: "Agent guidelines saved", tone: "success" });
         },
         (error: Error) => adminFailure("Couldn't save agent guidelines", error),

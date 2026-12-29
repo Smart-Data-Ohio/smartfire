@@ -2,7 +2,13 @@
 use super::{ruby_i64, text};
 use crate::app::AppCtx;
 use crate::concerns;
-use crate::controllers::{messages, presenters::page::db_error};
+use crate::controllers::{
+    messages,
+    presenters::{
+        attachments::{self, Assignment},
+        page::db_error,
+    },
+};
 use campfire_db::models::{
     agent_access, agent_context, agent_direct_messages, agent_posting,
     agent_service::{ServiceResult, invalid},
@@ -159,8 +165,14 @@ fn resolve_idempotency(
     existing_client_id: Option<String>,
 ) -> std::result::Result<(Option<String>, bool), ServiceResult> {
     let (label, raw) = if rest {
-        let Some(raw) = c.request.header("idempotency-key") else {
+        let Some(value) = c.request.headers.get("idempotency-key") else {
             return Ok((existing_client_id, false));
+        };
+        let Ok(raw) = value.to_str() else {
+            return Err(ServiceResult::fail(
+                "Idempotency-Key must contain only printable ASCII characters",
+                422,
+            ));
         };
         ("Idempotency-Key", raw.to_owned())
     } else {
@@ -197,6 +209,34 @@ fn resolve_idempotency(
         ));
     }
     Ok((Some(key.to_owned()), true))
+}
+
+fn invalid_attachment() -> campfire_kit::Error {
+    campfire_kit::Error::internal(anyhow::anyhow!(
+        "Could not find or build blob: expected attachable"
+    ))
+}
+
+/// What a strict retry's file must match, read before staging so that a replay stores nothing.
+async fn attachment_identity(
+    c: &Ctx,
+    assignment: &Assignment,
+) -> Result<Option<agent_posting::AttachmentIdentity>> {
+    use agent_posting::AttachmentIdentity;
+    Ok(match assignment {
+        Assignment::Unchanged | Assignment::Delete => None,
+        Assignment::Create(upload) => Some(AttachmentIdentity::Upload {
+            filename: upload.filename.clone(),
+            byte_size: upload.file.size as i64,
+            checksum: upload.checksum().await?,
+        }),
+        Assignment::Signed(signed) => Some(AttachmentIdentity::Blob(attachments::signed_blob_id(
+            c.app(),
+            signed,
+        )?)),
+        Assignment::Existing(blob) => Some(AttachmentIdentity::Blob(blob.id)),
+        Assignment::Invalid => return Err(invalid_attachment()),
+    })
 }
 
 pub async fn post(c: &Ctx, agent_id: i64, args: Value, rest: bool) -> Result<ServiceResult> {
@@ -249,12 +289,17 @@ async fn start(
         messages::attachment_assignment(
             &params.permit(&campfire_kit::permit_keys(&["attachment"])),
         )?
+        // A new message has no attachment for a null or empty one to remove.
+        .filter(|assignment| !matches!(assignment, Assignment::Delete))
     } else {
         None
     };
     let idempotency_mode = if strict_idempotency {
         agent_posting::IdempotencyMode::Strict {
-            has_attachment: assignment.is_some(),
+            attachment: match &assignment {
+                Some(assignment) => attachment_identity(c, assignment).await?,
+                None => None,
+            },
         }
     } else {
         agent_posting::IdempotencyMode::Legacy
@@ -270,7 +315,7 @@ async fn start(
         } else {
             drive.clone()
         };
-        let (attributes, drive) = (a.clone(), early_drive);
+        let (attributes, drive, mode) = (a.clone(), early_drive, idempotency_mode.clone());
         let early = c
             .app()
             .db
@@ -283,7 +328,7 @@ async fn start(
                     agent_id,
                     &attributes,
                     &drive,
-                    idempotency_mode,
+                    mode,
                 ) {
                     Err(campfire_db::Error::RecordNotFound(_)) => Ok(Some(reply_not_found())),
                     result => result,
@@ -299,13 +344,8 @@ async fn start(
         Some(assignment) => Some(messages::stage_attachment(c, assignment).await?),
         None => None,
     };
-    if matches!(
-        attachment,
-        Some(crate::controllers::presenters::attachments::Assignment::Invalid)
-    ) {
-        return Err(campfire_kit::Error::internal(anyhow::anyhow!(
-            "Could not find or build blob: expected attachable"
-        )));
+    if matches!(attachment, Some(Assignment::Invalid)) {
+        return Err(invalid_attachment());
     }
     let in_thread = a.thread_id.is_some();
     let deferred_delivery = !streaming && !in_thread && attachment.is_some();
@@ -336,7 +376,7 @@ async fn start(
                         )?;
                         a.attachment_blob_id = blob.as_ref().map(|blob| blob.id);
                         if !in_thread && let Some(blob) = &blob {
-                            crate::controllers::presenters::attachments::enqueue_analysis(tx, blob);
+                            attachments::enqueue_analysis(tx, blob);
                         }
                     }
                     Ok(())
@@ -372,7 +412,7 @@ async fn start(
                 blob = None;
             }
             if in_thread && let Some(blob) = blob.take() {
-                crate::controllers::presenters::attachments::enqueue_analysis(tx, &blob);
+                attachments::enqueue_analysis(tx, &blob);
                 if let agent_posting::PostResult::Posted(message) = &result {
                     campfire_db::models::message_attachment_processing::schedule(
                         tx, message.id, blob.id,
@@ -482,9 +522,7 @@ pub async fn dm(c: &Ctx, agent_id: i64, args: Value, rest: bool) -> Result<Servi
         Ok((key, strict)) => {
             a.client_message_id = key;
             if strict {
-                agent_posting::IdempotencyMode::Strict {
-                    has_attachment: false,
-                }
+                agent_posting::IdempotencyMode::Strict { attachment: None }
             } else {
                 agent_posting::IdempotencyMode::Legacy
             }

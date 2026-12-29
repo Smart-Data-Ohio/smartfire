@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::{acknowledge, create_step_service, poll, ruby_i64, text, update_step_service};
 use crate::app::AppCtx;
-use crate::concerns::agent_api;
+use crate::concerns::{CurrentAgent, agent_api};
 
 static METADATA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("mcp_metadata.json")).expect("vendored MCP metadata")
@@ -71,6 +71,19 @@ async fn load_guidelines(c: &Ctx) -> Result<String> {
         })
         .await
         .map_err(super::super::presenters::page::db_error)
+}
+
+/// A paused agent still connects, without the workspace's private guidelines.
+async fn instructions(c: &Ctx, identity: &CurrentAgent) -> Result<String> {
+    let guidelines = if identity.paused {
+        String::new()
+    } else {
+        load_guidelines(c).await?
+    };
+    Ok(super::guide::instructions(
+        METADATA["instructions"].as_str().unwrap_or_default(),
+        &guidelines,
+    ))
 }
 
 mod events;
@@ -177,11 +190,7 @@ pub async fn create(c: &mut Ctx) -> Result {
     }
     match method {
         "initialize" => {
-            let guidelines = load_guidelines(c).await?;
-            let instructions = super::guide::instructions(
-                METADATA["instructions"].as_str().unwrap_or_default(),
-                &guidelines,
-            );
+            let instructions = instructions(c, &identity).await?;
             Ok(rpc_result(
                 c,
                 id,
@@ -189,11 +198,7 @@ pub async fn create(c: &mut Ctx) -> Result {
             ))
         }
         "server/discover" => {
-            let guidelines = load_guidelines(c).await?;
-            let instructions = super::guide::instructions(
-                METADATA["instructions"].as_str().unwrap_or_default(),
-                &guidelines,
-            );
+            let instructions = instructions(c, &identity).await?;
             Ok(rpc_result(
                 c,
                 id,

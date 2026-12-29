@@ -2166,6 +2166,25 @@ impl Message {
         )
     }
 
+    /// [`Self::find_duplicate`] in every room, for an `Idempotency-Key`: it names one message per
+    /// creator. Clients that send only `client_message_id` may reuse one between rooms, so a match
+    /// in `room_id` comes first. `CROSS JOIN` keeps `rooms` outermost, which makes each room one
+    /// lookup in `index_messages_on_room_creator_client_id` rather than a scan of the creator's
+    /// messages.
+    pub fn find_duplicate_in_any_room(
+        conn: &Connection,
+        room_id: Option<i64>,
+        creator_id: i64,
+        client_message_id: &str,
+    ) -> Result<Option<Self>> {
+        query_one(
+            conn,
+            r#"SELECT "messages".* FROM "rooms" CROSS JOIN "messages" ON "messages"."room_id" = "rooms"."id" WHERE "messages"."creator_id" = ? AND "messages"."client_message_id" = ? ORDER BY "messages"."room_id" IS ? DESC, "messages"."id" LIMIT 1"#,
+            params![creator_id, client_message_id, room_id],
+            Self::from_row,
+        )
+    }
+
     /// `thread.messages`: the thread's messages, `ordered`.
     pub fn in_thread(conn: &Connection, thread_id: i64) -> Result<Vec<Self>> {
         query_all(
