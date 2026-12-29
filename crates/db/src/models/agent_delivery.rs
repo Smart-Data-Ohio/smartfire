@@ -521,7 +521,14 @@ fn participant_recipients(tx: &Tx<'_>, message: &Message) -> Result<Vec<(i64, &'
     };
     let mut recipients = Vec::new();
     for agent in agents {
-        if agent.user_id == message.creator_id {
+        if agent.user_id == message.creator_id
+            || !super::agent_access::capability_for_agent(
+                tx.conn(),
+                agent.id,
+                "read_messages",
+                Some(message.room_id),
+            )?
+        {
             continue;
         }
         if named.contains(&agent.user_id) || grouped.contains(&agent.user_id) {

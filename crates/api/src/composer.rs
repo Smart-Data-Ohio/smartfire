@@ -942,7 +942,7 @@ async fn check_group_mentions(c: &mut Ctx) -> Result {
                 None => input.markdown_source,
             };
             let mut thread_id = thread_id;
-            let mut starts_empty = false;
+            let mut new_public_thread = false;
             if let Some(new_thread) = &input.new_thread {
                 let existing = match new_thread.parent_message_id {
                     Some(id) => {
@@ -954,16 +954,16 @@ async fn check_group_mentions(c: &mut Ctx) -> Result {
                     }
                     None => None,
                 };
-                // One the author can't read isn't told apart from one that doesn't exist.
                 match existing {
                     Some(thread) if thread.readable_by(conn, author)? => {
                         thread_id = Some(thread.id);
                     }
-                    Some(_) => starts_empty = true,
-                    None => {
-                        starts_empty = new_thread.visibility == api::ThreadVisibility::Private
-                            || !room.direct();
+                    Some(_) => return Ok(Audience::default()),
+                    None if new_thread.visibility == api::ThreadVisibility::Private => {
+                        return Ok(Audience::default());
                     }
+                    // A public DM thread enrolls everyone.
+                    None => new_public_thread = !room.direct(),
                 }
             }
             if let Some(previous) = &input.previous_markdown_source
@@ -971,9 +971,13 @@ async fn check_group_mentions(c: &mut Ctx) -> Result {
             {
                 return Ok(Audience::default());
             }
-            // A new thread has no followers yet, except a direct room's, which enrolls everyone.
-            if starts_empty {
-                return Ok(Audience::default());
+            if new_public_thread {
+                return message_group_mentions::new_public_thread(
+                    conn,
+                    room.id,
+                    author,
+                    &markdown_source,
+                );
             }
             message_group_mentions::resolve(conn, room.id, thread_id, author, &markdown_source, now)
         })

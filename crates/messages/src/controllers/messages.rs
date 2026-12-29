@@ -76,7 +76,7 @@ pub async fn render_preview(c: &Ctx, room_id: i64, source: String) -> Result<Str
                 .db
                 .env()
                 .rich_text
-                .render_markdown(conn, &source, room_id)
+                .render_markdown(conn, &source, room_id, None)
                 .map_err(campfire_db::Error::Other)?;
             let resolver = DbResolver::new(conn, &app.secrets, app.clock.now());
             crate::rich_text::markdown_presentation(

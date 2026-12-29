@@ -194,6 +194,7 @@ fn normalize_destinations(
         let Some(room) = Room::find_for_user(conn, creator_id, room_id)? else {
             return Ok(Err(invalid("You cannot forward to that room")));
         };
+        room.check_poster(conn, creator_id)?;
         let thread = match destination.thread_id {
             Some(thread_id) => {
                 let Some(thread) = ChannelThread::find_by_id(conn, thread_id)?

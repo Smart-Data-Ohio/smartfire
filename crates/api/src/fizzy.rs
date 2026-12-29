@@ -18,6 +18,7 @@ fn failure(error: Failure) -> api::ApiError {
     match error {
         Failure::NotConnected => api::ApiError::FizzyNotConnected { message },
         Failure::Locked => api::ApiError::FizzyThreadLocked { message },
+        Failure::PostingRestricted(_) => api::ApiError::Forbidden { message },
         Failure::Unreachable | Failure::VerificationUnreachable | Failure::CreateUnreachable(_) => {
             api::ApiError::FizzyUnreachable { message }
         }

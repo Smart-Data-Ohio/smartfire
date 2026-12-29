@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { GroupMentionCheck } from "../../gen/GroupMentionCheck.ts";
 import type { GroupMentionNewThread } from "../../gen/GroupMentionNewThread.ts";
 import { composerActions } from "../../sync/composer-actions.ts";
 import { Button } from "../../ui/button.tsx";
@@ -20,9 +21,16 @@ export interface GroupMentionTarget {
 }
 
 interface Pending {
-  readonly count: number | null;
+  readonly title: string;
   readonly mode: Mode;
   readonly finish: (confirmed: boolean) => void;
+}
+
+function confirmationTitle({ kinds, count }: GroupMentionCheck): string {
+  const agent = (kind: string) => kind === "agents" || kind === "myagents";
+  const audience = !kinds.some(agent) ? "people" : kinds.every(agent) ? "agents" : "recipients";
+
+  return count === null ? `Notify ${audience}?` : `Notify ${count} ${audience}?`;
 }
 
 const CHECK_TIMEOUT_MS = 3000;
@@ -132,7 +140,7 @@ export function useGroupMentionConfirmation({
 
     busy.current = true;
     setChecking(true);
-    let count: number | null = null;
+    let title = "Notify people?";
     let confirm = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -161,7 +169,7 @@ export function useGroupMentionConfirmation({
 
       if (result === null) return false;
 
-      count = result.count;
+      title = confirmationTitle(result);
       confirm = result.confirm;
     } catch {
       // A failed estimate still asks before sending.
@@ -183,7 +191,7 @@ export function useGroupMentionConfirmation({
 
     return new Promise<boolean>((resolve) => {
       const next: Pending = {
-        count,
+        title,
         mode,
         finish: (confirmed) => {
           if (confirmed) approved.current = key;
@@ -201,15 +209,9 @@ export function useGroupMentionConfirmation({
       open={pending !== null}
       role="alertdialog"
       size="sm"
-      title={
-        pending?.count === null || pending === null
-          ? "Notify people?"
-          : `Notify ${pending.count} people?`
-      }
+      title={pending?.title ?? "Notify people?"}
       description={
-        pending?.mode === "Schedule"
-          ? "The number of people notified may change by the scheduled time."
-          : undefined
+        pending?.mode === "Schedule" ? "The recipient count may change before sending." : undefined
       }
       onOpenChange={(open) => {
         if (!open) settle(false);

@@ -1184,6 +1184,48 @@ async fn agent_webhook_payloads_carry_suggested_responder() {
 }
 
 #[tokio::test]
+async fn suggested_responder_includes_group_mentions_alongside_people_and_rechecks_posting_mode() {
+    use campfire_db::PostingMode;
+    let app = setup().await.without_job_runner().await;
+    grant_all_caps(&app, AGENT, &["read_messages", "post_messages"]).await;
+    let message = app
+        .db()
+        .write(|tx| {
+            Room::find(tx.conn(), ALL_TALK)?.grant_to(tx, &[KEVIN, BENDER])?;
+            let thread = ChannelThread::create(
+                tx,
+                NewChannelThread {
+                    room_id: ALL_TALK,
+                    creator_id: DAVID,
+                    name: Some("Mixed mentions".into()),
+                    ..Default::default()
+                },
+            )?;
+            Ok(Message::create(
+                tx,
+                NewMessage {
+                    room_id: ALL_TALK,
+                    thread_id: Some(thread.id),
+                    creator_id: DAVID,
+                    markdown_source: Some(format!("<@{KEVIN}> @agents check this")),
+                    ..Default::default()
+                },
+            )?
+            .id)
+        })
+        .await
+        .unwrap();
+    assert!(check(&app, AGENT, message, ALL_TALK, "mention").await);
+    for mode in [PostingMode::HumanOnly, PostingMode::AdminOnly] {
+        app.db()
+            .write(move |tx| Room::find(tx.conn(), ALL_TALK)?.update_posting_mode(tx, mode))
+            .await
+            .unwrap();
+        assert!(!check(&app, AGENT, message, ALL_TALK, "mention").await);
+    }
+}
+
+#[tokio::test]
 async fn suggested_responder_covers_every_turn_taking_branch() {
     let app = setup().await.without_job_runner().await;
     grant_all_caps(&app, AGENT, &["read_messages", "post_messages"]).await;

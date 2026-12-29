@@ -628,6 +628,12 @@ fn dispatch_drops_a_message_the_channel_no_longer_takes() {
     let row = schedule(&t, None, None, "Morning!", 60);
     let room = row.room_id;
     t.write(move |tx| Room::find(tx.conn(), room)?.update_posting_mode(tx, PostingMode::AgentOnly));
+    let draft = row.clone();
+    t.read(move |conn| {
+        assert!(!draft.sendable(conn)?);
+        assert!(ScheduledMessage::sendable_ids(conn, &[draft])?.is_empty());
+        Ok(())
+    });
     let before = count(&t);
     assert!(!send(&t, &row, true));
     let row = reload(&t, &row);

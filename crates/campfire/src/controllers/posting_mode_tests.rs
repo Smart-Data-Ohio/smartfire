@@ -153,6 +153,21 @@ async fn each_mode_gates_every_write_surface() {
             member,
             &what("member thread reply"),
         );
+        let destinations = kevin
+            .send(Req::new(
+                Method::GET,
+                &format!("/api/v1/forward_destinations?roomId={DESIGNERS}"),
+            ))
+            .await;
+        assert_eq!(destinations.status.as_u16(), 200, "{}", destinations.text());
+        assert_eq!(
+            !destinations.json()["destinations"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            member,
+            "{mode}"
+        );
         let edited = kevin
             .write(
                 Req::new(Method::PATCH, &format!("/api/v1/messages/{note}"))
@@ -335,6 +350,90 @@ async fn an_open_stream_stops_and_an_upload_is_refused_once_the_channel_closes()
         attached.text().contains("Only agents can post"),
         "{}",
         attached.text()
+    );
+}
+
+#[tokio::test]
+async fn restricted_posts_at_the_daily_cap_return_forbidden_without_a_budget_notice() {
+    let a = app().await;
+    let mut david = a.sign_in(DAVID).await;
+    let path = format!("/rooms/{DESIGNERS}/agents/messages");
+    let body =
+        json!({"message":{"markdown_source":"Before","client_message_id":client_id(&mut 0)}});
+    allowed(
+        &agent(&a, Method::POST, &path, body.clone()).await,
+        true,
+        "first post",
+    );
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE agents SET daily_message_cap=1 WHERE user_id=?",
+                [BENDER],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    set_mode(&mut david, "human_only").await;
+    allowed(&agent(&a, Method::POST, &path, body).await, true, "replay");
+    for endpoint in ["messages", "streaming_messages"] {
+        let path = format!("/rooms/{DESIGNERS}/agents/{endpoint}");
+        let reply = agent(
+            &a,
+            Method::POST,
+            &path,
+            json!({"message":{"markdown_source":"After"}}),
+        )
+        .await;
+        allowed(&reply, false, endpoint);
+    }
+    allowed(&bot(&a, Method::POST, "", "After").await, false, "bot");
+    let poll = tool(
+        &a,
+        "create_poll",
+        json!({"room_id":DESIGNERS,"question":"Ship?","options":["Yes","No"]}),
+    )
+    .await;
+    assert!(poll.to_string().contains("Only people can post"), "{poll}");
+    a.db()
+        .read(|conn| {
+            let notices: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM activity_items WHERE event_type='agent_budget_exceeded'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(notices, 0);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn github_discussions_can_reopen_an_existing_thread_but_cannot_start_one() {
+    let a = app().await;
+    let mut david = a.sign_in(DAVID).await;
+    set_mode(&mut david, "agent_only").await;
+    let path = format!("/api/v1/rooms/{DESIGNERS}/github/pull_requests/1/discussion");
+    let discuss = || Req::new(Method::POST, &path).json_body(&json!({"messageId":935962053}));
+    let existing = david.write(discuss()).await;
+    assert_eq!(existing.status.as_u16(), 200, "{}", existing.text());
+    assert_eq!(existing.json()["threadId"], 8);
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "DELETE FROM github_pull_request_threads WHERE channel_thread_id=8",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    allowed(
+        &david.write(discuss()).await,
+        false,
+        "new GitHub discussion",
     );
 }
 

@@ -13,6 +13,24 @@ fn room(t: &TestDb, label: &str) -> Room {
 }
 
 #[test]
+fn restricted_posting_modes_require_an_active_poster() {
+    use crate::{PostingMode, Status};
+    let t = TestDb::new();
+    let mut channel = room(&t, "designers");
+    for (mode, name, bot) in [
+        (PostingMode::AgentOnly, "bender", true),
+        (PostingMode::AdminOnly, "david", false),
+        (PostingMode::HumanOnly, "david", false),
+    ] {
+        channel.posting_mode = mode;
+        let mut user = t.read(|conn| User::find(conn, id(name)));
+        assert!(channel.can_post(&user, bot));
+        user.status = Status::Deactivated;
+        assert!(!channel.can_post(&user, bot));
+    }
+}
+
+#[test]
 fn grant_membership_to_user() {
     let t = TestDb::new();
     let watercooler = room(&t, "watercooler");

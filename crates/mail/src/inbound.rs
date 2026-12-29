@@ -388,7 +388,7 @@ fn creator(
     room: &Room,
     email: &Email,
     cfg: &Config,
-) -> campfire_db::Result<(User, bool)> {
+) -> campfire_db::Result<Option<(User, bool)>> {
     if email.single_from
         && let Some(address) = &email.from
         && let Some(ExternalEmailMatch::Existing(users)) =
@@ -404,9 +404,12 @@ fn creator(
                 )?
                 && authenticated_sender(&email.auth_headers, cfg.authserv_id.as_deref(), address)
             {
-                return Ok((user, true));
+                return Ok(Some((user, true)));
             }
         }
+    }
+    if !room.allows_active_bot() {
+        return Ok(None);
     }
     let id = tx
         .conn()
@@ -429,7 +432,7 @@ fn creator(
             params![room.id, bot.id, room.stage().then_some("listener"), tx.now(), tx.now()],
         )?;
     }
-    Ok((bot, false))
+    Ok(Some((bot, false)))
 }
 /// Transactional posting through WS2 Message::create_markdown, with Event-based side effects.
 pub fn post(
@@ -451,7 +454,9 @@ pub fn post(
     if renderer.is_none() && email.source(false).is_some() {
         return Ok(Routed::WaitingForRenderer);
     }
-    let (creator, member) = creator(tx, &room, email, config)?;
+    let Some((creator, member)) = creator(tx, &room, email, config)? else {
+        return Ok(Routed::Bounced);
+    };
     if !room.allows_poster(tx.conn(), creator.id)? {
         return Ok(Routed::Bounced);
     }

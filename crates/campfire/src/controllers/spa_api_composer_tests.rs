@@ -1824,6 +1824,42 @@ async fn group_mention_check_counts_the_saved_audience_and_requires_posting_acce
 }
 
 #[tokio::test]
+async fn new_public_thread_group_mention_counts_agents_but_has_no_human_followers() {
+    let Some(a) = app(true).await else { return };
+    a.db()
+        .write(|tx| {
+            let room = campfire_db::Room::find(tx.conn(), DESIGNERS)?;
+            for i in 0..6 {
+                let bot = campfire_db::User::create_bot(tx, &format!("Thread helper {i}"), None)?;
+                campfire_db::Agent::create(
+                    tx,
+                    campfire_db::NewAgent {
+                        kind: campfire_db::AgentKind::Workspace,
+                        user_id: bot.id,
+                        owner_id: Some(DAVID),
+                        ..Default::default()
+                    },
+                )?;
+                room.grant_to(tx, &[bot.id])?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut david = a.sign_in(DAVID).await;
+    let path = format!("/api/v1/rooms/{DESIGNERS}/messages/group_mentions");
+    for (visibility, count) in [("public", Some(6)), ("private", None)] {
+        let input = json!({"markdownSource":"@myagents @channel","threadId":null,
+            "newThread":{"parentMessageId":null,"visibility":visibility}});
+        let reply = david.write(json_body(Method::POST, &path, &input)).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        let estimate: api::GroupMentionCheck = parse(&reply);
+        assert_eq!(estimate.count, count);
+        assert_eq!(estimate.confirm, count.is_some());
+    }
+}
+
+#[tokio::test]
 async fn group_mention_chips_render_for_people_and_stay_literal_for_excluded_sources() {
     let Some(a) = app(true).await else { return };
     let results = a

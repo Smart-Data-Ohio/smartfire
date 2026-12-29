@@ -1265,6 +1265,30 @@ member_test!(
     false
 );
 #[tokio::test]
+async fn inbound_mail_bounces_without_adding_an_email_bot_to_a_human_only_channel() {
+    let h = Harness::new().await;
+    let room = h.room_id;
+    h.db.write(move |tx| {
+        Room::find(tx.conn(), room)?.update_posting_mode(tx, campfire_db::PostingMode::HumanOnly)
+    })
+    .await
+    .unwrap();
+    let raw = h.raw("outside@example.com", &[], "", "Hello");
+    assert_eq!(h.deliver(raw).await, Routed::Bounced);
+    h.db.read(move |conn| {
+        let bots: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM users WHERE name='Email' AND role=2",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(bots, 0);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn unconfigured_authserv_is_bot() {
     let mut h = Harness::new().await;
     h.config.authserv_id = None;

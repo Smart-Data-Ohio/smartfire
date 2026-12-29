@@ -1,6 +1,31 @@
+import type { PostingMode } from "../../gen/PostingMode.ts";
 import type { ThreadStatus } from "../../gen/ThreadStatus.ts";
 import type { UserRole } from "../../gen/UserRole.ts";
 import type { MessageDTO, RoomKind } from "../../store/model.ts";
+import type { State } from "../../store/state.ts";
+
+export function roomPostingMode(state: State, roomId: number): PostingMode | undefined {
+  return (state.rooms[roomId]?.detail?.room ?? state.sidebar.rows[roomId]?.room)?.postingMode;
+}
+
+export function postingRefusal(
+  mode: PostingMode | undefined,
+  role: UserRole | null,
+): string | null {
+  switch (mode) {
+    case "agent_only":
+      return "Only agents can post in this channel.";
+    case "admin_only":
+      // Before the viewer's role is known, the server is left to refuse.
+      return role === null || role === "administrator"
+        ? null
+        : "Only administrators can post in this channel.";
+    case "human_only":
+    case "normal":
+    case undefined:
+      return null;
+  }
+}
 
 /** Who's looking, and where the message sits: what the permission rules need. */
 export interface MessageContext {
@@ -8,6 +33,7 @@ export interface MessageContext {
   readonly viewerRole: UserRole | null;
   /** The room's kind, when its detail is loaded. */
   readonly roomKind: RoomKind | null;
+  readonly postingMode?: PostingMode | undefined;
   /** The status of the thread a reply sits in; `null` on the root timeline or when unknown. */
   readonly threadStatus: ThreadStatus | null;
   /** Whether the message's room is an announcement room, when the store knows. */
@@ -28,7 +54,7 @@ export interface MessagePermissions {
   readonly thread: boolean;
   /** Mark the room unread from it (root timeline only). */
   readonly markUnread: boolean;
-  /** Create a Fizzy card from it (any message but a system note, connected or not, even locked). */
+  /** Creating a Fizzy card also posts its link in this room. */
   readonly fizzy: boolean;
   /**
    * Publish it to the rooms following its announcement room: the author's or an administrator's,
@@ -55,18 +81,19 @@ export function messagePermissions(
   const note = message.systemNote;
   const locked = message.threadId !== null && context.threadStatus === "locked";
   const root = message.threadId === null;
+  const canPost = human && postingRefusal(context.postingMode, context.viewerRole) === null;
 
   return {
-    edit: own && !note && !locked,
+    edit: canPost && own && !note && !locked,
     remove: (own || admin) && !note,
     pin: human,
     save: human,
     react: human,
     forward: human && !note,
-    reply: human && !note && !locked,
-    thread: human && !note && (root || message.thread !== null),
+    reply: canPost && !note && !locked,
+    thread: human && !note && (message.thread !== null || (root && canPost)),
     markUnread: human && root,
-    fizzy: human && !note,
+    fizzy: canPost && !note,
     publish:
       (own || admin) &&
       !note &&

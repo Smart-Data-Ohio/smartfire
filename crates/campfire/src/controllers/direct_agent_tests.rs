@@ -5,6 +5,7 @@ use super::personal_agent_tests::{personal, tool};
 use super::presenters::test_support::{
     BENDER, Browser, DAVID, DIRECT_KEVIN_BENDER, JASON, KEVIN, Reply, Req, TestApp,
 };
+use campfire_db::models::{agent_access, mcp_events};
 use campfire_db::{ChannelThread, NewChannelThread, Room};
 use campfire_kit::Method;
 use rusqlite::params;
@@ -110,6 +111,125 @@ async fn suggested(person: &mut Browser<'_>, room: i64) -> Option<bool> {
         .iter()
         .find(|suggestion| suggestion["user"]["id"] == BENDER)
         .map(|suggestion| suggestion["joinsOnMention"].as_bool().unwrap_or(false))
+}
+
+#[tokio::test]
+async fn paused_agents_can_be_removed_but_cannot_join_by_request_or_mention() {
+    let (a, room) = pair().await;
+    let mut david = a.sign_in(DAVID).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+    assert_eq!(add(&mut david, room, AGENT).await.status.as_u16(), 200);
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE agents SET paused_at=? WHERE id=?",
+                params![tx.now(), AGENT],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(suggested(&mut kevin, room).await, Some(false));
+    assert_eq!(remove(&mut kevin, room).await.status.as_u16(), 200);
+    assert_eq!(add(&mut david, room, AGENT).await.status.as_u16(), 422);
+    assert_eq!(suggested(&mut david, room).await, None);
+    let path = format!("/api/v1/rooms/{room}/messages");
+    let id = say(&mut david, &path, &format!("<@{BENDER}>"), json!({})).await;
+    assert!(shape(&a, room).await.2.is_empty());
+    assert!(woken_by(&a, id).await.is_empty());
+}
+
+#[tokio::test]
+async fn mcp_events_require_a_current_pair_and_read_access() {
+    let (a, room) = pair().await;
+    let mut david = a.sign_in(DAVID).await;
+    assert_eq!(add(&mut david, room, AGENT).await.status.as_u16(), 200);
+    a.db()
+        .write(move |tx| {
+            tx.conn()
+                .execute("DELETE FROM memberships WHERE user_id=?", [BENDER])?;
+            let scoped = mcp_events::Arguments::parse(&json!({"roomIds":[room]})).unwrap();
+            assert!(mcp_events::can_subscribe(tx.conn(), AGENT, &scoped)?);
+            assert!(agent_access::receives_events(tx.conn(), AGENT)?);
+            tx.conn()
+                .execute("UPDATE rooms SET name='Group' WHERE id=?", [room])?;
+            assert!(!mcp_events::can_subscribe(tx.conn(), AGENT, &scoped)?);
+            assert!(!agent_access::receives_events(tx.conn(), AGENT)?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_participant_without_read_messages_gets_no_event() {
+    let (a, room) = pair().await;
+    let mut david = a.sign_in(DAVID).await;
+    assert_eq!(add(&mut david, room, AGENT).await.status.as_u16(), 200);
+    a.db()
+        .write(|tx| {
+            tx.conn().execute(
+                "UPDATE agents SET chosen_capabilities='[]' WHERE id=?",
+                [AGENT],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let path = format!("/api/v1/rooms/{room}/messages");
+    let id = say(&mut david, &path, &format!("<@{BENDER}>"), json!({})).await;
+    assert!(woken_by(&a, id).await.is_empty());
+}
+
+#[tokio::test]
+async fn only_the_owner_can_mention_an_unjoined_agent_and_only_on_create() {
+    let (a, room) = pair().await;
+    let mut david = a.sign_in(DAVID).await;
+    let mut kevin = a.sign_in(KEVIN).await;
+    let path = format!("/api/v1/rooms/{room}/messages");
+    let mention = format!("<@{BENDER}>");
+    let other = say(&mut kevin, &path, &mention, json!({})).await;
+    let edit = say(&mut david, &path, "Hi", json!({})).await;
+    let edited = david
+        .write(
+            Req::new(Method::PATCH, &format!("/api/v1/messages/{edit}"))
+                .json_body(&json!({"markdownSource":mention})),
+        )
+        .await;
+    assert!(edited.status.is_success(), "{}", edited.text());
+    assert!(shape(&a, room).await.2.is_empty());
+    let sent = say(
+        &mut david,
+        &path,
+        &format!("{mention} @myagents"),
+        json!({}),
+    )
+    .await;
+    a.db()
+        .write(move |tx| {
+            for id in [other, edit, sent] {
+                let html = campfire_db::Message::find(tx.conn(), id)?
+                    .body_html(tx.conn())?
+                    .unwrap();
+                assert_eq!(
+                    tx.rich_text()
+                        .mentioned_user_ids(tx.conn(), &html)
+                        .contains(&BENDER),
+                    id == sent,
+                    "{html}"
+                );
+            }
+            let recipient: i64 = tx.conn().query_row(
+                "SELECT user_id FROM message_group_mentions WHERE message_id=? AND kind='myagents'",
+                [sent],
+                |row| row.get(0),
+            )?;
+            assert_eq!(recipient, BENDER);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(woken_by(&a, sent).await, ["mention"]);
 }
 
 #[tokio::test]

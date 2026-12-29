@@ -1716,8 +1716,12 @@ pub fn forward_destinations(
     search: &ForwardSearch,
     now: Timestamp,
 ) -> Result<api::ForwardDestinationList> {
-    let mut rooms = Room::for_user(conn, viewer.id)?;
-    rooms.retain(|room| search.room_id.is_none_or(|id| id == room.id));
+    let mut rooms = Vec::new();
+    for room in Room::for_user(conn, viewer.id)? {
+        if search.room_id.is_none_or(|id| id == room.id) && room.allows_poster(conn, viewer.id)? {
+            rooms.push(room);
+        }
+    }
     rooms.sort_by_cached_key(|room| room.name.as_ref().map(|name| name.to_ascii_lowercase()));
     let mut direct_names = HashMap::<i64, Vec<String>>::new();
     let mut statement = conn.prepare_cached(

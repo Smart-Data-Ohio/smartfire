@@ -305,6 +305,31 @@ fn ws11_stream_case_sweep_uses_streaming_activity_index() {
     });
 }
 #[test]
+fn posting_mode_change_finalizes_overdue_streams_quietly() {
+    for mode in [crate::PostingMode::HumanOnly, crate::PostingMode::AdminOnly] {
+        let t = setup();
+        let mid = t.write(move |tx| {
+            let message = create(tx, "Hey @[David]", None)?;
+            Room::find(tx.conn(), message.room_id)?.update_posting_mode(tx, mode)?;
+            Ok(message.id)
+        });
+        t.travel(601);
+        t.sink.take();
+        t.write(move |tx| {
+            assert!(streaming::overdue_ids(tx, tx.now())?.contains(&mid));
+            assert!(Message::find(tx.conn(), mid)?.finalize_stream(tx)?);
+            assert!(!Message::find(tx.conn(), mid)?.streaming);
+            quiet(tx.conn(), mid)
+        });
+        assert!(
+            !t.events()
+                .iter()
+                .any(|e| matches!(e, Event::Job(_) | Event::PushMessage { .. }))
+        );
+    }
+}
+
+#[test]
 fn ws11_stream_case_suspended_agent_finalize_quiet() {
     let t = setup();
     t.write(|tx| {

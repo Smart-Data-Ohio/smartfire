@@ -335,15 +335,11 @@ pub(super) fn suggested_responder(
         return Ok(false);
     }
     let explicit = message.parent_room_mentionees(conn, rich_text)?;
-    if !explicit.is_empty() {
-        return Ok(explicit.iter().any(|user| user.id == agent.user_id));
-    }
-    if super::message_group_mentions::used(conn, message)? {
-        return Ok(
-            super::message_group_mentions::recipients(conn, message, false)?
+    if !explicit.is_empty() || super::message_group_mentions::used(conn, message)? {
+        return Ok(explicit.iter().any(|user| user.id == agent.user_id)
+            || super::message_group_mentions::recipients(conn, message, false)?
                 .iter()
-                .any(|user| user.id == agent.user_id),
-        );
+                .any(|user| user.id == agent.user_id));
     }
     if message.reply_target_deleted_at.is_some() {
         return Ok(false);

@@ -37,6 +37,7 @@ import { NOTE_TO_SELF_PLACEHOLDER, roomIsNoteToSelf } from "../directs/note-to-s
 import { startHuddleFromCommand } from "../huddle/slash-huddle.ts";
 import { editLastOwnMessage } from "../messages/edit-last.ts";
 import { stickerText } from "../messages/message-files.ts";
+import { postingRefusal, roomPostingMode } from "../messages/permissions.ts";
 import { notePosted } from "../room/follow-posted.ts";
 import { AttachmentTray } from "./attachments/attachment-tray.tsx";
 import { DropOverlay, useDropTarget } from "./attachments/drop-zone.tsx";
@@ -289,7 +290,9 @@ function fitHeight(textarea: HTMLTextAreaElement): void {
 const POSTING_COMMANDS: ReadonlySet<string> = new Set(["me", "remind", "shrug"]);
 
 export function Composer(props: ComposerProps) {
-  const closed = usePostingRefusal(props.roomId);
+  const closed = useStore((state) =>
+    postingRefusal(roomPostingMode(state, props.roomId), state.me?.user.role ?? null),
+  );
 
   if (closed !== null) {
     return (
@@ -302,27 +305,6 @@ export function Composer(props: ComposerProps) {
   }
 
   return <ComposerForm {...props} />;
-}
-
-/** Why the viewer can't post in this room (its posting mode), or `null` when they can. */
-function usePostingRefusal(roomId: number): string | null {
-  return useStore((state) => {
-    const room = state.rooms[roomId]?.detail?.room ?? state.sidebar.rows[roomId]?.room;
-
-    switch (room?.postingMode) {
-      case "agent_only":
-        return "Only agents can post in this channel.";
-      case "admin_only":
-        // Before the viewer's role is known, the server is left to refuse.
-        return (state.me?.user.role ?? "administrator") === "administrator"
-          ? null
-          : "Only administrators can post in this channel.";
-      case "human_only":
-      case "normal":
-      case undefined:
-        return null;
-    }
-  });
 }
 
 /**

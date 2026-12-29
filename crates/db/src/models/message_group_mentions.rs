@@ -74,6 +74,22 @@ impl Audience {
     }
 }
 
+/// A public channel thread starts without followers. Agents can already read it via the room.
+pub fn new_public_thread(
+    conn: &Connection,
+    room_id: i64,
+    author: i64,
+    source: &str,
+) -> Result<Audience> {
+    let mut kinds = kinds(source)?;
+    kinds.retain(|kind| matches!(kind, GroupMention::Agents | GroupMention::MyAgents));
+    if kinds.is_empty() {
+        return Ok(Audience::default());
+    }
+    let recipients = agents(conn, room_id, None, author, &kinds)?;
+    Ok(Audience { kinds, recipients })
+}
+
 pub fn resolve(
     conn: &Connection,
     room_id: i64,

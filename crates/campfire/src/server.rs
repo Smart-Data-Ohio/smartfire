@@ -203,7 +203,7 @@ pub(crate) async fn boot_with_integrations(
     mail.install_renderer(Arc::new({
         let rich_text = rich_text.clone();
         move |conn: &campfire_db::Connection, room: &campfire_db::Room, source: &str| {
-            campfire_db::RichText::render_markdown(&*rich_text, conn, source, room.id)
+            campfire_db::RichText::render_markdown(&*rich_text, conn, source, room.id, None)
                 .map_err(campfire_db::Error::Other)
         }
     }));

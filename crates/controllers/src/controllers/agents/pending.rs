@@ -161,6 +161,9 @@ fn preflight(
                 }
             }
             if matches!(op, "post_message" | "start_stream" | "create_poll") {
+                if !room.allows_poster(tx.conn(), agent.user_id)? {
+                    return Ok(fail(room.posting_mode.refusal(), 403));
+                }
                 let cap = campfire_db::models::agent_posting::Cap::Messages;
                 if let Some(denial) =
                     campfire_db::models::agent_posting::check_budget(tx, agent_id, cap)?

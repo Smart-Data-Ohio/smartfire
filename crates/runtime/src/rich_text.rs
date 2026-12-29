@@ -24,10 +24,11 @@ pub struct AppRichText {
 }
 
 /// The room's active members by id and name, read when the text first names someone: most messages
-/// don't. In a 1:1 between two people it also holds the personal agents either could bring in.
+/// don't. In a 1:1 it also holds participants and agents this author can bring in.
 struct RoomMentions<'a> {
     conn: &'a Connection,
     room_id: i64,
+    joining_author_id: Option<i64>,
     members: OnceCell<campfire_db::Result<Vec<Mentionable>>>,
     resolver: DbResolver<'a>,
 }
@@ -58,9 +59,11 @@ impl RoomMentions<'_> {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for id in
-            campfire_db::models::direct_room_agent::mentionable_user_ids(self.conn, self.room_id)?
-        {
+        for id in campfire_db::models::direct_room_agent::mentionable_user_ids(
+            self.conn,
+            self.room_id,
+            self.joining_author_id,
+        )? {
             let name = self.conn.query_row(
                 "SELECT COALESCE(nickname,name) FROM users WHERE id=?",
                 [id],
@@ -154,10 +157,12 @@ impl RichText for AppRichText {
         conn: &Connection,
         source: &str,
         room_id: i64,
+        joining_author_id: Option<i64>,
     ) -> Result<String, String> {
         let mentions = RoomMentions {
             conn,
             room_id,
+            joining_author_id,
             members: OnceCell::new(),
             resolver: DbResolver::new(conn, &self.secrets, self.clock.now()),
         };
@@ -311,6 +316,7 @@ mod tests {
                             conn,
                             row["source"].as_str().unwrap(),
                             fixtures::identify("designers"),
+                            None,
                         )
                         .unwrap())
                 })

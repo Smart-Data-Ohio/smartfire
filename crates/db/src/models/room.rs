@@ -917,15 +917,26 @@ impl Room {
 
     /// The one authority on who may post here. `bot` is true for agents and legacy bots.
     pub fn can_post(&self, user: &User, bot: bool) -> bool {
-        if self.direct() {
+        if self.direct() || self.posting_mode == PostingMode::Normal {
             return true;
         }
-        match self.posting_mode {
-            PostingMode::Normal => true,
-            PostingMode::HumanOnly => !bot && user.is_active(),
-            PostingMode::AgentOnly => bot,
-            PostingMode::AdminOnly => !bot && user.is_administrator(),
+        if !user.is_active() {
+            return false;
         }
+        if bot {
+            return self.allows_active_bot();
+        }
+        self.posting_mode == PostingMode::HumanOnly
+            || (self.posting_mode == PostingMode::AdminOnly && user.is_administrator())
+    }
+
+    /// Also used before creating the inbound email bot.
+    pub fn allows_active_bot(&self) -> bool {
+        self.direct()
+            || matches!(
+                self.posting_mode,
+                PostingMode::Normal | PostingMode::AgentOnly
+            )
     }
 
     /// [`Self::can_post`] for `user_id`.

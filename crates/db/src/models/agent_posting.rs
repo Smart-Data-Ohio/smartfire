@@ -118,6 +118,7 @@ pub fn prepare_for_user_with_lookup(
         |r| r.get::<_, i64>(0),
     )?
     else {
+        crate::Room::find(tx.conn(), room_id)?.check_poster(tx.conn(), user_id)?;
         return Ok(None);
     };
     match lookup {
@@ -149,13 +150,7 @@ pub fn prepare_for_user_with_lookup(
             }
         }
     }
-    Ok(Some(
-        if let Some(payload) = check_budget(tx, agent_id, Cap::Messages)? {
-            PostingCheck::Budget(payload)
-        } else {
-            PostingCheck::Allowed
-        },
-    ))
+    prepare_new(tx, agent_id, user_id, room_id).map(Some)
 }
 
 /// Check an existing client id before budget. The caller saves in the same writer transaction.
@@ -175,6 +170,11 @@ pub fn prepare(
     {
         return Ok(PostingCheck::Replay(Box::new(message)));
     }
+    prepare_new(tx, agent_id, user_id, room_id)
+}
+
+fn prepare_new(tx: &mut Tx<'_>, agent_id: i64, user_id: i64, room_id: i64) -> Result<PostingCheck> {
+    crate::Room::find(tx.conn(), room_id)?.check_poster(tx.conn(), user_id)?;
     if let Some(payload) = check_budget(tx, agent_id, Cap::Messages)? {
         return Ok(PostingCheck::Budget(payload));
     }
@@ -464,6 +464,31 @@ pub(super) fn find_strict_duplicate(
     Message::find_duplicate_in_any_room(conn, room_id, user_id, key)
 }
 
+pub(super) fn prepare_service(
+    tx: &mut Tx<'_>,
+    agent_id: i64,
+    message: &NewMessage,
+) -> Result<Option<PostResult>> {
+    use super::agent_service::ServiceResult;
+    match prepare(
+        tx,
+        agent_id,
+        message.room_id,
+        message.client_message_id.as_deref(),
+    ) {
+        Ok(PostingCheck::Replay(message)) => Ok(Some(PostResult::Posted(message))),
+        Ok(PostingCheck::Budget(payload)) => {
+            Ok(Some(PostResult::Denied(ServiceResult::budget(payload))))
+        }
+        Ok(PostingCheck::Allowed) => Ok(None),
+        Err(Error::PostingRestricted(mode)) => Ok(Some(PostResult::Denied(ServiceResult::fail(
+            mode.refusal(),
+            403,
+        )))),
+        Err(error) => Err(error),
+    }
+}
+
 fn check_service(
     tx: &mut Tx<'_>,
     agent_id: i64,
@@ -514,19 +539,8 @@ fn check_service(
             },
         ));
     }
-    match prepare(tx, agent_id, a.room_id, a.client_message_id.as_deref())? {
-        PostingCheck::Replay(message) => {
-            return Ok(PostCheck::Finished(PostResult::Posted(message)));
-        }
-        PostingCheck::Budget(payload) => {
-            return Ok(PostCheck::Finished(PostResult::Denied(
-                ServiceResult::budget(payload),
-            )));
-        }
-        PostingCheck::Allowed => {}
-    }
-    if let Some(refusal) = posting_mode_refusal(tx.conn(), agent_id, a.room_id)? {
-        return Ok(PostCheck::Finished(PostResult::Denied(refusal)));
+    if let Some(result) = prepare_service(tx, agent_id, a)? {
+        return Ok(PostCheck::Finished(result));
     }
     if !matches!(drive, DriveInput::Absent)
         && !matches!(drive, DriveInput::Ids(ids) if ids.iter().all(|id| super::message::valid_drive_file_id(id)))

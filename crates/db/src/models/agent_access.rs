@@ -113,10 +113,13 @@ pub fn chosen_capabilities(conn: &Connection, agent_id: i64) -> Result<Option<Ve
         .transpose()
 }
 
-/// Whether a personal agent may still post here. Its unfinished streams outlive its access.
+/// Whether an agent may still post here. Its unfinished streams outlive its access.
 pub fn may_post(conn: &Connection, agent: &Agent, room: i64, thread: Option<i64>) -> Result<bool> {
+    let Some(found) = find_room(conn, agent, room)? else {
+        return Ok(false);
+    };
     Ok(!agent.paused()
-        && find_room(conn, agent, room)?.is_some()
+        && found.allows_poster(conn, agent.user_id)?
         && capability_for_agent(conn, agent.id, "post_messages", Some(room))?
         && match thread {
             Some(id) => thread_readable(conn, agent, &ChannelThread::find(conn, id)?)?,
@@ -310,9 +313,11 @@ pub fn receives_events(conn: &Connection, agent_id: i64) -> Result<bool> {
                 SELECT member.room_id FROM agents a JOIN memberships member ON member.user_id=a.user_id
                 WHERE a.id=?1 AND a.kind='personal'
                 UNION ALL
-                SELECT joined.room_id FROM direct_room_agents joined WHERE joined.agent_id=?1 AND joined.removed_at IS NULL
+                SELECT dra.room_id FROM direct_room_agents dra JOIN agents a ON a.id=dra.agent_id
+                WHERE a.id=?1 AND ({})
              ) event_room WHERE ({}))",
             capability_sql("?1", "NULL", "'read_messages'"),
+            super::direct_room_agent::participating_sql("a", "dra.room_id"),
             capability_sql("?1", "event_room.room_id", "'read_messages'")
         ),
         [agent_id],

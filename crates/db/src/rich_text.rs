@@ -40,6 +40,7 @@ pub trait RichText: Send + Sync {
         conn: &Connection,
         source: &str,
         room_id: i64,
+        _joining_author_id: Option<i64>,
     ) -> Result<String, String> {
         Ok(basic_markdown(conn, source, room_id))
     }

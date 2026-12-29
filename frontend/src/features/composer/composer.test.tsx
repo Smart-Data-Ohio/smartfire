@@ -1213,6 +1213,23 @@ describe("group mention confirmation", () => {
       expect(check).not.toHaveBeenCalled();
     },
   );
+  it.each([
+    { kinds: ["agents"], audience: "agents" },
+    { kinds: ["myagents", "agents"], audience: "agents" },
+    { kinds: ["humans"], audience: "people" },
+    { kinds: ["agents", "channel"], audience: "recipients" },
+  ])("names the audience for $kinds", async ({ kinds, audience }) => {
+    vi.spyOn(composerActions, "checkGroupMentions").mockResolvedValue({
+      kinds,
+      count: 6,
+      confirm: true,
+    });
+    const { input } = compose();
+    fireEvent.change(input, { target: { value: kinds.map((kind) => `@${kind}`).join(" ") } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByRole("alertdialog", { name: `Notify 6 ${audience}?` });
+  });
+
   it("uses the server decision for five people", async () => {
     vi.spyOn(composerActions, "checkGroupMentions").mockResolvedValue({
       kinds: ["channel"],

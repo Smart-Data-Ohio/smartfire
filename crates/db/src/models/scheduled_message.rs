@@ -628,29 +628,36 @@ impl ScheduledMessage {
         )
     }
 
-    pub fn sendable(&self, conn: &Connection) -> Result<bool> {
+    fn accessible_room(&self, conn: &Connection) -> Result<Option<Room>> {
         let Some(user) = User::find_by_id(conn, self.user_id)? else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(room) = Room::find_by_id(conn, self.room_id)? else {
-            return Ok(false);
+            return Ok(None);
         };
         if !user.is_active()
             || user.is_bot()
             || room.deleted()
             || Membership::find_by_room_and_user(conn, self.room_id, self.user_id)?.is_none()
         {
-            return Ok(false);
+            return Ok(None);
         }
         if let Some(id) = self.thread_id {
             let Some(thread) = ChannelThread::find_by_id(conn, id)? else {
-                return Ok(false);
+                return Ok(None);
             };
             if thread.room_id != self.room_id || !thread.readable_by(conn, self.user_id)? {
-                return Ok(false);
+                return Ok(None);
             }
         }
-        Ok(true)
+        Ok(Some(room))
+    }
+
+    pub fn sendable(&self, conn: &Connection) -> Result<bool> {
+        let Some(room) = self.accessible_room(conn)? else {
+            return Ok(false);
+        };
+        room.allows_poster(conn, self.user_id)
     }
 
     /// Page-scoped sendability, using the same association rules as `sendable`.
@@ -672,14 +679,21 @@ impl ScheduledMessage {
              JOIN memberships m ON m.room_id=s.room_id AND m.user_id=s.user_id
              LEFT JOIN channel_threads t ON t.id=s.thread_id
              WHERE s.id IN (SELECT value FROM json_each(?))
-             AND u.status=? AND u.role<>? AND r.deleted_at IS NULL
+             AND u.status=? AND u.role IN (?,?) AND r.deleted_at IS NULL
+             AND (r.type='Rooms::Direct' OR r.posting_mode='normal' OR
+                  CASE WHEN EXISTS (SELECT 1 FROM agents a WHERE a.user_id=u.id)
+                       THEN r.posting_mode='agent_only'
+                       ELSE r.posting_mode='human_only' OR (r.posting_mode='admin_only' AND u.role=?)
+                  END)
              AND (s.thread_id IS NULL OR (t.room_id=s.room_id AND {}))",
                 crate::models::channel_thread::readable_by_sql("s.thread_id", "s.user_id")
             ),
             params![
                 serde_json::json!(ids).to_string(),
                 crate::models::user::Status::Active as i64,
-                crate::models::user::Role::Bot as i64
+                crate::Role::Member as i64,
+                crate::Role::Administrator as i64,
+                crate::Role::Administrator as i64
             ],
             |row| row.get(0),
         )?
@@ -805,14 +819,13 @@ impl ScheduledMessage {
             return Ok(false);
         }
 
-        if !scheduled.sendable(tx.conn())? {
+        let Some(room) = scheduled.accessible_room(tx.conn())? else {
             let reason = Room::find_by_id(tx.conn(), scheduled.room_id)?
                 .filter(Room::deleted)
                 .map(|_| "its room was deleted");
             scheduled.drop(tx, reason, now)?;
             return Ok(false);
-        }
-        let room = Room::find(tx.conn(), scheduled.room_id)?;
+        };
         if !room.allows_poster(tx.conn(), scheduled.user_id)? {
             scheduled.drop(tx, Some(room.posting_mode.refusal()), now)?;
             return Ok(false);

@@ -124,6 +124,7 @@ fn redirect(c: &mut Ctx, source: &Source, notice: bool, message: &str) -> Result
 pub enum Failure {
     NotConnected,
     Locked,
+    PostingRestricted(String),
     Invalid {
         boards: Value,
         board_missing: bool,
@@ -155,6 +156,7 @@ impl Failure {
         match self {
             Self::NotConnected => "Connect Fizzy on your profile first.".into(),
             Self::Locked => "This thread is locked".into(),
+            Self::PostingRestricted(message) => message.clone(),
             Self::Invalid { .. } => "Choose a board and enter a title.".into(),
             Self::Unreachable => "Could not reach Fizzy. Try again.".into(),
             Self::VerificationUnreachable => {
@@ -245,6 +247,7 @@ impl CardCreation {
                     reply,
                 });
             }
+            Ok(Err(failure @ Failure::PostingRestricted(_))) => return Err(failure),
             Ok(Err(Failure::ReplyFailed { details, .. })) => details,
             Ok(Err(failure)) => failure.message(),
             Err(error) => return Err(Failure::reply_failed(self.number, self.url, error)),
@@ -266,6 +269,20 @@ pub async fn create_card(
     title: String,
     description: String,
 ) -> Outcome<CardCreation> {
+    let actor_id = require_current_user(c)?.id;
+    let room_id = source.room.id;
+    let restricted = c
+        .app()
+        .db
+        .read(move |conn| {
+            let room = Room::find(conn, room_id)?;
+            Ok((!room.allows_poster(conn, actor_id)?).then_some(room.posting_mode))
+        })
+        .await
+        .map_err(db_error)?;
+    if let Some(mode) = restricted {
+        return Ok(Err(Failure::PostingRestricted(mode.refusal().into())));
+    }
     if source.token.is_none() {
         return Ok(Err(Failure::NotConnected));
     }
@@ -373,6 +390,12 @@ async fn post_reply(c: &Ctx, source: &Source, number: &str, url: &str) -> Outcom
         .await;
     let reply = match posted {
         Ok(reply) => reply,
+        Err(campfire_db::Error::PostingRestricted(mode)) => {
+            return Ok(Err(Failure::PostingRestricted(format!(
+                "Fizzy card #{number} created. {}. {url}",
+                mode.refusal()
+            ))));
+        }
         Err(campfire_db::Error::RecordInvalid(errors)) => {
             return Ok(Err(Failure::ReplyFailed {
                 number: number.into(),
@@ -408,6 +431,7 @@ pub async fn create(c: &mut Ctx) -> Result {
             true,
             &format!("Fizzy card #{} created.", created.number),
         ),
+        Err(Failure::PostingRestricted(_)) => Ok(c.head(StatusCode::FORBIDDEN)),
         Err(Failure::Invalid { .. }) => Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY)),
         Err(failure) => classic_failure(c, &source, &failure),
     }

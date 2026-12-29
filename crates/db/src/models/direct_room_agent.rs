@@ -32,10 +32,17 @@ fn paired_owner_sql(agent: &str, room: &str) -> String {
     )
 }
 
+fn joined_sql(agent: &str, room: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM direct_room_agents joined WHERE joined.room_id=({room}) AND joined.agent_id={agent}.id AND joined.removed_at IS NULL)"
+    )
+}
+
 /// SQL for "the agent aliased `agent` takes part in this 1:1".
 pub(crate) fn participating_sql(agent: &str, room: &str) -> String {
     format!(
-        "EXISTS (SELECT 1 FROM direct_room_agents joined WHERE joined.room_id=({room}) AND joined.agent_id={agent}.id AND joined.removed_at IS NULL) AND {}",
+        "{} AND {}",
+        joined_sql(agent, room),
         paired_owner_sql(agent, room)
     )
 }
@@ -80,18 +87,23 @@ pub fn participants(conn: &Connection, room_id: i64) -> Result<Vec<Agent>> {
     )
 }
 
-/// The user ids of every live personal agent either person could name in this 1:1, participating
-/// or not. Empty for every other room.
-pub fn mentionable_user_ids(conn: &Connection, room_id: i64) -> Result<Vec<i64>> {
+/// Both people can name participants. Only a new post by the owner can bring another agent in.
+pub fn mentionable_user_ids(
+    conn: &Connection,
+    room_id: i64,
+    joining_author_id: Option<i64>,
+) -> Result<Vec<i64>> {
     query_all(
         conn,
         &format!(
-            "SELECT a.user_id FROM agents a WHERE ({}) AND ({}) ORDER BY a.id",
+            "SELECT a.user_id FROM agents a WHERE ((a.owner_id=?2 AND a.paused_at IS NULL) OR ({}))
+             AND ({}) AND ({}) ORDER BY a.id",
+            joined_sql("a", "?1"),
             paired_owner_sql("a", "?1"),
-            super::agent_access::agent_live("a")
+            super::agent_access::agent_live("a"),
         ),
-        [room_id],
-        |r| r.get(0),
+        params![room_id, joining_author_id],
+        |row| row.get(0),
     )
 }
 
@@ -100,10 +112,10 @@ pub fn addable(conn: &Connection, room_id: i64, user_id: i64) -> Result<Vec<Agen
     query_all(
         conn,
         &format!(
-            "SELECT a.* FROM agents a WHERE a.owner_id=?2 AND ({}) AND ({}) AND NOT ({}) ORDER BY a.id",
+            "SELECT a.* FROM agents a WHERE a.owner_id=?2 AND a.paused_at IS NULL AND ({}) AND ({}) AND NOT ({}) ORDER BY a.id",
             paired_owner_sql("a", "?1"),
             super::agent_access::agent_live("a"),
-            participating_sql("a", "?1")
+            joined_sql("a", "?1")
         ),
         params![room_id, user_id],
         Agent::from_row,
@@ -149,7 +161,7 @@ pub enum Refusal {
     NotAllowed,
     /// No such agent here.
     NotFound,
-    /// The agent is suspended, deactivated, or not a personal agent.
+    /// The agent is paused, suspended, deactivated, or not a personal agent.
     Unavailable,
 }
 
@@ -171,7 +183,7 @@ pub fn add(
     if agent.owner_id != Some(actor.id) {
         return Ok(Err(Refusal::NotAllowed));
     }
-    if agent.kind != crate::AgentKind::Personal || !agent.active(tx.conn())? {
+    if agent.kind != crate::AgentKind::Personal || agent.paused() || !agent.active(tx.conn())? {
         return Ok(Err(Refusal::Unavailable));
     }
     if participates(tx.conn(), agent.id, room.id)? {
