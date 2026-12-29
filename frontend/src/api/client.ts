@@ -77,6 +77,8 @@ export interface ApiRequest {
    * (the join form's and first run's avatar). Signed-in uploads go through direct uploads.
    */
   readonly form?: FormData;
+  /** Sent as `Idempotency-Key`: the server answers a repeat of this write with its first reply. */
+  readonly idempotencyKey?: string;
   /** Credential refusals are decoded next actions; token refresh uses the public auth boot. */
   readonly auth?: true;
   /**
@@ -297,6 +299,10 @@ function toHttpRequest(
 
   if (csrf !== null && request.method !== "GET") {
     built = HttpClientRequest.setHeader(built, "X-CSRF-Token", csrf);
+  }
+
+  if (request.idempotencyKey !== undefined) {
+    built = HttpClientRequest.setHeader(built, "Idempotency-Key", request.idempotencyKey);
   }
 
   if (request.body !== undefined) {

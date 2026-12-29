@@ -146,6 +146,8 @@ async fn check(names: &[&str]) {
                 guide["inputSchema"],
                 json!({"type":"object","properties":{}})
             );
+            // Tasks came after the recording.
+            tools.retain(|tool| tool["name"] != "put_task" && tool["name"] != "list_tasks");
             let rooms = tools
                 .iter_mut()
                 .find(|tool| tool["name"] == "list_rooms")

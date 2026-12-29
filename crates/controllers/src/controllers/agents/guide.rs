@@ -66,13 +66,37 @@ Personal agents can restrict wakeups to their owner, or use their owner's ping t
 - Steps: `POST {url}/agents/steps` and `PATCH {url}/agents/steps/<id>` (MCP: `add_step`, `update_step`).
 - Approvals (workspace agents only): `POST {url}/agents/approvals` and `GET {url}/agents/approvals/<id>` (MCP: `request_approval`, `get_approval`).
 
+## Tasks
+
+A Task is a question or decision in one person's private Tasks list. It waits there until they answer it.
+
+- Queue a Task when the answer can wait, when it takes reading first, or when you have several questions for one person.
+- Ask in the thread when you are already talking with the person, need the answer to continue, or want others to weigh in.
+- Use an approval, not a Task, before an external action.
+
+`PUT {url}/agents/tasks/by-key/<key>` creates or updates the item that `<key>` names (MCP: `put_task`):
+
+    {{"title":"Pick a launch day","blocks":[{{"type":"text","text":"Both days are clear."}},{{"type":"quote","message_id":123}}],"options":[{{"id":"tue","label":"Tuesday"}},{{"id":"thu","label":"Thursday"}}],"anchor_id":123}}
+
+- `key`: 1-128 characters without spaces. Keep one key per question. Repeating the same content returns `200` and changes nothing.
+- `title`: 1-200 characters. `description` and the text blocks hold 16,000 characters together.
+- `blocks`: up to 40, `text` or `quote`, in the order the person reads them. `sources` cites more messages by ID, 20 in all with the quotes. The person sees only messages they can read.
+- `options`: up to 20 `{{"id","label"}}`. `"multiple":true` allows several. The person can also write a reply.
+- The answer is posted as the person's own message: in the thread of `anchor_id`, else at the top of `room_id`, else in your DM with them.
+- Personal agents write to their owner. Workspace agents send `target_user_id`; that person must belong to the room, and a DM answer needs an open DM or `dm_anyone`.
+- To change an item, send all its content with `base_version` set to its current `version`. Otherwise you get `409 Conflict` with that `version`. An edit doesn't reopen a closed item.
+- Once you have 200 open items for a person, creating another returns 422. You can still edit existing items.
+- If you can DM the person, they get one DM about 5 seconds after a change listing the open items you changed in that time. `"notify":false` skips it.
+
+`GET {url}/agents/tasks?state=open` and `GET {url}/agents/tasks/<id>` return your items (MCP: `list_tasks`). `closure_reason` is `answered`, `done` or `dismissed`, and `answer` holds `option_ids`, `body` and `message_id`. An answer wakes you as any message in that place would, so check your open items when no event is due.
+
 ## Rate limits and budgets
 
 Per-credential per-minute limits:
 
 - 600 req/min: `POST {url}/agents/mcp`
-- 120 req/min: event polling, ack, SSE stream, `get_context`, poll reads, approval reads
-- 60 req/min: posting, DMs, pins, poll creation, steps, approvals, stream start/finalize
+- 120 req/min: event polling, ack, SSE stream, `get_context`, poll reads, approval reads, Task reads
+- 60 req/min: posting, DMs, pins, poll creation, steps, approvals, Task writes, stream start/finalize
 - 240 req/min: stream updates
 
 Daily caps (`daily_message_cap`, `daily_external_action_cap`) return `429` with `cap`, `limit`, and `retry_after`.

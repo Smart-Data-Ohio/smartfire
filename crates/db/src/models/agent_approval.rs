@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 
 pub const STATUSES: [&str; 5] = ["pending", "approved", "denied", "cancelled", "expired"];
 
+/// The agents (`a`) whose requests a person (?1) may decide, as a query's joins and conditions.
+const DECIDER_SQL: &str = "JOIN users bot ON bot.id=a.user_id JOIN users actor ON actor.id=?1 WHERE bot.status=0 AND actor.status=0 AND actor.role!=2 AND (actor.role=1 OR a.owner_id=actor.id)";
+
 /// The most overdue requests one write settles.
 pub const SETTLE_BATCH: usize = 50;
 /// An overdue request's deadline and id, the order [`AgentApproval::overdue`] pages in.
@@ -541,8 +544,35 @@ impl AgentApproval {
         // authority after a concurrent deactivation or ownership change.
         exists(
             conn,
-            "SELECT 1 FROM agents a JOIN users bot ON bot.id=a.user_id JOIN users actor ON actor.id=? WHERE a.id=? AND bot.status=0 AND actor.status=0 AND actor.role!=2 AND (actor.role=1 OR a.owner_id=actor.id)",
+            &format!("SELECT 1 FROM agents a {DECIDER_SQL} AND a.id=?2"),
             params![user.id, self.agent_id],
+        )
+    }
+    /// The requests waiting for a decision `user_id` may make, newest first, each with its
+    /// agent's user.
+    pub fn pending_for(
+        conn: &Connection,
+        user_id: i64,
+        now: Timestamp,
+    ) -> Result<Vec<(Self, i64)>> {
+        query_all(
+            conn,
+            &format!(
+                "SELECT request.*,a.user_id AS agent_user_id FROM agent_approvals request JOIN agents a ON a.id=request.agent_id
+                 {DECIDER_SQL} AND request.status='pending' AND request.expires_at>?2 ORDER BY request.id DESC"
+            ),
+            params![user_id, now],
+            |row| Ok((Self::from_row(row)?, row.get("agent_user_id")?)),
+        )
+    }
+    pub fn pending_count_for(conn: &Connection, user_id: i64, now: Timestamp) -> Result<i64> {
+        crate::sql::count(
+            conn,
+            &format!(
+                "SELECT COUNT(*) FROM agent_approvals request JOIN agents a ON a.id=request.agent_id
+                 {DECIDER_SQL} AND request.status='pending' AND request.expires_at>?2"
+            ),
+            params![user_id, now],
         )
     }
     pub fn approvable_by(&self, conn: &Connection, user: &User) -> Result<bool> {

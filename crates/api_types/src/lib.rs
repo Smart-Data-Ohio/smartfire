@@ -73,6 +73,8 @@ mod slack;
 mod stage;
 mod switcher;
 mod sync;
+mod tasks;
+pub use tasks::*;
 mod thread;
 mod user;
 mod webhooks;

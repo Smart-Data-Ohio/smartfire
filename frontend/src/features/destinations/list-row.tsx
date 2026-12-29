@@ -78,6 +78,20 @@ export function ListRow({
   );
 }
 
+export function onRowArrow(event: KeyboardEvent<HTMLDivElement>) {
+  const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+
+  if (
+    plain &&
+    (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+    event.target instanceof HTMLElement &&
+    event.target.classList.contains("list-row-open")
+  ) {
+    event.preventDefault();
+    focusSiblingRow(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
+  }
+}
+
 /** Moves focus to the previous or next row's open button; `false` at either end. */
 export function focusSiblingRow(from: Element, step: 1 | -1): boolean {
   const row = from.closest(".list-row");

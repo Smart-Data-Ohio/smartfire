@@ -85,6 +85,7 @@ pub mod stage;
 pub mod stage_participation;
 pub mod stage_streams;
 pub mod stream;
+pub mod task_item;
 pub mod thread_membership;
 pub mod two_factor;
 pub mod user;

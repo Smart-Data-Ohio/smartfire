@@ -748,12 +748,12 @@
     },
     {
       "id": "workspace_lists",
-      "family": "activity/saved/scheduled/search",
-      "pattern": "/activity, /saved, /scheduled_messages, /searches",
+      "family": "activity/tasks/saved/scheduled/search",
+      "pattern": "/activity, /tasks, /saved, /scheduled_messages, /searches",
       "category": "workspace",
       "classic_endpoint": "activity_items#index",
       "owner_today": "both",
-      "after_cutover": {"action": "spa", "target": "/activity, /saved, /scheduled, /search", "notes": "Keep same-path shell where names match; redirect scheduled_messages/searches to /scheduled and /search. Build the work screen first."},
+      "after_cutover": {"action": "spa", "target": "/activity, /tasks, /saved, /scheduled, /search", "notes": "Keep same-path shell where names match; redirect scheduled_messages/searches to /scheduled and /search. Build the work screen first."},
       "bookmarks": true,
       "notifications": true,
       "known_bug": null,
@@ -763,6 +763,7 @@
       "cases": [
         {"id": "lists.activity.next", "method": "GET", "path": "/activity", "auth": "david", "preference": "next", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 302, "location": "/app/activity"}},
         {"id": "lists.activity.classic", "method": "GET", "path": "/activity", "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 302, "location": "/app/activity"}},
+        {"id": "lists.tasks", "method": "GET", "path": "/tasks", "auth": "david", "preference": "next", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 302, "location": "/app/tasks"}},
         {"id": "lists.saved.next", "method": "GET", "path": "/saved", "auth": "david", "preference": "next", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 302, "location": "/app/saved"}},
         {"id": "lists.saved.classic", "method": "GET", "path": "/saved", "auth": "david", "preference": "classic", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 302, "location": "/app/saved"}},
         {"id": "lists.scheduled.next", "method": "GET", "path": "/scheduled_messages", "auth": "david", "preference": "next", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 302, "location": "/app/scheduled"}},
@@ -878,11 +879,11 @@
     {
       "id": "app_destinations",
       "family": "Old SPA deep links",
-      "pattern": "/app/{activity,saved,scheduled,search}",
+      "pattern": "/app/{activity,tasks,saved,scheduled,search}",
       "category": "app",
       "classic_endpoint": null,
       "owner_today": "spa",
-      "after_cutover": {"action": "alias", "target": "/{activity,saved,scheduled,search}", "notes": "Redirect each old /app screen to its corresponding root screen; preserve query strings, fragments and pending auth returns. Keep authorization at the destination."},
+      "after_cutover": {"action": "alias", "target": "/{activity,tasks,saved,scheduled,search}", "notes": "Redirect each old /app screen to its corresponding root screen; preserve query strings, fragments and pending auth returns. Keep authorization at the destination."},
       "bookmarks": true,
       "notifications": false,
       "known_bug": null,
@@ -894,6 +895,7 @@
         {"id": "app_destinations.1", "method": "GET", "path": "/app/saved", "auth": "david", "preference": "next", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 200, "content_type_prefix": "text/html", "markers": ["{SPA_BOOT}"], "absent": ["{CLASSIC_SHELL}"]}},
         {"id": "app_destinations.2", "method": "GET", "path": "/app/scheduled", "auth": "david", "preference": "next", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 200, "content_type_prefix": "text/html", "markers": ["{SPA_BOOT}"], "absent": ["{CLASSIC_SHELL}"]}},
         {"id": "app_destinations.3", "method": "GET", "path": "/app/search?q=launch", "auth": "david", "preference": "next", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 200, "content_type_prefix": "text/html", "markers": ["{SPA_BOOT}"], "absent": ["{CLASSIC_SHELL}"]}},
+        {"id": "app_destinations.tasks", "method": "GET", "path": "/app/tasks", "auth": "david", "preference": "next", "spa_enabled": true, "spa_default_next": false, "expect": {"status": 200, "content_type_prefix": "text/html", "markers": ["{SPA_BOOT}"], "absent": ["{CLASSIC_SHELL}"]}},
         {"id": "app_destinations.anonymous", "method": "GET", "path": "/app/activity", "auth": "anonymous", "preference": null, "spa_enabled": true, "spa_default_next": false, "expect": {"status": 302, "location": "/app/session/new"}}
       ]
     },

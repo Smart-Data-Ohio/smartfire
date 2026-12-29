@@ -2485,6 +2485,12 @@
     },
     {
       "verb": "GET",
+      "path": "/tasks(.:format)",
+      "endpoint": "tasks#index",
+      "defaults": {}
+    },
+    {
+      "verb": "GET",
       "path": "/scheduled_messages(.:format)",
       "endpoint": "scheduled_messages#index",
       "defaults": {}
@@ -6646,6 +6652,12 @@
       "params": {
         "id": "1"
       }
+    },
+    {
+      "verb": "GET",
+      "path": "/tasks",
+      "endpoint": "tasks#index",
+      "params": {}
     },
     {
       "verb": "GET",

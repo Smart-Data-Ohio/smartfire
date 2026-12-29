@@ -112,6 +112,7 @@ mod soundboard_test;
 mod stage_audience_budget_test;
 mod status_settings_write_test;
 mod sticker_test;
+mod task_item_test;
 mod two_factor_rollback_test;
 mod two_factor_test;
 mod unicode_casing_parity_test;

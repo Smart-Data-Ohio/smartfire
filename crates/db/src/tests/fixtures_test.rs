@@ -200,7 +200,7 @@ fn tables(conn: &Connection) -> Vec<String> {
     // These port-only tables have no table in the frozen Rails schema.
     crate::sql::query_all(
         conn,
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('ar_internal_metadata', 'message_group_mentions', 'user_blocks', 'workspace_categories', 'workspace_invites', 'channel_webhooks', 'channel_webhook_messages', 'announcement_follows', 'announcement_publications', 'announcement_deliveries', 'soundboard_sounds', 'notification_sounds', 'stickers', 'thread_access_memberships', 'oauth_clients', 'oauth_connections', 'oauth_authorizations', 'oauth_tokens', 'oauth_assertion_jtis', 'bot_avatars', 'mcp_event_subscriptions', 'mcp_event_deliveries', 'user_email_addresses', 'email_address_deactivations', 'slack_workspace_users', 'slack_catalog_scans', 'slack_import_coverages', 'direct_agent_requests', 'direct_agent_approvals', 'direct_room_agents', 'user_agent_ping_trust', 'agent_invites', 'agent_invite_redemptions') ORDER BY name",
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('ar_internal_metadata', 'message_group_mentions', 'user_blocks', 'workspace_categories', 'workspace_invites', 'channel_webhooks', 'channel_webhook_messages', 'announcement_follows', 'announcement_publications', 'announcement_deliveries', 'soundboard_sounds', 'notification_sounds', 'stickers', 'thread_access_memberships', 'oauth_clients', 'oauth_connections', 'oauth_authorizations', 'oauth_tokens', 'oauth_assertion_jtis', 'bot_avatars', 'mcp_event_subscriptions', 'mcp_event_deliveries', 'user_email_addresses', 'email_address_deactivations', 'slack_workspace_users', 'slack_catalog_scans', 'slack_import_coverages', 'direct_agent_requests', 'direct_agent_approvals', 'direct_room_agents', 'user_agent_ping_trust', 'agent_invites', 'agent_invite_redemptions', 'task_items', 'task_sources', 'task_orders', 'task_receipts', 'task_notices') ORDER BY name",
         [],
         |r| r.get(0),
     )
@@ -282,6 +282,11 @@ fn fixtures_match_frozen_rails_rows() {
             "user_agent_ping_trust",
             "agent_invites",
             "agent_invite_redemptions",
+            "task_items",
+            "task_sources",
+            "task_orders",
+            "task_receipts",
+            "task_notices",
         ] {
             let count: i64 =
                 conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;

@@ -26,6 +26,9 @@ import type { ScheduledMessage } from "../gen/ScheduledMessage.ts";
 import type { ScheduledMessageList } from "../gen/ScheduledMessageList.ts";
 import type { StageDetail } from "../gen/StageDetail.ts";
 import type { StageState } from "../gen/StageState.ts";
+import type { TaskItem } from "../gen/TaskItem.ts";
+import type { TaskList } from "../gen/TaskList.ts";
+import type { TaskUnread } from "../gen/TaskUnread.ts";
 import type { ThreadCreated } from "../gen/ThreadCreated.ts";
 import type { ThreadDetail } from "../gen/ThreadDetail.ts";
 import type { ThreadList } from "../gen/ThreadList.ts";
@@ -81,6 +84,7 @@ import * as scheduled from "./scheduled.ts";
 import { sampleServerClock, serverNow } from "./server-clock.ts";
 import { settleWith } from "./settle.ts";
 import { initialState, type State } from "./state.ts";
+import * as tasks from "./tasks.ts";
 import * as threads from "./threads.ts";
 import * as workspaceLayout from "./workspace-layout.ts";
 import { setWorkspaceBranding, setWorkspaceStyles } from "./workspace.ts";
@@ -816,15 +820,42 @@ export const mutations = {
   /** Every activity list reloads when next shown (a room came into the sidebar). */
   markActivityStale: () => apply((state) => activity.markActivityStale(state)),
   /**
-   * Missed events the server can't replay: every S3 list, and every agent's approvals, reload when
-   * next shown.
+   * Missed events the server can't replay: every S3 list, every agent's approvals and the viewer's
+   * tasks reload when next shown.
    */
   markInboxStale: () =>
     apply((state) =>
-      approvals.markApprovalsStale(
-        scheduled.markScheduledStale(savedList.markSavedStale(activity.markActivityStale(state))),
+      tasks.markTasksChanged(
+        approvals.markApprovalsStale(
+          scheduled.markScheduledStale(savedList.markSavedStale(activity.markActivityStale(state))),
+        ),
       ),
     ),
+  // --- the viewer's Tasks ---
+  setTaskListLoading: (query: tasks.TaskQuery) =>
+    apply((state) => tasks.setTaskListLoading(state, query)),
+  setTaskListFailed: (query: tasks.TaskQuery, error: string, generation: number) =>
+    apply((state) => tasks.setTaskListFailed(state, query, error, generation)),
+  landTaskList: (
+    query: tasks.TaskQuery,
+    page: TaskList,
+    generation: number,
+    read: approvals.ApprovalRead,
+  ) => apply((state) => tasks.landTaskList(state, query, page, generation, read)),
+  landTaskUnread: (unread: TaskUnread, request: number) =>
+    apply((state) => tasks.landTaskUnread(state, unread, request)),
+  landTasksRead: (ids: readonly number[]) => apply((state) => tasks.landTasksRead(state, ids)),
+  landTaskItem: (item: TaskItem) => apply((state) => tasks.landTaskItem(state, item)),
+  showTaskMove: (
+    query: tasks.TaskQuery,
+    taskId: number,
+    place: "before" | "after",
+    otherId: number,
+  ) => apply((state) => tasks.showTaskMove(state, query, taskId, place, otherId)),
+  landTaskOrder: (query: tasks.TaskQuery, orderVersion: number) =>
+    apply((state) => tasks.landTaskOrder(state, query, orderVersion)),
+  /** Shown tasks and the badge read the server again. */
+  markTasksChanged: () => apply((state) => tasks.markTasksChanged(state)),
   // --- S4: agents ---
   setAgentDirectoryLoading: () => apply((state) => agents.setDirectoryLoading(state)),
   landAgentDirectory: (page: AgentDirectory, generation: number, read?: agents.AgentRead) =>

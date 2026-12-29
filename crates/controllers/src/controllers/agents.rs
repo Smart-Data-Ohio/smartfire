@@ -20,6 +20,7 @@ mod polls;
 mod reactions;
 mod reads;
 pub mod runtime;
+pub mod tasks;
 
 use campfire_api_types::{AgentListens, ListenMode};
 use campfire_app::state::agent_presence::{self, Poll};

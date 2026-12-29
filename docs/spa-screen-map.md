@@ -76,6 +76,7 @@ A direct HTML document counts as a page even if Turbo can also request its conte
 | `/messages/:message_id/boosts/new` | `messages/boosts#new` | **gap** — reaction form has no SPA page route or row |
 | `/messages/:id/edit` | `messages#edit` | **gap** — SPA has inline editing, but no classic-edit page route/row |
 | `/messages/:id` | `messages#show` | **gap** — individual message page has no SPA row (different from the /rooms/:room_id/@:message_id permalink) |
+| `/tasks` | `tasks#index` | `/app/tasks` (new with the SPA) |
 | `/saved` | `saved_items#index` | `/app/saved` (ported) |
 | `/scheduled_messages` | `scheduled_messages#index` | `/app/scheduled` (ported) |
 | `/searches` | `searches#index` | `/app/search` (ported) |

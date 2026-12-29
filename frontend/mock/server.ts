@@ -111,6 +111,7 @@ import { createWorkspaceLayout, workspaceLayoutOf } from "./s3/workspace-layout.
 import { AGENT_IDS, createAgents, HIDDEN_ROOM, statusControl } from "./s4/agents.ts";
 import { createApprovals } from "./s4/approvals.ts";
 import { createLedger, UNKNOWN_LEDGER_TYPE } from "./s4/ledger.ts";
+import { createTasks } from "./s4/tasks.ts";
 import { createHuddles } from "./s5/huddles.ts";
 import { createSoundboard } from "./s5/soundboard.ts";
 import { createAnnouncements } from "./s8/announcements.ts";
@@ -1434,10 +1435,12 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     () => simulation.paused(),
   );
 
+  const tasks = createTasks(ctx, approvals, threads);
   const ledger = createLedger(ctx, agents);
 
   agents.seed();
   approvals.seed();
+  tasks.seed();
   ledger.seed();
 
   const account = createAccount(ctx, () => csrf);
@@ -1466,6 +1469,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     ...createTemplates(ctx, admin, roomManagement).routes,
     ...agents.routes,
     ...approvals.routes,
+    ...tasks.routes,
     ...ledger.routes,
     ...roomManagement.routes,
     ...createRoomIntegrations(ctx).routes,
@@ -1689,7 +1693,14 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       case "DELETE /rooms/:id/read":
         return { status: 200, json: markUnread(roomId, request.body) };
       default: {
-        const handler = dispatch([...routes, ...searchRoutes], method, path, query, request.body);
+        const handler = dispatch(
+          [...routes, ...searchRoutes],
+          method,
+          path,
+          query,
+          request.body,
+          request.headers,
+        );
 
         if (handler === null) throw notFound(`No route for ${method} /api/v1${path}`);
 
@@ -1969,6 +1980,12 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
         };
       }
 
+      case "task":
+        return {
+          status: 201,
+          json: tasks.propose(text("title"), stringArrayField(body, "options") ?? []),
+        };
+
       case "drive-picker-files":
         return { status: 200, json: pickerFiles() };
       case "fizzy":
@@ -2133,6 +2150,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       world = buildWorld(now(), seed);
       agents.seed();
       approvals.seed();
+      tasks.seed();
       ledger.seed();
       random = createRandom(seed * 7919 + 17);
       csrf = token(random);

@@ -1326,14 +1326,14 @@ async fn writes_need_the_csrf_token_and_a_valid_body() {
 
 // --- The sync socket ---------------------------------------------------------------------------
 
-struct Sync {
+pub(in crate::controllers) struct Sync {
     socket: tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
 }
 
 impl Sync {
-    async fn connect(addr: SocketAddr, cookie: &str) -> Self {
+    pub(in crate::controllers) async fn connect(addr: SocketAddr, cookie: &str) -> Self {
         let mut request = format!("ws://{addr}/api/v1/sync")
             .into_client_request()
             .unwrap();
@@ -1355,7 +1355,7 @@ impl Sync {
         sync
     }
 
-    async fn next(&mut self) -> api::ServerFrame {
+    pub(in crate::controllers) async fn next(&mut self) -> api::ServerFrame {
         loop {
             let message = tokio::time::timeout(Duration::from_secs(10), self.socket.next())
                 .await

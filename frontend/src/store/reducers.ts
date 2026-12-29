@@ -64,6 +64,7 @@ import { applySavedChange, dropSavedForMessage } from "./saved-list.ts";
 import { applyScheduled, removeScheduled } from "./scheduled.ts";
 import { compareSnapshots } from "./snapshot-order.ts";
 import { emptyTimeline, type State, TOMBSTONE_TTL_MS, TYPING_TTL_MS } from "./state.ts";
+import { markTasksChanged } from "./tasks.ts";
 import {
   receiveThreadUnread,
   regainThread,
@@ -1497,6 +1498,11 @@ export function applyEvents(
           applyActivityItem(next, event.data.item, event.data),
           event.data.item,
         );
+
+        if (event.data.item.eventType === "agent_approval_request") {
+          next = markTasksChanged(next);
+        }
+
         break;
       case "activity.removed":
         next = removeActivityItem(next, event.data.id, event.data);
@@ -1589,7 +1595,10 @@ export function applyEvents(
         next = applyAgentSteps(next, event.data);
         break;
       case "approval.updated":
-        next = applyApprovalUpdated(next, event.data);
+        next = markTasksChanged(applyApprovalUpdated(next, event.data));
+        break;
+      case "tasks.changed":
+        next = markTasksChanged(next);
         break;
       case "huddle.presence":
         next = setHuddlePresence(next, event.data);
