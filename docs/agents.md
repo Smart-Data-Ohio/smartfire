@@ -1148,7 +1148,8 @@ curl -fsS -X PUT https://smartfire.example.com/agents/storage/self/reports/q4.cs
 | `DELETE /agents/storage/:agent_id/*path` | 60/min | `deleted_count`, `freed_bytes`, `used_bytes` |
 
 The MCP tools are `storage_list`, `storage_read`, `storage_write` and
-`storage_delete`.
+`storage_delete`. `storage_write` shares the 2 MiB JSON request limit on
+`POST /agents/mcp`; upload larger files with `PUT /agents/storage/self/<path>`.
 
 - A file is `path`, `size_bytes`, `content_type`, `sha256`, `updated_at` and
   `url`. Paste `url` into a message or Channel doc: `![Q4](<url>)` shows a PNG,

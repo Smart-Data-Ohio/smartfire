@@ -28,10 +28,14 @@ enum Kind {
     Code(&'static str),
 }
 
+pub(crate) fn needs_icons(file: &AgentStorageFile) -> bool {
+    kind(&file.path, &file.content_type) == Kind::Markdown
+}
+
 pub(crate) fn build(
     file: &AgentStorageFile,
     mut reader: impl Read,
-    icons: &IconCatalog,
+    icons: Option<&IconCatalog>,
 ) -> io::Result<StoragePreview> {
     Ok(match kind(&file.path, &file.content_type) {
         Kind::Image => StoragePreview::Image { src: file.url() },
@@ -46,10 +50,13 @@ pub(crate) fn build(
                 return Ok(StoragePreview::Binary);
             };
             match kind {
-                Kind::Markdown => StoragePreview::Markdown {
-                    body_html: render_markdown_with_icons(&text, icons),
-                    truncated,
-                },
+                Kind::Markdown => {
+                    let empty = IconCatalog::default();
+                    StoragePreview::Markdown {
+                        body_html: render_markdown_with_icons(&text, icons.unwrap_or(&empty)),
+                        truncated,
+                    }
+                }
                 Kind::Html => StoragePreview::Html {
                     source: text,
                     truncated,
@@ -351,7 +358,8 @@ mod tests {
             created_at: campfire_db::Timestamp::parse_db("2026-01-01 00:00:00").unwrap(),
             updated_at: campfire_db::Timestamp::parse_db("2026-01-01 00:00:00").unwrap(),
         };
-        build(&file, bytes, &IconCatalog::default()).unwrap()
+        let icons = IconCatalog::default();
+        build(&file, bytes, needs_icons(&file).then_some(&icons)).unwrap()
     }
 
     fn code(path: &str, bytes: &[u8]) -> (String, String, bool) {

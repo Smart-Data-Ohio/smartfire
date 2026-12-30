@@ -276,6 +276,10 @@ export function createStorage(
     const { maxFileBytes, quotaBytes } = limits();
     const replaced = files.get(path)?.bytes.length ?? 0;
 
+    if (quotaBytes === 0) {
+      throw refused("Agent storage is turned off");
+    }
+
     if (bytes.length > maxFileBytes) {
       throw plainError(413, "PayloadTooLarge", "That file is too large");
     }

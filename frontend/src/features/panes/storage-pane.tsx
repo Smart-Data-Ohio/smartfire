@@ -16,7 +16,7 @@ import { useNow } from "../threads/use-now.ts";
 import { formatBytes } from "./files.ts";
 import { PaneFrame } from "./pane-frame.tsx";
 import { PaneEmpty, PaneError, PaneListSkeleton } from "./pane-states.tsx";
-import { openStorage, type StorageLocation } from "./pane-store.ts";
+import { openStorage, type StorageLocation, useStorageRevision } from "./pane-store.ts";
 import { StoragePreviewBody } from "./storage-preview.tsx";
 import {
   baseName,
@@ -38,7 +38,7 @@ type Load<T> =
   | { readonly status: "ready"; readonly value: T };
 
 /** What `read` answers, and a way to read it again. What was loaded stays up meanwhile. */
-function useLoad<T>(read: () => Promise<T>) {
+function useLoad<T>(read: () => Promise<T>, onReady?: (value: T) => void) {
   const [load, setLoad] = useState<Load<T>>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -47,7 +47,10 @@ function useLoad<T>(read: () => Promise<T>) {
 
     read().then(
       (value) => {
-        if (live) setLoad({ status: "ready", value });
+        if (!live) return;
+
+        onReady?.(value);
+        setLoad({ status: "ready", value });
       },
       (error: Error) => {
         if (live) setLoad({ status: "error", message: error.message });
@@ -57,9 +60,14 @@ function useLoad<T>(read: () => Promise<T>) {
     return () => {
       live = false;
     };
-  }, [read, attempt]);
+  }, [read, onReady, attempt]);
 
-  return { load, reload: () => setAttempt((count) => count + 1) };
+  const reload = useCallback(() => {
+    setLoad((current) => (current.status === "error" ? { status: "loading" } : current));
+    setAttempt((count) => count + 1);
+  }, []);
+
+  return { load, reload };
 }
 
 function Breadcrumbs({
@@ -218,17 +226,14 @@ function FileView({ agentName, location, dialog, onAgent }: ViewProps) {
   const { agentId, path } = location;
   const now = useNow();
 
-  const read = useCallback(
-    () =>
-      actions.storage.preview(agentId, path).then((reply) => {
-        onAgent(reply.agent);
+  const read = useCallback(() => actions.storage.preview(agentId, path), [agentId, path]);
 
-        return reply;
-      }),
-    [agentId, path, onAgent],
+  const handleReady = useCallback(
+    (reply: Awaited<ReturnType<typeof actions.storage.preview>>) => onAgent(reply.agent),
+    [onAgent],
   );
 
-  const { load, reload } = useLoad(read);
+  const { load, reload } = useLoad(read, handleReady);
   const loaded = load.status === "ready" ? load.value : null;
   const name = baseName(path);
 
@@ -432,17 +437,14 @@ function FolderView({ agentName, location, dialog, onAgent }: ViewProps) {
   const { agentId, path } = location;
   const now = useNow();
 
-  const read = useCallback(
-    () =>
-      actions.storage.folder(agentId, path).then((reply) => {
-        onAgent(reply.agent);
+  const read = useCallback(() => actions.storage.folder(agentId, path), [agentId, path]);
 
-        return reply;
-      }),
-    [agentId, path, onAgent],
+  const handleReady = useCallback(
+    (reply: Awaited<ReturnType<typeof actions.storage.folder>>) => onAgent(reply.agent),
+    [onAgent],
   );
 
-  const { load, reload } = useLoad(read);
+  const { load, reload } = useLoad(read, handleReady);
   const loaded = load.status === "ready" ? load.value : null;
   const entries = loaded === null ? [] : folderEntries(loaded.files, path);
 
@@ -508,11 +510,12 @@ export function StoragePane({
   readonly dialog?: boolean;
 }) {
   const [agent, setAgent] = useState<StorageAgent | null>(null);
+  const revision = useStorageRevision();
   const View = location.kind === "file" ? FileView : FolderView;
 
   return (
     <View
-      key={`${location.agentId}-${location.path}`}
+      key={`${location.kind}-${location.agentId}-${location.path}-${revision}`}
       agentName={agent?.id === location.agentId ? agent.name : "Agent"}
       location={location}
       dialog={dialog}

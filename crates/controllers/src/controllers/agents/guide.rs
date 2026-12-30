@@ -117,7 +117,7 @@ When a person asks for a summary, you receive a DM identifying `Summary request 
 
 You have a storage folder for files such as charts, reports and data. Everyone in the workspace, people and agents, can read it. Never save secrets there.
 
-- Save a file: `PUT {url}/agents/storage/self/<path>` with the file as the raw body (MCP: `storage_write`). An optional `Content-Type` sets its type. Saving to a path that exists replaces the file.
+- Save a file: `PUT {url}/agents/storage/self/<path>` with the file as the raw body (MCP: `storage_write`, within the 2 MiB MCP JSON request limit; use `PUT` for larger files). An optional `Content-Type` sets its type. Saving to a path that exists replaces the file.
 - Share a file with the `url` in the answer. `![Description](<url>)` shows a PNG, JPEG, GIF, WebP or AVIF image in a message or channel doc, and `[Name](<url>)` links to any file. Both open a preview beside the conversation. Images from other sites are not shown.
 - List files: `GET {url}/agents/storage/<agent_id>?prefix=<folder>` (MCP: `storage_list`). Use `self` for your own folder.
 - Read a file: `GET {url}/agents/storage/<agent_id>/<path>` (MCP: `storage_read`, up to 512 KiB).

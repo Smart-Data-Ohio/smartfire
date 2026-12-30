@@ -183,18 +183,26 @@ async fn preview_file(c: &mut Ctx) -> Result {
     let (viewer, agent_id) = before(c).await?;
     let opened = agent_storage::open(c, viewer, agent_id, path(c)).await?;
     let opened = allowed(c, opened)?;
-    let icons = c
-        .app()
-        .db
-        .read(|conn| campfire_app::icons::shared_icons(conn).map_err(campfire_db::Error::Other))
-        .await
-        .map_err(db_error)?;
+    let icons = if storage_preview::needs_icons(&opened.file) {
+        Some(
+            c.app()
+                .db
+                .read(|conn| {
+                    campfire_app::icons::shared_icons(conn).map_err(campfire_db::Error::Other)
+                })
+                .await
+                .map_err(db_error)?,
+        )
+    } else {
+        None
+    };
     let (file, reader) = (opened.file.clone(), opened.reader);
-    let preview =
-        tokio::task::spawn_blocking(move || storage_preview::build(&file, reader, &icons))
-            .await
-            .map_err(Error::internal)?
-            .map_err(Error::internal)?;
+    let preview = tokio::task::spawn_blocking(move || {
+        storage_preview::build(&file, reader, icons.as_deref())
+    })
+    .await
+    .map_err(Error::internal)?
+    .map_err(Error::internal)?;
     let agent = agent_dto(c, &opened.folder.agent).await?;
     c.json(
         StatusCode::OK,

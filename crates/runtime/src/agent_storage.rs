@@ -64,7 +64,8 @@ pub async fn list(
 }
 
 /// Stores the request's body at `path`. The caller, the path and the declared size are checked
-/// before the body is read, and it is spooled to disk no further than the file limit.
+/// before the body is read, and it is spooled to disk no further than the smaller of the file
+/// limit and the remaining quota.
 pub async fn receive(
     c: &mut Ctx,
     actor: StorageActor,
@@ -74,7 +75,8 @@ pub async fn receive(
     let declared_size = c
         .request
         .header("content-length")
-        .and_then(|length| length.trim().parse::<i64>().ok())
+        .and_then(|length| length.trim().parse::<u64>().ok())
+        .map(|length| i64::try_from(length).unwrap_or(i64::MAX))
         .unwrap_or(0);
     let wanted = path.clone();
     let admitted = c
@@ -83,14 +85,29 @@ pub async fn receive(
         .read(move |conn| StorageFolder::admit(conn, actor, agent_id, &wanted, declared_size))
         .await
         .map_err(db_error)?;
-    let max_file_bytes = match admitted {
-        Ok(folder) => folder.max_file_bytes,
+    let admitted = match admitted {
+        Ok(admitted) => admitted,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let limit = usize::try_from(max_file_bytes).map_err(Error::internal)?;
+    let max_file_bytes = admitted.folder.max_file_bytes;
+    let remaining_bytes = admitted.remaining_bytes;
+    let quota_bound = remaining_bytes < max_file_bytes;
+    let spool_bytes = if quota_bound {
+        remaining_bytes
+    } else {
+        max_file_bytes
+    };
+    let limit = usize::try_from(spool_bytes).map_err(Error::internal)?;
     match c.spool_body(limit).await {
         Err(Error::Status(StatusCode::PAYLOAD_TOO_LARGE)) => {
-            return Ok(Err(StorageRefusal::TooLarge { max_file_bytes }));
+            return Ok(Err(if quota_bound {
+                StorageRefusal::OverQuota {
+                    used_bytes: admitted.folder.used_bytes,
+                    quota_bytes: admitted.folder.quota_bytes,
+                }
+            } else {
+                StorageRefusal::TooLarge { max_file_bytes }
+            }));
         }
         result => result?,
     }
@@ -200,14 +217,31 @@ pub async fn open(
     Ok(Err(StorageRefusal::NotFound))
 }
 
+/// JavaScript MIME types browsers execute as script even under `nosniff`.
+fn is_script_type(content_type: &str) -> bool {
+    let Some((_, subtype)) = content_type.split_once('/') else {
+        return false;
+    };
+    matches!(
+        subtype,
+        "javascript"
+            | "x-javascript"
+            | "ecmascript"
+            | "x-ecmascript"
+            | "jscript"
+            | "livescript"
+    ) || subtype.starts_with("javascript")
+}
+
 /// The file as an HTTP response. Its bytes are untrusted, so the browser gets them as a download
 /// unless they are a raster image, never guesses their type, and runs nothing in them.
 pub fn serve(c: &Ctx, open: OpenFile) -> Response {
     let OpenFile { file, reader, .. } = open;
     let inline = is_inline_image(&file.content_type) && c.param_str("download") != Some("1");
     let name = Filename::new(file_name(&file.path)).sanitized();
-    // The kit refuses to answer a page's GET with JavaScript (`verify_same_origin_request`).
-    let content_type = if file.content_type.ends_with("/javascript") {
+    // Never serve executable script MIME types on the app origin (`verify_same_origin_request`
+    // and `script-src 'self'`).
+    let content_type = if is_script_type(&file.content_type) {
         marcel::BINARY
     } else {
         &file.content_type
@@ -416,6 +450,27 @@ mod tests {
         let kept = staged.upload.storage_key.clone();
         staged.keep();
         assert_eq!(service.download(&kept).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn script_mime_types_are_identified_for_downgrade() {
+        for script in [
+            "text/javascript",
+            "application/javascript",
+            "application/x-javascript",
+            "text/x-javascript",
+            "text/ecmascript",
+            "application/ecmascript",
+            "text/x-ecmascript",
+            "text/jscript",
+            "text/livescript",
+            "text/javascript1.5",
+        ] {
+            assert!(is_script_type(script), "{script}");
+        }
+        for safe in ["application/json", "text/plain", "image/png", "text/csv"] {
+            assert!(!is_script_type(safe), "{safe}");
+        }
     }
 
     #[test]

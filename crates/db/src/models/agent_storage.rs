@@ -128,6 +128,13 @@ pub fn normalize_storage_prefix(prefix: &str) -> std::result::Result<&str, &'sta
     normalize_storage_path(prefix)
 }
 
+/// A folder's state alongside the headroom available for an admitted write at a path.
+#[derive(Debug, Clone)]
+pub struct AdmittedUpload {
+    pub folder: StorageFolder,
+    pub remaining_bytes: i64,
+}
+
 impl StorageFolder {
     /// The folder of `agent_id`, or `NotFound` when `actor` may not see it. A folder whose agent
     /// is paused, suspended or without an active owner stays open to its owner and to
@@ -185,7 +192,7 @@ impl StorageFolder {
         agent_id: i64,
         path: &str,
         byte_size: i64,
-    ) -> Result<StorageOutcome<Self>> {
+    ) -> Result<StorageOutcome<AdmittedUpload>> {
         if let Err(problem) = normalize_storage_path(path) {
             return Ok(Err(StorageRefusal::InvalidPath(problem)));
         }
@@ -215,7 +222,11 @@ impl StorageFolder {
         if replaced.is_none() && AgentStorageFile::count(conn, agent_id)? >= MAX_FILES {
             return Ok(Err(StorageRefusal::TooManyFiles));
         }
-        Ok(Ok(folder))
+        let remaining_bytes = folder.quota_bytes.saturating_sub(kept);
+        Ok(Ok(AdmittedUpload {
+            folder,
+            remaining_bytes,
+        }))
     }
 }
 
@@ -330,7 +341,7 @@ impl AgentStorageFile {
         let folder =
             match StorageFolder::admit(tx.conn(), actor, agent_id, &upload.path, upload.byte_size)?
             {
-                Ok(folder) => folder,
+                Ok(admitted) => admitted.folder,
                 Err(refusal) => return Ok(Err(refusal)),
             };
         let replaced = Self::find(tx.conn(), agent_id, &upload.path)?;

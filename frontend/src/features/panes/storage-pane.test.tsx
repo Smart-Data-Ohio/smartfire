@@ -69,10 +69,14 @@ describe("a file", () => {
     });
 
     const frame = screen.getByTitle("dash.html");
+    const srcdoc = frame.getAttribute("srcdoc") ?? "";
 
     expect(frame.tagName).toBe("IFRAME");
     expect(frame.getAttribute("sandbox")).toBe("");
-    expect(frame.getAttribute("srcdoc")).toBe(source);
+    expect(srcdoc).toContain(
+      `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">`,
+    );
+    expect(srcdoc.endsWith(source)).toBe(true);
     expect(container.querySelector("h1, script")).toBeNull();
 
     await userEvent.setup().click(screen.getByRole("tab", { name: "Source" }));
@@ -156,11 +160,64 @@ describe("a file", () => {
     await waitFor(() => expect(list).toHaveBeenCalledWith(4, "reports"));
   });
 
-  it("says why it can't open", async () => {
-    vi.spyOn(actions.storage, "preview").mockRejectedValue(new Error("Not found"));
+  it("says why it can't open and retries cleanly", async () => {
+    const preview = vi
+      .spyOn(actions.storage, "preview")
+      .mockRejectedValueOnce(new Error("Not found"))
+      .mockResolvedValueOnce({
+        agent: EMBER,
+        file: file("gone.md", "text/markdown"),
+        canWrite: false,
+        preview: { kind: "binary" },
+      });
+
     act(() => openStorage({ kind: "file", agentId: 4, path: "gone.md" }));
     render(<Shown />);
     expect(await screen.findByText("Not found")).toBeTruthy();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("button", { name: "Ember" })).toBeTruthy();
+  });
+
+  it("ignores a stale response from a previous agent when switching quickly", async () => {
+    let resolveFirst:
+      | ((value: Awaited<ReturnType<typeof actions.storage.preview>>) => void)
+      | null = null;
+
+    const secondAgent = { id: 9, name: "Kestrel", avatarUrl: "/users/9/avatar" };
+
+    vi.spyOn(actions.storage, "preview").mockImplementation((agentId) => {
+      if (agentId === 4) {
+        return new Promise((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+
+      return Promise.resolve({
+        agent: secondAgent,
+        file: { ...file("b.txt", "text/plain"), url: "/api/v1/storage/9/b.txt" },
+        canWrite: false,
+        preview: { kind: "binary" },
+      });
+    });
+
+    act(() => openStorage({ kind: "file", agentId: 4, path: "a.txt" }));
+    render(<Shown />);
+    act(() => openStorage({ kind: "file", agentId: 9, path: "b.txt" }));
+
+    expect(await screen.findByRole("button", { name: "Kestrel" })).toBeTruthy();
+
+    await act(async () => {
+      resolveFirst?.({
+        agent: EMBER,
+        file: file("a.txt", "text/plain"),
+        canWrite: false,
+        preview: { kind: "binary" },
+      });
+    });
+
+    expect(screen.getByRole("button", { name: "Kestrel" })).toBeTruthy();
   });
 });
 

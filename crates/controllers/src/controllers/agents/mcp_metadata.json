@@ -1298,7 +1298,7 @@
     },
     {
       "name": "storage_write",
-      "description": "Save a file in your own storage folder, replacing any file at that path. Everyone in the workspace can read it. Show an image with ![description](url), or link to any file with [name](url), using the returned url.",
+      "description": "Save a file in your own storage folder, replacing any file at that path. Everyone in the workspace can read it. Show an image with ![description](url), or link to any file with [name](url), using the returned url. MCP requests share a 2 MiB JSON body limit; upload larger files with PUT /agents/storage/self/<path>.",
       "inputSchema": {
         "type": "object",
         "properties": {

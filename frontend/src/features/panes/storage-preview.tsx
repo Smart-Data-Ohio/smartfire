@@ -46,9 +46,18 @@ const HTML_VIEWS = [
   { value: "source", label: "Source" },
 ] as const;
 
+const HTML_PREVIEW_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
+
+/** Prepends a strict CSP meta so `srcdoc` cannot load remote images, fonts, styles, or frames. */
+function sandboxedHtml(source: string): string {
+  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${HTML_PREVIEW_CSP}">${source}`;
+}
+
 /**
  * An agent's HTML, which nothing vouches for: it only ever renders in a frame with an empty
- * `sandbox`, so it runs no scripts, submits no forms and has no access to the app.
+ * `sandbox` and a prepended `default-src 'none'` CSP, so it runs no scripts, submits no forms,
+ * loads no remote resources, and has no access to the app.
  */
 function HtmlPreview({ source, name }: { readonly source: string; readonly name: string }) {
   const [view, setView] = useState("preview");
@@ -76,7 +85,7 @@ function HtmlPreview({ source, name }: { readonly source: string; readonly name:
           <iframe
             className="storage-html-frame"
             sandbox=""
-            srcDoc={source}
+            srcDoc={sandboxedHtml(source)}
             title={name}
             referrerPolicy="no-referrer"
           />
