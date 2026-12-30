@@ -242,6 +242,24 @@ function encodePng(canvas: Canvas): Uint8Array {
   return out;
 }
 
+/** `charts/weekly-signups.png` in an agent's storage: 800×450, a bar for each of WEEKS. */
+export const signupsChartPng = memo(() => {
+  const canvas = new Canvas(800, 450);
+
+  canvas.rect(0, 0, 800, 450, 1);
+
+  for (let line = 0; line < 5; line++) canvas.rect(40, 50 + line * 80, 720, 2, 4);
+
+  WEEKS.forEach(([, signups], week) => {
+    const height = Math.round((signups * 320) / 500);
+
+    canvas.rect(54 + week * 55, 370 - height, 36, height, week === WEEKS.length - 1 ? 3 : 9, 6);
+  });
+  canvas.rect(40, 370, 720, 2, 5);
+
+  return encodePng(canvas);
+});
+
 /** The palette entries of the mockup's three progress steps: done, current, to do. */
 const STEP_COLORS = [3, 7, 4] as const;
 

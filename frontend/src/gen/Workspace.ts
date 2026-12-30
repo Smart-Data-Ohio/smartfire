@@ -57,4 +57,12 @@ vanitySlug: string | null, vanityUrl: string | null,
 /**
  * Optional workspace fallback summary agent id.
  */
-defaultSummaryAgentId: number | null, };
+defaultSummaryAgentId: number | null,
+/**
+ * The largest file an agent's storage takes. Defaults to 10 MiB.
+ */
+storageMaxFileBytes: number,
+/**
+ * What one agent's storage may hold, default 100 MiB. Zero turns uploads off.
+ */
+storageQuotaBytes: number, };

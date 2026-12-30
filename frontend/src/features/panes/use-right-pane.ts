@@ -2,6 +2,7 @@ import { useMatchRoute, useNavigate, useParams, useSearch } from "@tanstack/reac
 import { useEffect, useState } from "react";
 import { PHONE_QUERY } from "../../lib/breakpoints.ts";
 import {
+  type BasePaneView,
   closeStep,
   isPaneShowing,
   paneRoute,
@@ -10,14 +11,17 @@ import {
 } from "./pane-selection.ts";
 import {
   clearRoutePane,
+  closeStorage,
   openPane,
   openRoutePane,
   type PaneKind,
   type RoutePaneKind,
+  type StorageLocation,
   togglePane,
   useOpenPane,
   useOpenPaneFrom,
   useRoutePaneReturn,
+  useStorageLocation,
 } from "./pane-store.ts";
 
 /** Which classic side-pane page is currently in the URL. */
@@ -35,8 +39,8 @@ function useRoutePane(): RoutePaneKind | null {
   return matchRoute({ to: "/r/$roomId/pins" }) === false ? null : "pins";
 }
 
-/** What the right pane shows now: the thread or draft in the URL, else the open side pane. */
-export function useRightPaneView(): RightPaneView | null {
+/** The thread or draft in the URL, else the open side pane: what storage may be covering. */
+export function useBasePaneView(): BasePaneView | null {
   const params = useParams({ strict: false });
   const search = useSearch({ strict: false });
   const matchRoute = useMatchRoute();
@@ -54,6 +58,24 @@ export function useRightPaneView(): RightPaneView | null {
     routePane,
     openPane: notifying ? null : pane,
   });
+}
+
+/** The storage to show, if any. Like a side pane, it gives way to the notification URL at once. */
+export function useShownStorage(): StorageLocation | null {
+  const matchRoute = useMatchRoute();
+  const storage = useStorageLocation();
+
+  return matchRoute({ to: "/r/$roomId/notifications" }) === false ? storage : null;
+}
+
+const STORAGE_VIEW: RightPaneView = { kind: "storage" };
+
+/** What the right pane shows now: agent storage, else what's under it. */
+export function useRightPaneView(): RightPaneView | null {
+  const base = useBasePaneView();
+  const storage = useShownStorage();
+
+  return storage === null ? base : STORAGE_VIEW;
 }
 
 export interface PaneNavigation {
@@ -102,6 +124,7 @@ export function useRoomPaneLifecycle(roomId: number): void {
 /** The right pane's navigation for one room. */
 export function usePaneNavigation(roomId: number): PaneNavigation {
   const navigate = useNavigate();
+  const base = useBasePaneView();
   const view = useRightPaneView();
   const routePane = useRoutePane();
   const returnPane = useRoutePaneReturn(roomId);
@@ -114,6 +137,8 @@ export function usePaneNavigation(roomId: number): PaneNavigation {
   return {
     view,
     openThread: (threadId, options) => {
+      closeStorage();
+
       if (routePane !== null) {
         openRoutePane(roomId, routePane);
       }
@@ -127,7 +152,9 @@ export function usePaneNavigation(roomId: number): PaneNavigation {
     closeTop: () => {
       const step = closeStep(view);
 
-      if (step === "leave-thread") {
+      if (step === "close-storage") {
+        closeStorage();
+      } else if (step === "leave-thread") {
         if (returnPane === null) {
           leaveThread();
         } else {
@@ -146,17 +173,25 @@ export function usePaneNavigation(roomId: number): PaneNavigation {
       }
     },
     closeAll: () => {
+      closeStorage();
       openPane(null);
 
-      if (routePane !== null || (view !== null && view.kind !== "pane")) {
+      if (routePane !== null || (base !== null && base.kind !== "pane")) {
         leaveThread();
       }
     },
     toggle: (pane) => {
+      closeStorage();
+
+      // Under storage it wasn't showing: uncovering it is enough.
+      if (view?.kind === "storage" && isPaneShowing(base, pane)) {
+        return;
+      }
+
       if (routePane !== null) {
         openPane(null);
 
-        if (isPaneShowing(view, pane)) {
+        if (isPaneShowing(base, pane)) {
           leaveThread();
 
           return;
@@ -174,23 +209,24 @@ export function usePaneNavigation(roomId: number): PaneNavigation {
         return;
       }
 
-      if (view !== null && view.kind !== "pane") {
+      if (base !== null && base.kind !== "pane") {
         openPane(pane);
         leaveThread();
 
         return;
       }
 
-      if (isPaneShowing(view, pane)) {
+      if (isPaneShowing(base, pane)) {
         openPane(null);
       } else {
         togglePane(pane);
       }
     },
     push: (pane) => {
-      openPane(pane, view?.kind === "pane" ? view.pane : null);
+      closeStorage();
+      openPane(pane, base?.kind === "pane" ? base.pane : null);
 
-      if (routePane !== null || (view !== null && view.kind !== "pane")) {
+      if (routePane !== null || (base !== null && base.kind !== "pane")) {
         leaveThread();
       }
     },

@@ -25,4 +25,12 @@ vanitySlug: string | null,
 /**
  * Omitted leaves unchanged; null clears; integer selects workspace fallback summary agent.
  */
-defaultSummaryAgentId?: number | null | null, };
+defaultSummaryAgentId?: number | null | null,
+/**
+ * From 1 KiB to 50 MiB.
+ */
+storageMaxFileBytes: number | null,
+/**
+ * From 0 to 10 GiB.
+ */
+storageQuotaBytes: number | null, };

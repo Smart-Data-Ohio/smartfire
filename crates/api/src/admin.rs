@@ -308,6 +308,8 @@ async fn reply_workspace(c: &mut Ctx) -> Result {
             .vanity_slug()
             .map(|slug| c.url_for(&campfire_routes::join(slug))),
         default_summary_agent_id: account.settings().default_summary_agent_id(),
+        storage_max_file_bytes: account.settings().storage_max_file_bytes(),
+        storage_quota_bytes: account.settings().storage_quota_bytes(),
     };
     c.json(StatusCode::OK, &workspace)
 }
@@ -338,6 +340,22 @@ async fn save_workspace(c: &mut Ctx) -> Result {
         return Err(fail(
             c,
             validation("memberAgentLimit", "must be a non-negative safe integer"),
+        ));
+    }
+    if let Some(bytes) = update.storage_max_file_bytes
+        && !campfire_db::models::account::STORAGE_MAX_FILE_RANGE.contains(&bytes)
+    {
+        return Err(fail(
+            c,
+            validation("storageMaxFileBytes", "must be from 1 KiB to 50 MiB"),
+        ));
+    }
+    if let Some(bytes) = update.storage_quota_bytes
+        && !campfire_db::models::account::STORAGE_QUOTA_RANGE.contains(&bytes)
+    {
+        return Err(fail(
+            c,
+            validation("storageQuotaBytes", "must be from 0 to 10 GiB"),
         ));
     }
     let description = update
@@ -398,6 +416,16 @@ async fn save_workspace(c: &mut Ctx) -> Result {
         settings
             .get_or_insert_with(Vec::new)
             .push(("upload_limit_bytes".into(), bytes.to_string()));
+    }
+    for (key, bytes) in [
+        ("storage_max_file_bytes", update.storage_max_file_bytes),
+        ("storage_quota_bytes", update.storage_quota_bytes),
+    ] {
+        if let Some(bytes) = bytes {
+            settings
+                .get_or_insert_with(Vec::new)
+                .push((key.into(), bytes.to_string()));
+        }
     }
     if let Some(budget) = update.stage_audience_budget {
         settings

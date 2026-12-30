@@ -59,6 +59,8 @@ pub mod soundboard;
 pub mod spin_offs;
 pub mod stage;
 pub mod stickers;
+pub mod storage;
+mod storage_preview;
 pub mod summaries;
 pub mod sync;
 pub mod tasks;
@@ -103,6 +105,7 @@ pub fn routes(app: &AppState) -> Router<Kit> {
         .merge(oauth::routes(app.config.oauth_issuer().is_some()))
         .merge(tasks::routes())
         .merge(room_doc::routes())
+        .merge(storage::routes())
         .merge(summaries::routes())
         .merge(spin_offs::routes())
         .route(

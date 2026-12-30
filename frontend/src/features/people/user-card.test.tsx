@@ -30,6 +30,7 @@ import { ActivityRow } from "../activity/activity-row.tsx";
 import { BodyHtml } from "../messages/body-html.tsx";
 import { ReplyQuote } from "../messages/message-content.tsx";
 import { MemberRow } from "../panes/members-pane.tsx";
+import { closeStorage, useStorageLocation } from "../panes/pane-store.ts";
 import { RoomIntro } from "../room/dividers.tsx";
 import { MessageRow } from "../room/message-row.tsx";
 import { SavedRow } from "../saved/saved-row.tsx";
@@ -223,6 +224,46 @@ describe("the user card", () => {
     expect(within(card).getByRole("link", { name: "View profile" }).getAttribute("href")).toBe(
       "/app/agents/3",
     );
+  });
+
+  it("opens an active agent's storage and closes; nobody else's card offers it", async () => {
+    function Shown() {
+      return <output>{JSON.stringify(useStorageLocation())}</output>;
+    }
+
+    const agent = {
+      agentId: 3,
+      kind: "workspace" as const,
+      status: "idle" as const,
+      suspended: false,
+      ownerName: null,
+    };
+
+    mutations.mergeUsers([person({ role: "bot", agent })]);
+    await renderWithCard(
+      <>
+        <UserCardTrigger userId={PERSON}>Ashley</UserCardTrigger>
+        <Shown />
+      </>,
+    );
+
+    fireEvent.click(within(await openCard("Ashley")).getByRole("button", { name: "Storage" }));
+    expect(screen.getByRole("status").textContent).toBe('{"kind":"folder","agentId":3,"path":""}');
+    await expectClosed();
+    act(closeStorage);
+
+    for (const user of [
+      person({ role: "bot", agent: { ...agent, suspended: true } }),
+      person({ role: "member", agent: null }),
+    ]) {
+      act(() => mutations.mergeUsers([{ ...user, updatedAt: new Date().toISOString() }]));
+
+      const card = await openCard("Ashley");
+
+      expect(within(card).queryByRole("button", { name: "Storage" })).toBeNull();
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      await expectClosed();
+    }
   });
 
   it("offers no Message button for a deactivated account", async () => {

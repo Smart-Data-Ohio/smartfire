@@ -1,5 +1,7 @@
 //! `reference/app/models/account.rb` and `account/joinable.rb`.
 
+use std::ops::RangeInclusive;
+
 use rusqlite::{Connection, Row, params};
 use serde_json::{Map, Value};
 
@@ -45,6 +47,8 @@ const WELCOME: &str = "welcome";
 const ANIMATED_EMOJI_LIMIT: &str = "animated_emoji_limit";
 const AFK_POLICY: &str = "afk_policy";
 const DEFAULT_SUMMARY_AGENT_ID: &str = "default_summary_agent_id";
+const STORAGE_MAX_FILE_BYTES: &str = "storage_max_file_bytes";
+const STORAGE_QUOTA_BYTES: &str = "storage_quota_bytes";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,6 +76,12 @@ pub const DEFAULT_STAGE_AUDIENCE_BUDGET: i64 = 300;
 pub const DEFAULT_UPLOAD_LIMIT_BYTES: i64 = 100 * 1024 * 1024;
 /// Largest integer the SPA can represent exactly.
 pub const MAX_UPLOAD_LIMIT_BYTES: i64 = 9_007_199_254_740_991;
+
+pub const DEFAULT_STORAGE_MAX_FILE_BYTES: i64 = 10 * 1024 * 1024;
+pub const STORAGE_MAX_FILE_RANGE: RangeInclusive<i64> = 1024..=50 * 1024 * 1024;
+pub const DEFAULT_STORAGE_QUOTA_BYTES: i64 = 100 * 1024 * 1024;
+/// What one agent's files may add up to; zero turns agent storage uploads off.
+pub const STORAGE_QUOTA_RANGE: RangeInclusive<i64> = 0..=10 * 1024 * 1024 * 1024;
 
 pub const DESCRIPTION_MAX_CHARS: usize = 300;
 pub const RESERVED_VANITY_SLUGS: &[&str] = &[
@@ -195,6 +205,12 @@ fn looks_like_join_code(value: &str) -> bool {
         })
 }
 
+impl Default for AccountSettings {
+    fn default() -> Self {
+        Self::from_column(None)
+    }
+}
+
 impl AccountSettings {
     fn from_column(raw: Option<&str>) -> Self {
         let mut data = raw
@@ -228,6 +244,23 @@ impl AccountSettings {
             .get(DEFAULT_SUMMARY_AGENT_ID)
             .and_then(Value::as_i64)
             .filter(|id| *id > 0)
+    }
+
+    /// The largest file an agent's storage takes.
+    pub fn storage_max_file_bytes(&self) -> i64 {
+        self.data
+            .get(STORAGE_MAX_FILE_BYTES)
+            .and_then(Value::as_i64)
+            .filter(|bytes| STORAGE_MAX_FILE_RANGE.contains(bytes))
+            .unwrap_or(DEFAULT_STORAGE_MAX_FILE_BYTES)
+    }
+
+    pub fn storage_quota_bytes(&self) -> i64 {
+        self.data
+            .get(STORAGE_QUOTA_BYTES)
+            .and_then(Value::as_i64)
+            .filter(|bytes| STORAGE_QUOTA_RANGE.contains(bytes))
+            .unwrap_or(DEFAULT_STORAGE_QUOTA_BYTES)
     }
 
     pub fn member_agent_limit(&self) -> i64 {
@@ -352,6 +385,28 @@ impl AccountSettings {
                         self.data
                             .insert(DEFAULT_SUMMARY_AGENT_ID.into(), Value::from(id));
                     }
+                }
+                STORAGE_MAX_FILE_BYTES => {
+                    let bytes = value
+                        .parse::<i64>()
+                        .ok()
+                        .filter(|bytes| STORAGE_MAX_FILE_RANGE.contains(bytes))
+                        .ok_or_else(|| {
+                            Error::Other("storage file limit must be from 1 KiB to 50 MiB".into())
+                        })?;
+                    self.data
+                        .insert(STORAGE_MAX_FILE_BYTES.into(), Value::from(bytes));
+                }
+                STORAGE_QUOTA_BYTES => {
+                    let bytes = value
+                        .parse::<i64>()
+                        .ok()
+                        .filter(|bytes| STORAGE_QUOTA_RANGE.contains(bytes))
+                        .ok_or_else(|| {
+                            Error::Other("storage quota must be from 0 to 10 GiB".into())
+                        })?;
+                    self.data
+                        .insert(STORAGE_QUOTA_BYTES.into(), Value::from(bytes));
                 }
                 AFK_POLICY => {
                     let policy: AfkPolicy = serde_json::from_str(value)

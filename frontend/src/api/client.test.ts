@@ -20,6 +20,7 @@ import {
   InvalidAuthenticityToken,
   NetworkError,
   NotFound,
+  PayloadTooLarge,
   RateLimited,
   ServerError,
   SudoRequired,
@@ -27,6 +28,7 @@ import {
   Unauthorized,
 } from "./errors.ts";
 import { isNumber, isString } from "./json.ts";
+import { uploadStorageFile } from "./storage-endpoints.ts";
 import { resumeSudo, submitSudo } from "./sudo-endpoints.ts";
 import { meFixture, messageFixture, pageFixture, roomDetailFixture } from "./testing.ts";
 import { createThreadMessage } from "./thread-endpoints.ts";
@@ -39,6 +41,7 @@ interface Seen {
   readonly method: string;
   readonly url: URL;
   readonly csrf: string | null;
+  readonly contentType: string | null;
   readonly body: string;
 }
 
@@ -87,6 +90,7 @@ function harness(answer: (seen: Seen, index: number) => Reply) {
         method: request.method,
         url,
         csrf: request.headers["x-csrf-token"] ?? null,
+        contentType: web.headers.get("content-type"),
         body,
       };
 
@@ -582,6 +586,35 @@ describe("ApiClient", () => {
         "/api/v1/rooms/12/read",
         "/api/v1/boot",
         "/api/v1/rooms/12/read",
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("sends a stored file as the body itself, whole again after a stale token", () => {
+    setCsrfMeta("old-token");
+
+    const { layer, seen } = harness((request, index) => {
+      if (request.url.pathname === "/api/v1/boot") {
+        return json(200, { ...bootJson, csrfToken: "new-token" });
+      }
+
+      return index === 0
+        ? errorReply(422, new InvalidAuthenticityToken({ message: "stale" }))
+        : errorReply(413, new PayloadTooLarge({ message: "Files can be up to 10 MiB" }));
+    });
+
+    return Effect.gen(function* () {
+      const file = new Blob(["a,b\n1,2\n"], { type: "text/csv" });
+
+      expect(yield* Effect.flip(uploadStorageFile(4, "reports/Q4 plan.csv", file))).toEqual(
+        new PayloadTooLarge({ message: "Files can be up to 10 MiB" }),
+      );
+      expect(
+        seen.map(({ method, url, contentType, body }) => [method, url.pathname, contentType, body]),
+      ).toEqual([
+        ["PUT", "/api/v1/storage/4/reports/Q4%20plan.csv", "text/csv", "a,b\n1,2\n"],
+        ["GET", "/api/v1/boot", null, ""],
+        ["PUT", "/api/v1/storage/4/reports/Q4%20plan.csv", "text/csv", "a,b\n1,2\n"],
       ]);
     }).pipe(Effect.provide(layer));
   });

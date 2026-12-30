@@ -113,6 +113,8 @@ mod agent_http_tests;
 #[cfg(test)]
 mod agent_mcp_tests;
 #[cfg(test)]
+mod agent_storage_tests;
+#[cfg(test)]
 mod body_limit_tests;
 #[cfg(test)]
 mod direct_agent_tests;

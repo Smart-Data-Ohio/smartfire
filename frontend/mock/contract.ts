@@ -98,6 +98,8 @@ export const isWorkspace = fieldsOf<Workspace>({
   vanitySlug: nullableString,
   vanityUrl: nullableString,
   defaultSummaryAgentId: nullableInt,
+  storageMaxFileBytes: isInt,
+  storageQuotaBytes: isInt,
 });
 
 const person = fieldsOf<Person>({

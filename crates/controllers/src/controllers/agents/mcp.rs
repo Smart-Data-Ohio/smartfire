@@ -14,7 +14,7 @@ use crate::concerns::{CurrentAgent, agent_api};
 static METADATA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("mcp_metadata.json")).expect("vendored MCP metadata")
 });
-pub const PERSONAL_TOOLS: [&str; 27] = [
+pub const PERSONAL_TOOLS: [&str; 31] = [
     "get_guide",
     "list_rooms",
     "read_messages",
@@ -42,6 +42,10 @@ pub const PERSONAL_TOOLS: [&str; 27] = [
     "get_summary_request",
     "submit_summary_result",
     "create_spin_off",
+    "storage_list",
+    "storage_read",
+    "storage_write",
+    "storage_delete",
 ];
 pub const PERSONAL_DENIED_TOOLS: [&str; 13] = [
     "request_approval",
@@ -528,6 +532,25 @@ fn required<'a>(args: &'a Value, key: &str) -> std::result::Result<&'a Value, To
         .filter(|v| !blank(v))
         .ok_or_else(|| ToolError::Invalid(format!("Missing required argument: {key}")))
 }
+/// A string argument, which may be empty but not missing.
+fn string(args: &Value, key: &str) -> std::result::Result<String, ToolError> {
+    optional_string(args, key)?
+        .ok_or_else(|| ToolError::Invalid(format!("Missing required argument: {key}")))
+}
+fn optional_string(args: &Value, key: &str) -> std::result::Result<Option<String>, ToolError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(ToolError::Invalid(format!("{key} must be a string"))),
+    }
+}
+/// The agent whose storage a tool reads: the caller's own when none is named.
+fn storage_folder(args: &Value, agent_id: i64) -> i64 {
+    match args.get("agent_id") {
+        None | Some(Value::Null) => agent_id,
+        Some(id) => ruby_i64(id),
+    }
+}
 async fn execute(
     c: &Ctx,
     agent_id: i64,
@@ -715,6 +738,32 @@ async fn execute(
                 args.get("client_message_id").cloned(),
             )
             .await?)
+        }
+        "storage_list" => {
+            let prefix = optional_string(&args, "prefix")?.unwrap_or_default();
+            let folder = storage_folder(&args, agent_id);
+            Ok(super::storage::list_operation(c, agent_id, folder, prefix).await?)
+        }
+        "storage_read" => {
+            let path = string(&args, "path")?;
+            let folder = storage_folder(&args, agent_id);
+            Ok(super::storage::read_operation(c, agent_id, folder, path).await?)
+        }
+        "storage_write" => {
+            let encoding = optional_string(&args, "encoding")?;
+            Ok(super::storage::write_operation(
+                c,
+                agent_id,
+                string(&args, "path")?,
+                string(&args, "content")?,
+                encoding.as_deref(),
+                optional_string(&args, "content_type")?,
+            )
+            .await?)
+        }
+        "storage_delete" => {
+            let path = string(&args, "path")?;
+            Ok(super::storage::delete_operation(c, agent_id, agent_id, path).await?)
         }
         "register_slash_command" | "unregister_slash_command" => {
             let room = ruby_i64(required(&args, "room_id")?);
@@ -961,6 +1010,7 @@ fn status_name(status: u16) -> &'static str {
         403 => "forbidden",
         404 => "not_found",
         409 => "conflict",
+        413 => "payload_too_large",
         422 => "unprocessable_entity",
         429 => "too_many_requests",
         502 => "bad_gateway",

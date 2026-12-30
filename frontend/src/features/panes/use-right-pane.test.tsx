@@ -10,7 +10,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { mutations } from "../../store/store.ts";
-import { openPane } from "./pane-store.ts";
+import { closeStorage, openPane, openStorage } from "./pane-store.ts";
 import { usePaneNavigation, useRoomPaneLifecycle } from "./use-right-pane.ts";
 
 function ThreadListProbe({ roomId }: { readonly roomId: number }) {
@@ -103,6 +103,7 @@ async function mount(path: string) {
 
 afterEach(() => {
   openPane(null);
+  closeStorage();
   mutations.reset();
 });
 
@@ -222,5 +223,52 @@ describe("URL pane navigation", () => {
     await user.click(screen.getByRole("button", { name: "Push files" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/r/4"));
     expect(screen.getByRole("status").textContent).toBe('{"kind":"pane","pane":"files"}');
+  });
+});
+
+describe("agent storage", () => {
+  const view = () => screen.getByRole("status").textContent;
+  const click = (name: string) => userEvent.setup().click(screen.getByRole("button", { name }));
+  const show = () => act(() => openStorage({ kind: "file", agentId: 4, path: "a.md" }));
+
+  it("covers a thread, and Back uncovers it without leaving its URL", async () => {
+    const router = await mount("/r/4/t/7");
+
+    show();
+    expect(view()).toBe('{"kind":"storage"}');
+    await click("Back");
+    expect(view()).toBe('{"kind":"thread","threadId":7}');
+    expect(router.state.location.pathname).toBe("/r/4/t/7");
+  });
+
+  it("closes along with what's under it", async () => {
+    const router = await mount("/r/4/t/7");
+
+    show();
+    await click("Close");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/r/4"));
+    expect(view()).toBe("null");
+  });
+
+  it("gives way to a header button: the pane under it shows, another one opens", async () => {
+    await mount("/r/4");
+    await click("Members");
+    show();
+    await click("Members");
+    expect(view()).toBe('{"kind":"pane","pane":"members"}');
+    show();
+    await click("Files");
+    expect(view()).toBe('{"kind":"pane","pane":"files"}');
+  });
+
+  it("gives way to a thread and to the notification URL", async () => {
+    const router = await mount("/r/4");
+
+    show();
+    await click("Thread");
+    await waitFor(() => expect(view()).toBe('{"kind":"thread","threadId":7}'));
+    show();
+    await act(() => router.navigate({ href: "/r/4/notifications" }));
+    expect(view()).toBe("null");
   });
 });

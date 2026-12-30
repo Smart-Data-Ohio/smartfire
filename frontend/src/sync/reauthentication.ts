@@ -240,7 +240,8 @@ export interface GateOptions {
  * credential, nor a multipart one (its `FormData` doesn't survive storage). Those fail instead,
  * for their forms to send again.
  */
-const keepable = (request: ApiRequest) => request.secret !== true && request.form === undefined;
+const keepable = (request: ApiRequest) =>
+  request.secret !== true && request.form === undefined && request.file === undefined;
 
 /** A held write that can't wait in storage (not a full-page action, which isn't a write). */
 const unkeepable = (entry: Waiting) => entry.request !== null && !keepable(entry.request);

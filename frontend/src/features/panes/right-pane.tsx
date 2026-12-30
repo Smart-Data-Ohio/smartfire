@@ -21,10 +21,15 @@ import {
   type PaneEscapeHandler,
   PaneFrame,
 } from "./pane-frame.tsx";
-import { PANE_TITLES, type RightPaneView, viewKey } from "./pane-selection.ts";
+import { type BasePaneView, PANE_TITLES, type RightPaneView, viewKey } from "./pane-selection.ts";
 import { PaneListSkeleton } from "./pane-states.tsx";
-import { useOpenPane, useOpenPaneFrom } from "./pane-store.ts";
-import { usePaneNavigation, usePhoneLayout } from "./use-right-pane.ts";
+import { hostStorage, type StorageLocation, useOpenPane, useOpenPaneFrom } from "./pane-store.ts";
+import {
+  useBasePaneView,
+  usePaneNavigation,
+  usePhoneLayout,
+  useShownStorage,
+} from "./use-right-pane.ts";
 import "./panes.css";
 
 const WIDTH_KEY = "smartfire.rightPaneWidth";
@@ -136,6 +141,8 @@ const loadFilesPane = () => loadForUpdate(() => import("./files-pane.tsx"));
 
 const loadDocPane = () => loadForUpdate(() => import("./doc-pane.tsx"));
 
+const loadStoragePane = () => loadForUpdate(() => import("./storage-pane.tsx"));
+
 const loadStagePane = () => loadForUpdate(() => import("../huddle/stage-pane.tsx"));
 
 const loadDetailsPane = () => loadForUpdate(() => import("./details-pane.tsx"));
@@ -182,6 +189,12 @@ const DocPane = lazy(async () => {
   return { default: module.DocPane };
 });
 
+const StoragePane = lazy(async () => {
+  const module = await loadStoragePane();
+
+  return { default: module.StoragePane };
+});
+
 const StagePane = lazy(async () => {
   const module = await loadStagePane();
 
@@ -213,6 +226,7 @@ function preloadPanes(): void {
       loadPinsPane,
       loadFilesPane,
       loadDocPane,
+      loadStoragePane,
       loadStagePane,
       loadDetailsPane,
     ]) {
@@ -235,6 +249,8 @@ function fallbackTitle(view: RightPaneView): string {
       return "Thread";
     case "new-thread":
       return "New thread";
+    case "storage":
+      return "Storage";
   }
 }
 
@@ -245,7 +261,7 @@ function PaneFallback({ view }: { readonly view: RightPaneView }) {
   return <PaneFrame title={title}>{visible ? <PaneListSkeleton rows={4} /> : null}</PaneFrame>;
 }
 
-function PaneBody({ roomId, view }: { readonly roomId: number; readonly view: RightPaneView }) {
+function PaneBody({ roomId, view }: { readonly roomId: number; readonly view: BasePaneView }) {
   switch (view.kind) {
     case "thread":
       return <ThreadPane roomId={roomId} threadId={view.threadId} />;
@@ -273,11 +289,34 @@ function PaneBody({ roomId, view }: { readonly roomId: number; readonly view: Ri
 
 /** Moves focus into a pane that just opened: its search field or composer, else the pane. */
 function focusInto(pane: HTMLElement, phone: boolean): void {
-  const preferred = pane.querySelector<HTMLElement>(
-    phone ? "[data-pane-autofocus]" : "[data-pane-autofocus], .composer-input",
-  );
+  const preferred = pane
+    .querySelector(".right-pane-view:not([inert])")
+    ?.querySelector<HTMLElement>(
+      phone ? "[data-pane-autofocus]" : "[data-pane-autofocus], .composer-input",
+    );
 
   (preferred ?? pane).focus({ preventScroll: true });
+}
+
+/** What the pane shows: storage, over what was open before it, or that alone. */
+interface Shown {
+  readonly base: BasePaneView | null;
+  readonly storage: StorageLocation | null;
+}
+
+const baseKey = (base: BasePaneView | null) => (base === null ? null : viewKey(base));
+
+/** What takes focus when it changes: each file or folder of the storage, or the view. */
+function focusKey(shown: Shown | null): string | null {
+  if (shown === null) {
+    return null;
+  }
+
+  const { base, storage } = shown;
+
+  return storage === null
+    ? baseKey(base)
+    : `storage-${storage.kind}-${storage.agentId}-${storage.path}`;
 }
 
 /**
@@ -290,12 +329,15 @@ function focusInto(pane: HTMLElement, phone: boolean): void {
 export function RightPane({ roomId }: { readonly roomId: number }) {
   const navigation = usePaneNavigation(roomId);
   const { view } = navigation;
+  const base = useBasePaneView();
+  const storage = useShownStorage();
   const phone = usePhoneLayout();
   const underPane = useOpenPane(roomId);
   const fromPane = useOpenPaneFrom();
   const headingId = useId();
+  const storageHeadingId = useId();
   const presence = usePresence<HTMLElement>(view !== null);
-  const [shown, setShown] = useState<RightPaneView | null>(view);
+  const [shown, setShown] = useState<Shown | null>(view === null ? null : { base, storage });
   const [entered, setEntered] = useState(false);
   const [width, setWidth] = useState(readWidth);
   const openerRef = useRef<Element | null>(null);
@@ -311,8 +353,11 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
   );
 
   // Keep the last view while the pane plays its exit.
-  if (view !== null && (shown === null || viewKey(shown) !== viewKey(view))) {
-    setShown(view);
+  if (
+    view !== null &&
+    (shown === null || shown.storage !== storage || baseKey(shown.base) !== baseKey(base))
+  ) {
+    setShown({ base, storage });
   }
 
   if (!presence.mounted && shown !== null) {
@@ -338,7 +383,7 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
   }, [presence.mounted, presence.ref, open, entered]);
 
   // Focus goes in when the pane opens or changes, and back to the opener when it closes.
-  const shownKey = shown === null ? null : viewKey(shown);
+  const shownKey = focusKey(shown);
 
   useEffect(() => {
     const element = presence.ref.current;
@@ -378,8 +423,10 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
   }, [open, presence.ref]);
 
   useEffect(preloadPanes, []);
+  useEffect(hostStorage, []);
 
   const { closeTop } = navigation;
+  const storageOpen = storage !== null;
   const escapeGuardRef = useRef<PaneEscapeHandler | null>(null);
 
   const registerEscape = useCallback((handler: PaneEscapeHandler) => {
@@ -398,35 +445,43 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
-      dispatchPaneEscape(event, escapeGuardRef.current, closeTop);
+      // A guard belongs to the pane under the storage, which Esc doesn't reach.
+      dispatchPaneEscape(event, storageOpen ? null : escapeGuardRef.current, closeTop);
     };
 
     window.addEventListener("keydown", onKeyDown);
 
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, closeTop]);
+  }, [open, storageOpen, closeTop]);
 
   if (!presence.mounted || shown === null) {
     return null;
   }
 
-  const overThread = shown.kind !== "pane" && underPane !== null;
+  const overThread = shown.base?.kind !== "pane" && underPane !== null;
   // A pane opened from another (Members from the room's details) goes back to it.
-  const overPane = shown.kind === "pane" ? fromPane : null;
+  const overPane = shown.base?.kind === "pane" ? fromPane : null;
   const returnsTo = overThread ? underPane : overPane;
 
-  const backLabel =
-    returnsTo === null
-      ? `Back to ${kind === "direct" ? roomName : `#${roomName}`}`
-      : `Back to ${PANE_TITLES[returnsTo].toLowerCase()}`;
+  const backToRoom = `Back to ${kind === "direct" ? roomName : `#${roomName}`}`;
 
   const chrome: PaneChrome = {
     onBack: phone || returnsTo !== null ? closeTop : null,
-    backLabel,
+    backLabel: returnsTo === null ? backToRoom : `Back to ${PANE_TITLES[returnsTo].toLowerCase()}`,
     onClose: navigation.closeAll,
     phone,
     headingId,
     registerEscape,
+    covered: shown.storage !== null,
+  };
+
+  const storageChrome: PaneChrome = {
+    onBack: phone || shown.base !== null ? closeTop : null,
+    backLabel:
+      shown.base === null ? backToRoom : `Back to ${fallbackTitle(shown.base).toLowerCase()}`,
+    onClose: navigation.closeAll,
+    phone,
+    headingId: storageHeadingId,
   };
 
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -480,7 +535,7 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
       data-page-id={phone ? "2" : undefined}
       data-open={open && entered}
       data-state={presence.state}
-      aria-labelledby={headingId}
+      aria-labelledby={shown.storage === null ? headingId : storageHeadingId}
       tabIndex={-1}
       inert={!open}
       style={{ "--right-pane-width": `${width}px` }}
@@ -503,13 +558,29 @@ export function RightPane({ roomId }: { readonly roomId: number }) {
           }}
         />
       )}
-      <PaneChromeContext value={chrome}>
-        <div key={viewKey(shown)} className="right-pane-view">
-          <Suspense fallback={<PaneFallback view={shown} />}>
-            <PaneBody roomId={roomId} view={shown} />
-          </Suspense>
-        </div>
-      </PaneChromeContext>
+      {shown.base === null ? null : (
+        <PaneChromeContext value={chrome}>
+          <div
+            key={viewKey(shown.base)}
+            className="right-pane-view"
+            inert={shown.storage !== null}
+            aria-hidden={shown.storage !== null || undefined}
+          >
+            <Suspense fallback={<PaneFallback view={shown.base} />}>
+              <PaneBody roomId={roomId} view={shown.base} />
+            </Suspense>
+          </div>
+        </PaneChromeContext>
+      )}
+      {shown.storage === null ? null : (
+        <PaneChromeContext value={storageChrome}>
+          <div className="right-pane-view right-pane-storage">
+            <Suspense fallback={<PaneFallback view={{ kind: "storage" }} />}>
+              <StoragePane location={shown.storage} />
+            </Suspense>
+          </div>
+        </PaneChromeContext>
+      )}
     </aside>
   );
 }

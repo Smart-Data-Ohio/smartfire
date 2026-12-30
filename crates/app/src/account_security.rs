@@ -66,6 +66,22 @@ pub fn settings_changed(
     }
     let before_settings = before.settings();
     let after_settings = after.settings();
+    for (key, previous, current) in [
+        (
+            "storage_max_file_bytes",
+            before_settings.storage_max_file_bytes(),
+            after_settings.storage_max_file_bytes(),
+        ),
+        (
+            "storage_quota_bytes",
+            before_settings.storage_quota_bytes(),
+            after_settings.storage_quota_bytes(),
+        ),
+    ] {
+        if previous != current {
+            changes.insert(key.into(), json!({"before":previous,"after":current}));
+        }
+    }
     let previous = before_settings.agent_guidelines();
     let current = after_settings.agent_guidelines();
     if previous != current {

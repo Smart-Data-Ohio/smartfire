@@ -90,6 +90,7 @@ import { createSettings } from "./s2/settings.ts";
 import { createSignIn } from "./s2/sign-in.ts";
 import { createSlack } from "./s2/slack.ts";
 import { createStickers } from "./s2/stickers.ts";
+import { createStorage } from "./s2/storage.ts";
 import { createSummaries } from "./s2/summaries.ts";
 import { createThreads } from "./s2/threads.ts";
 import { createUploads, isBinaryPath } from "./s2/uploads.ts";
@@ -1458,6 +1459,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
 
   const events = createEvents(ctx);
   const roomDocs = createRoomDocs(ctx);
+  const storage = createStorage(ctx, agents.record, admin.storageLimits, () => csrf);
   const summaries = createSummaries(ctx);
   const cards = createCards(ctx, uploads, events);
   const fizzy = createFizzy(ctx, threads);
@@ -1494,6 +1496,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
     ...createDirects(ctx).routes,
     ...createPanes(ctx).routes,
     ...roomDocs.routes,
+    ...storage.routes,
     ...summaries.routes,
     ...activity.routes,
     ...saved.routes,
@@ -2121,7 +2124,10 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
       }
     },
     handleBinary: async (request) =>
-      gifs.handleBinary(request) ?? stickers.handleBinary(request) ?? uploads.handleBinary(request),
+      gifs.handleBinary(request) ??
+      stickers.handleBinary(request) ??
+      storage.handleBinary(request) ??
+      uploads.handleBinary(request),
     connect: (send, drop) => hub.connect(send, drop),
     csrfToken: () => csrf,
     joined: () => join.joined(),
@@ -2169,6 +2175,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
 
       uploads.reset();
       roomDocs.reset();
+      storage.reset();
       summaries.reset();
       admin.lapseSudo(false);
       composer.stop();

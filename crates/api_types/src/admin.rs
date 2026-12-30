@@ -55,6 +55,10 @@ pub struct Workspace {
     /// Optional workspace fallback summary agent id.
     #[serde(default)]
     pub default_summary_agent_id: Option<i64>,
+    /// The largest file an agent's storage takes. Defaults to 10 MiB.
+    pub storage_max_file_bytes: i64,
+    /// What one agent's storage may hold, default 100 MiB. Zero turns uploads off.
+    pub storage_quota_bytes: i64,
 }
 
 /// `PATCH /api/v1/admin/workspace` (`accounts#update`). `null` leaves a key as it is.
@@ -85,6 +89,10 @@ pub struct UpdateWorkspace {
     )]
     #[ts(optional = nullable)]
     pub default_summary_agent_id: Option<Option<i64>>,
+    /// From 1 KiB to 50 MiB.
+    pub storage_max_file_bytes: Option<i64>,
+    /// From 0 to 10 GiB.
+    pub storage_quota_bytes: Option<i64>,
 }
 
 fn deserialize_double_option<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>

@@ -67,6 +67,11 @@ export class StickerLimitReached extends Data.TaggedError("StickerLimitReached")
   readonly capacity: number;
 }> {}
 
+/** 413: the file is over the workspace's limit. */
+export class PayloadTooLarge extends Data.TaggedError("PayloadTooLarge")<{
+  readonly message: string;
+}> {}
+
 /** 422: the CSRF token was missing or stale. The client refreshes it and retries once. */
 export class InvalidAuthenticityToken extends Data.TaggedError("InvalidAuthenticityToken")<{
   readonly message: string;
@@ -128,6 +133,7 @@ export type ApiError =
   | DocConflict
   | HuddleRoomFull
   | StageAudienceFull
+  | PayloadTooLarge
   | StickerLimitReached
   | InvalidAuthenticityToken
   | Validation
@@ -184,6 +190,7 @@ const messageOnly = struct({
     "Conflict",
     "HuddleRoomFull",
     "StageAudienceFull",
+    "PayloadTooLarge",
     "InvalidAuthenticityToken",
     "Unavailable",
     "FizzyNotConnected",
@@ -244,6 +251,7 @@ export const toApiError = (error: WireApiError): ApiError =>
       DocConflict: (wire) => new DocConflict(wire),
       HuddleRoomFull: (wire) => new HuddleRoomFull(wire),
       StageAudienceFull: (wire) => new StageAudienceFull(wire),
+      PayloadTooLarge: (wire) => new PayloadTooLarge(wire),
       StickerLimitReached: (wire) => new StickerLimitReached(wire),
       InvalidAuthenticityToken: (wire) => new InvalidAuthenticityToken(wire),
       Validation: (wire) => new Validation(wire),

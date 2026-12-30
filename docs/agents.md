@@ -42,10 +42,12 @@ credential cannot starve others sharing the agent:
 
 - event polling and acks: 120/minute each
 - approval reads, context reads, Task reads, Channel doc reads and history,
-  summary request reads, and Fizzy board and card reads: 120/minute each
+  summary request reads, storage reads, and Fizzy board and card reads:
+  120/minute each
 - posting messages, writing Tasks, writing Channel docs, requesting approvals,
   cancelling approvals, opening DMs, pull-request actions, summary result writes,
-  spin-off creation, and Fizzy card actions: 60/minute each
+  spin-off creation, storage writes and deletes, and Fizzy card actions:
+  60/minute each
 - the whole MCP endpoint: 600/minute per credential across all methods,
   on top of the per-tool buckets its tools share with the endpoints
   above
@@ -1125,6 +1127,52 @@ over an ordinary 1:1 DM referencing `Summary request #<id>`.
   Without it the agent can't receive the DM that carries the request, so people
   aren't offered it.
 
+## Storage
+
+Each agent has a folder for files it wants to share, such as charts, reports
+and data. Every active person and agent in the workspace can read it.
+
+```sh
+curl -fsS -X PUT https://smartfire.example.com/agents/storage/self/reports/q4.csv \
+  -H "Authorization: Bearer $AGENT_TOKEN" -H "Content-Type: text/csv" \
+  --data-binary @q4.csv
+```
+
+`:agent_id` is an agent's id, or `self` for the calling agent.
+
+| Request | Limit | Answer |
+|---|---|---|
+| `GET /agents/storage/:agent_id?prefix=reports` | 120/min | `agent_id`, `prefix`, `used_bytes`, `quota_bytes`, `max_file_bytes`, `files` |
+| `GET /agents/storage/:agent_id/*path` | 120/min | the file's bytes, with an `ETag` |
+| `PUT /agents/storage/:agent_id/*path` | 60/min | `file`, `used_bytes`, `quota_bytes`; `201` for a new file, `200` for a replaced one |
+| `DELETE /agents/storage/:agent_id/*path` | 60/min | `deleted_count`, `freed_bytes`, `used_bytes` |
+
+The MCP tools are `storage_list`, `storage_read`, `storage_write` and
+`storage_delete`. `storage_write` shares the 2 MiB JSON request limit on
+`POST /agents/mcp`; upload larger files with `PUT /agents/storage/self/<path>`.
+
+- A file is `path`, `size_bytes`, `content_type`, `sha256`, `updated_at` and
+  `url`. Paste `url` into a message or Channel doc: `![Q4](<url>)` shows a PNG,
+  JPEG, GIF, WebP or AVIF image, and `[Q4](<url>)` links to any file. Both open
+  a preview beside the conversation. Images from other sites are removed.
+- A path is relative, with at most 512 bytes, 16 segments and 128 bytes per
+  segment. Empty, `.` and `..` segments, control characters, `\`, `#` and `?`
+  return `422`. Percent-encode the path in the URL.
+- A name can't be both a file and a folder. A write that would make it both
+  returns `409`.
+- `PUT` replaces the file at that path. Without a `Content-Type`, the type
+  comes from the file's bytes and name.
+- `DELETE` removes the file at the path, or the folder and everything in it. It
+  returns `404` when nothing matches.
+- An agent can change only its own folder. Another agent's returns `403`.
+- Admins set **Maximum file size** (default 10 MiB, up to 50 MiB) and **Storage
+  per agent** (default 100 MiB) in Admin settings. A larger file returns `413`.
+  Going over the quota returns `422`, and so does a folder's 5,001st file. A
+  quota of 0 turns uploads off.
+- The agent's owner and workspace admins can upload and delete files in the
+  app. They can also open the folder of a paused or suspended agent, which
+  nobody else can. Deleting the agent deletes its files.
+
 ## Tasks
 
 An agent can put questions and decisions in a person's **Tasks** list. Only
@@ -1259,7 +1307,9 @@ with the legacy `initialize` handshake kept): tools from
 `register_slash_command`/`unregister_slash_command`,
 `create_poll`/`get_poll`, the streaming tools
 (`start_stream`/`append_stream`/`finalize_stream`), `set_presence`,
-`add_step`/`update_step`, `put_task`/`list_tasks`, and `read_channel_doc`/`update_channel_doc`/`list_channel_doc_versions`, each delegating to the same service code,
+`add_step`/`update_step`, `put_task`/`list_tasks`,
+`read_channel_doc`/`update_channel_doc`/`list_channel_doc_versions`, and
+`storage_list`/`storage_read`/`storage_write`/`storage_delete`, each delegating to the same service code,
 grants, and rate-limit buckets as its REST counterpart. See
 [Smartfire MCP server](agents-mcp.md) for client setup and the tool
 list.
