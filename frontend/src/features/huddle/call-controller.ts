@@ -1386,7 +1386,11 @@ export class CallController {
   async #unexpectedDisconnect(transport: CallTransport, reason: DisconnectReason): Promise<void> {
     const roomId = this.#state.roomId;
 
-    if (reason === "lost" && roomId !== null) {
+    if (
+      reason === "lost" &&
+      roomId !== null &&
+      (this.#recoveryDeadline !== null || livePhase(this.#state.phase))
+    ) {
       // A failed Room.connect can emit Disconnected before rejecting. The
       // attempt already belongs to the loop, so don't restart its deadline.
       if (this.#recoveryDeadline !== null) {

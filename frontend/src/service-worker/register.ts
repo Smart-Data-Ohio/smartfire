@@ -4,7 +4,7 @@ import type { Boot } from "../store/model.ts";
 import { store } from "../store/store.ts";
 import { noteUpdateAvailable, watchAutoUpdate } from "./auto-update.ts";
 import { announcesNewerBuild, CALL_ACTIVE, PAGE_BUILD, requestsPageBuild } from "./messages.ts";
-import { newerBuildEntry, watchAppUpdateErrors } from "./update-required.ts";
+import { type BuildProbeResult, probeBuildEntry, watchAppUpdateErrors } from "./update-required.ts";
 
 /** The browser is asked for a newer worker at most this often, unless the server changed. */
 const WORKER_CHECK_SPACING_MS = 60_000;
@@ -37,7 +37,7 @@ let registration: WorkerRegistration | null = null;
 
 let checkedAt = Number.NEGATIVE_INFINITY;
 
-let confirming: Promise<void> | null = null;
+let confirming: Promise<BuildProbeResult> | null = null;
 
 let noticedAt = Number.NEGATIVE_INFINITY;
 
@@ -60,15 +60,18 @@ export function checkForWorkerUpdate(force = false): void {
   });
 }
 
-async function noteNewerBuild(note: NoteUpdate): Promise<void> {
+async function noteNewerBuild(note: NoteUpdate): Promise<BuildProbeResult> {
   try {
-    const entry = await newerBuildEntry();
+    const result = await probeBuildEntry();
 
-    if (entry !== null) {
-      note(entry);
+    if (result.status === "newer") {
+      note(result.entry);
     }
+
+    return result;
   } catch {
     // A page whose own entry can't be read has nothing to compare the server's with.
+    return { status: "failed" };
   }
 }
 
@@ -77,10 +80,12 @@ async function noteNewerBuild(note: NoteUpdate): Promise<void> {
  * sign of a deploy comes here first: a worker or a revision can say the server differs from the
  * page, and only the page it serves says which of the two is newer.
  */
-function confirmNewerBuild(note: NoteUpdate): void {
+function confirmNewerBuild(note: NoteUpdate): Promise<BuildProbeResult> {
   confirming ??= noteNewerBuild(note).finally(() => {
     confirming = null;
   });
+
+  return confirming;
 }
 
 const revisionOf = (boot: Boot | null): string | null =>
@@ -94,7 +99,9 @@ const revisionOf = (boot: Boot | null): string | null =>
  */
 export function watchWorkerUpdates(note: NoteUpdate = noteUpdateAvailable): () => void {
   let booted = revisionOf(store.getState().boot);
-  const probed = new Set<string>();
+  // `"settled"` once a server response confirmed or ruled out an update; otherwise last attempt ms
+  // so a transient 503 during a rolling deploy retries after the spacing window.
+  const probed = new Map<string, "settled" | number>();
 
   const shown = (): void => {
     if (document.visibilityState === "visible") {
@@ -110,18 +117,32 @@ export function watchWorkerUpdates(note: NoteUpdate = noteUpdateAvailable): () =
     }
   };
 
-  const serverChanged = (): void => {
+  const serverChanged = (): Promise<BuildProbeResult> => {
     checkForWorkerUpdate(true);
-    confirmNewerBuild(note);
+
+    return confirmNewerBuild(note);
   };
 
   const stopRevision = onServerRevision((revision) => {
     booted ??= revision;
 
-    if (revision !== booted && !probed.has(revision)) {
-      probed.add(revision);
-      serverChanged();
+    if (revision === booted) {
+      return;
     }
+
+    const prior = probed.get(revision);
+    const now = Date.now();
+
+    if (prior === "settled" || (prior !== undefined && now - prior < WORKER_CHECK_SPACING_MS)) {
+      return;
+    }
+
+    probed.set(revision, now);
+    void serverChanged().then((result) => {
+      if (result.status !== "failed") {
+        probed.set(revision, "settled");
+      }
+    });
   });
 
   const stopStore = store.subscribe((state, previous) => {
@@ -132,7 +153,7 @@ export function watchWorkerUpdates(note: NoteUpdate = noteUpdateAvailable): () =
     }
 
     if (state.connection === "offline") {
-      serverChanged();
+      void serverChanged();
     } else if (state.connection === "online" && previous.connection !== "connecting") {
       checkForWorkerUpdate();
     }
@@ -189,7 +210,7 @@ export function watchPageReports(
     } else if (announcesNewerBuild(event) && Date.now() - noticedAt >= WORKER_CHECK_SPACING_MS) {
       // A worker forgets its pages each time the browser restarts it, and says this again.
       noticedAt = Date.now();
-      confirmNewerBuild(note);
+      void confirmNewerBuild(note);
     }
   };
 

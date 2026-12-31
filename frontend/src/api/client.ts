@@ -164,7 +164,7 @@ export class ApiClient extends Context.Service<
         );
 
         // Every answer names the build that gave it: a tab left open hears of a deploy this way.
-        noteServerRevision(response.headers["x-rev"]);
+        noteServerRevision(response.headers["x-rev"] ?? response.headers["x-version"]);
 
         if (response.status >= 200 && response.status < 300) {
           const body = yield* readSuccess(response, decode);

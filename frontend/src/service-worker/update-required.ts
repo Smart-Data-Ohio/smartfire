@@ -53,25 +53,30 @@ function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+/** Result of checking which build the server currently serves for `/app/`. */
+export type BuildProbeResult =
+  | { readonly status: "newer"; readonly entry: string }
+  | { readonly status: "same" }
+  | { readonly status: "failed" };
+
 /**
- * The entry of the build the server hands out now, when it differs from the one this tab runs;
- * else `null`. Being offline, a failed or slow request (past `timeoutMs`, body included), or a
- * page without an entry module all count as no newer build.
+ * Checks which build the server hands out now compared to this tab's entry script. Distinguishes
+ * a confirmed match (`"same"`) from an offline, slow, error, or entry-less response (`"failed"`).
  */
-export async function newerBuildEntry(
+export async function probeBuildEntry(
   network: typeof fetch = (...args) => fetch(...args),
   doc: Document = document,
   timeoutMs: number = UPDATE_PROBE_TIMEOUT_MS,
-): Promise<string | null> {
+): Promise<BuildProbeResult> {
   const current = entryScript(doc, doc.baseURI);
 
   if (current === null) {
-    return null;
+    return { status: "failed" };
   }
 
   const controller = new AbortController();
 
-  const probe = async (): Promise<string | null> => {
+  const probe = async (): Promise<BuildProbeResult> => {
     const page = new URL("/app/", doc.baseURI).href;
 
     const response = await network(page, {
@@ -82,7 +87,7 @@ export async function newerBuildEntry(
     });
 
     if (!response.ok) {
-      return null;
+      return { status: "failed" };
     }
 
     const served = entryScript(
@@ -90,19 +95,38 @@ export async function newerBuildEntry(
       response.url || page,
     );
 
-    return served === current ? null : served;
+    if (served === null) {
+      return { status: "failed" };
+    }
+
+    return served === current ? { status: "same" } : { status: "newer", entry: served };
   };
 
   try {
     return await within(
-      probe().catch(() => null),
+      probe().catch((): BuildProbeResult => ({ status: "failed" })),
       timeoutMs,
-      null,
+      { status: "failed" },
     );
   } finally {
     // A probe that is still waiting, on headers or on the body, stops here.
     controller.abort();
   }
+}
+
+/**
+ * The entry of the build the server hands out now, when it differs from the one this tab runs;
+ * else `null`. Being offline, a failed or slow request (past `timeoutMs`, body included), or a
+ * page without an entry module all count as no newer build.
+ */
+export async function newerBuildEntry(
+  network: typeof fetch = (...args) => fetch(...args),
+  doc: Document = document,
+  timeoutMs: number = UPDATE_PROBE_TIMEOUT_MS,
+): Promise<string | null> {
+  const result = await probeBuildEntry(network, doc, timeoutMs);
+
+  return result.status === "newer" ? result.entry : null;
 }
 
 /** Whether the server now hands out a different build than this tab runs. */

@@ -44,6 +44,14 @@ class GatewayError extends Error {
   }
 }
 
+function isWireCloseCode(code) {
+  return (
+    Number.isInteger(code) &&
+    ((code >= 1000 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006) ||
+      (code >= 3000 && code <= 4999))
+  );
+}
+
 function parseFixedBase(value, name) {
   let url;
   try {
@@ -773,9 +781,8 @@ export function createGateway(options) {
         };
         upstream.on("message", bufferMessage);
         upstream.once("close", (code, reason) => {
-          // ws validates wire codes. Its synthetic no-status and abnormal
-          // closure codes cannot be sent in a close frame.
-          if (code !== 1005 && code !== 1006) closeCode = code;
+          // ws validates wire codes. Reserved and synthetic status codes cannot be sent in a close frame.
+          if (isWireCloseCode(code)) closeCode = code;
           closeReason = reason;
           if (buffered.length === 0) firstReject(new GatewayError("upstream_closed"));
         });

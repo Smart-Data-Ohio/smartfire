@@ -352,6 +352,43 @@ describe("a server that names another build than the page booted from", () => {
 
     stop();
   });
+
+  it("retries a revision probe after a transient failure once the spacing window passes", async () => {
+    const f = await page();
+    const note = vi.fn<(target: string) => void>();
+
+    const probe = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("", { status: 503 }))
+      .mockImplementationOnce(serves(B));
+
+    runs(A);
+    vi.stubGlobal("fetch", probe);
+    const stop = f.watchWorkerUpdates(note);
+
+    f.noteServerRevision("rev-1");
+    f.noteServerRevision("rev-2");
+    await probed();
+
+    expect(note).not.toHaveBeenCalled();
+
+    // Still inside the 60s retry spacing window: coalesced, no spam.
+    vi.advanceTimersByTime(30_000);
+    f.noteServerRevision("rev-2");
+    await probed();
+
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    // Past the spacing window: retries and confirms the newer build.
+    vi.advanceTimersByTime(30_000);
+    f.noteServerRevision("rev-2");
+    await probed();
+
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(note).toHaveBeenCalledExactlyOnceWith(B);
+
+    stop();
+  });
 });
 
 describe("what the page tells its worker", () => {
