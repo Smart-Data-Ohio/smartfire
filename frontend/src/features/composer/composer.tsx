@@ -1842,6 +1842,8 @@ function ComposerForm({
               ref={textareaRef}
               wrapperClassName="composer-input-field"
               className="composer-input"
+              // The draft is in session storage as typed: an automatic reload keeps it.
+              data-keeps-draft=""
               value={text}
               mentions={mentions}
               readOnly={groupConfirmation.checking}

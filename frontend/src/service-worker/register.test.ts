@@ -5,6 +5,7 @@ const NOW = Date.UTC(2026, 11, 30, 12);
 
 /** The entries a build's page names, as the document resolves them. */
 const A = `${location.origin}/app/assets/index-aaaaaaaa.js`;
+
 const B = `${location.origin}/app/assets/index-bbbbbbbb.js`;
 
 const BOOT: Boot = {
@@ -441,6 +442,31 @@ describe("a worker that says a newer build is live", () => {
     await probed();
 
     expect(note).not.toHaveBeenCalled();
+
+    stop();
+  });
+
+  it("has the server asked about it at most once a minute, however often it says so", async () => {
+    const f = await page();
+    const link = new Link();
+    const server = serves(A);
+
+    runs(A);
+    vi.stubGlobal("fetch", server);
+    const stop = f.watchPageReports(link, vi.fn<(target: string) => void>());
+
+    link.tell(notice);
+    await probed();
+    link.tell(notice);
+    await probed();
+
+    expect(server).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(60_000);
+    link.tell(notice);
+    await probed();
+
+    expect(server).toHaveBeenCalledTimes(2);
 
     stop();
   });

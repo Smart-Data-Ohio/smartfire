@@ -1,4 +1,5 @@
 import { Clock, Context, Effect, Layer, Ref, Stream } from "effect";
+import { noteLastInput, takeStashedActivity } from "../lib/auto-reload-activity.ts";
 import { Lifecycle } from "./lifecycle.ts";
 import { SyncLink, type SyncSender } from "./link.ts";
 import { keyedSerial } from "./serial.ts";
@@ -280,6 +281,8 @@ export class Presence extends Context.Service<
         const wasActive = isRecentlyActive();
 
         lastInputAt = clock.currentTimeMillisUnsafe();
+        // An automatic reload carries this over to the page it loads.
+        noteLastInput(lastInputAt);
 
         if (!wasActive) {
           for (const listener of Array.from(activeListeners)) {
@@ -389,6 +392,12 @@ export class Presence extends Context.Service<
 
       const helloActive = Effect.gen(function* () {
         const firstHello = !(yield* Ref.getAndSet(greeted, true));
+
+        // A page the app reloaded by itself wasn't opened by anyone. It carries on from when its
+        // person last used the page before it, so a desktop left idle stays idle and the server
+        // keeps sending its phone notifications.
+        const carried = firstHello ? takeStashedActivity(clock.currentTimeMillisUnsafe()) : null;
+
         let result = lifecycle.isVisibleNow();
 
         // The new connection has no rooms present until this greeting or later input says so.
@@ -397,7 +406,12 @@ export class Presence extends Context.Service<
         // for the next heartbeat, which would otherwise restart the server's idle clock.
         inputBuffered = false;
 
-        if (result && firstHello) {
+        if (carried !== null) {
+          lastInputAt = carried.lastInputAt;
+          noteLastInput(lastInputAt);
+        }
+
+        if (result && firstHello && carried === null) {
           // Opening the app is using it.
           recordInput();
         } else if (result) {

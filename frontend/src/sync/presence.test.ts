@@ -1509,21 +1509,23 @@ describe("hello activity", () => {
       noteLastInput(null);
     });
 
-    it.effect("keeps a tab that sat idle before the reload idle, so its phone still gets pushes", () =>
-      withVisibility(() =>
-        Effect.gen(function* () {
-          const presence = yield* Presence;
-          const now = yield* Clock.currentTimeMillis;
+    it.effect(
+      "keeps a tab that sat idle before the reload idle, so its phone still gets pushes",
+      () =>
+        withVisibility(() =>
+          Effect.gen(function* () {
+            const presence = yield* Presence;
+            const now = yield* Clock.currentTimeMillis;
 
-          // The page before the reload: last used over ten minutes ago, reloaded just now.
-          noteLastInput(now - IDLE_AFTER_MS - 1);
-          stashActivity(now);
+            // The page before the reload: last used over ten minutes ago, reloaded just now.
+            noteLastInput(now - IDLE_AFTER_MS - 1);
+            stashActivity(now);
 
-          expect(yield* presence.helloActive).toEqual({ active: false });
-          expect(presence.isRecentlyActive()).toBe(false);
-          expect(takeStashedActivity(now)).toBeNull();
-        }),
-      ),
+            expect(yield* presence.helloActive).toEqual({ active: false });
+            expect(presence.isRecentlyActive()).toBe(false);
+            expect(takeStashedActivity(now)).toBeNull();
+          }),
+        ),
     );
 
     it.effect("keeps a tab nobody had used idle", () =>

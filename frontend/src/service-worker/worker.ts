@@ -1,5 +1,11 @@
 /// <reference lib="webworker" />
-import { callActiveMessage, pageBuildMessage, REQUEST_PAGE_BUILD } from "./messages.ts";
+import {
+  callActiveMessage,
+  pageBuildMessage,
+  PUSH_SUBSCRIPTION_CHANGED,
+  REQUEST_PAGE_BUILD,
+  UPDATE_AVAILABLE,
+} from "./messages.ts";
 import {
   notificationPath,
   preferredClient,
@@ -23,6 +29,9 @@ const cache = new WorkerCache(
   fetch,
   coordinator,
 );
+
+/** The entry of this worker's build, as a page running it reports its own. */
+const currentPage = new URL(self.smartfireBuild.page, self.location.origin).href;
 
 const pageBuilds = new Map<string, string>();
 
@@ -112,6 +121,15 @@ self.addEventListener("message", (event) => {
 
   if (page === null) {
     return;
+  }
+
+  // A window on another build is usually a tab left open across a deploy.
+  if (page !== currentPage) {
+    source.postMessage({
+      kind: UPDATE_AVAILABLE,
+      version: self.smartfireBuild.version,
+      page: currentPage,
+    });
   }
 
   event.waitUntil(
@@ -229,6 +247,59 @@ self.addEventListener("push", (event) => {
       ]);
     })(),
   );
+});
+
+/** The subscription the browser dropped: where it pointed, and the server key it was made for. */
+interface DroppedSubscription {
+  readonly endpoint: string | null;
+  readonly key: ArrayBuffer | null;
+}
+
+/** Browsers differ on whether `pushsubscriptionchange` carries the subscriptions at all. */
+function droppedSubscription(event: Event): DroppedSubscription {
+  const old = "oldSubscription" in event ? event.oldSubscription : null;
+
+  if (!(old instanceof Object)) {
+    return { endpoint: null, key: null };
+  }
+
+  const options = "options" in old ? old.options : null;
+
+  return {
+    endpoint: "endpoint" in old ? textOf(old.endpoint) : null,
+    key:
+      options instanceof Object &&
+      "applicationServerKey" in options &&
+      options.applicationServerKey instanceof ArrayBuffer
+        ? options.applicationServerKey
+        : null,
+  };
+}
+
+/**
+ * The browser replaced or dropped the push subscription. When it left none, subscribing again
+ * with the same server key keeps pushes arriving. The server still holds the old endpoint, and
+ * only a signed-in page can save the new one, so every open page is told to.
+ */
+async function repairPushSubscription(event: Event): Promise<void> {
+  const dropped = droppedSubscription(event);
+  const replaced = "newSubscription" in event && event.newSubscription instanceof Object;
+
+  if (!replaced && dropped.key !== null) {
+    await self.registration.pushManager
+      .subscribe({ userVisibleOnly: true, applicationServerKey: dropped.key })
+      .catch(() => null);
+  }
+
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+
+  for (const client of windows) {
+    client.postMessage({ type: PUSH_SUBSCRIPTION_CHANGED, oldEndpoint: dropped.endpoint });
+  }
+}
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(repairPushSubscription(event));
 });
 
 async function updateBadgeCount(options: NotificationOptions) {

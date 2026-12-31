@@ -16,6 +16,7 @@ import type { RoomDocAuthor } from "../../gen/RoomDocAuthor.ts";
 import type { RoomDocUpdated } from "../../gen/RoomDocUpdated.ts";
 import type { RoomDocVersion } from "../../gen/RoomDocVersion.ts";
 import { formatFull } from "../../lib/time.ts";
+import { acquireAutoReloadBlocker } from "../../service-worker/auto-update.ts";
 import { actions } from "../../sync/runtime.ts";
 import { Button } from "../../ui/button.tsx";
 import { IconButton } from "../../ui/icon-button.tsx";
@@ -371,6 +372,10 @@ export function DocPane({ roomId }: { readonly roomId: number }) {
   const modeKind = mode.kind;
   const editDirty = mode.kind === "edit" && mode.draft !== mode.initialBody;
   const editSaving = mode.kind === "edit" && mode.saving;
+  const editUnsaved = editDirty || editSaving;
+
+  // A reload would drop the draft: it lives only in this pane.
+  useEffect(() => (editUnsaved ? acquireAutoReloadBlocker() : undefined), [editUnsaved]);
 
   useEffect(() => {
     if (modeKind === "view" || registerEscape === undefined) {

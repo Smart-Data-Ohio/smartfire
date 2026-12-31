@@ -338,8 +338,12 @@ describe("ApiClient", () => {
 
     const { layer } = harness((_seen, index) =>
       index === 0
-        ? { ...json(200, meFixture), rev: "abc123" }
-        : { ...errorReply(404, new NotFound({ message: "No such room" })), rev: "def456" },
+        ? { status: 200, body: JSON.stringify(meFixture), rev: "abc123" }
+        : {
+            status: 404,
+            body: JSON.stringify({ error: new NotFound({ message: "No such room" }) }),
+            rev: "def456",
+          },
     );
 
     return Effect.gen(function* () {

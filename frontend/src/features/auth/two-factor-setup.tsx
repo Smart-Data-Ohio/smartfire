@@ -3,6 +3,7 @@ import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 
 import { clearAppBadge } from "../../lib/app-badge.ts";
 import { useKeyboardInset } from "../../lib/keyboard-inset.ts";
 import { isSpaPath, spaUrlFor } from "../../lib/screens.ts";
+import { acquireAutoReloadBlocker } from "../../service-worker/auto-update.ts";
 import { type SetupAnswer, type SetupState, twoFactorSetup } from "../../sync/two-factor-setup.ts";
 import { Button } from "../../ui/button.tsx";
 import { Dialog } from "../../ui/dialog.tsx";
@@ -465,9 +466,15 @@ function CodesStep({ titleId, codes, signedOut, onDone }: CodesStepProps) {
       if (!saved.current) event.preventDefault();
     };
 
+    // The app's own reload onto a newer build would lose the codes just the same.
+    const release = acquireAutoReloadBlocker();
+
     window.addEventListener("beforeunload", warn);
 
-    return () => window.removeEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      release();
+    };
   }, []);
 
   const done = () => {

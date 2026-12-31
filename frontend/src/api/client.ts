@@ -6,6 +6,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { clearAppBadge } from "../lib/app-badge.ts";
 import { gatedFetch } from "../lib/network-gate.ts";
+import { noteServerRevision } from "../lib/server-revision.ts";
 import {
   type ApiFailure,
   type DecodeError,
@@ -161,6 +162,9 @@ export class ApiClient extends Context.Service<
             (reason) => Effect.fail(new ServerError({ status: 0, message: reason.message })),
           ),
         );
+
+        // Every answer names the build that gave it: a tab left open hears of a deploy this way.
+        noteServerRevision(response.headers["x-rev"]);
 
         if (response.status >= 200 && response.status < 300) {
           const body = yield* readSuccess(response, decode);

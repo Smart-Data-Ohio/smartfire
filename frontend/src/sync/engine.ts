@@ -28,6 +28,7 @@ import type { ClientFrame } from "../gen/ClientFrame.ts";
 import type { RoomDetail } from "../gen/RoomDetail.ts";
 import type { SyncEvent } from "../gen/SyncEvent.ts";
 import { browserDeviceClass } from "../lib/device-class.ts";
+import { noteServerRevision } from "../lib/server-revision.ts";
 import { ignoresStale } from "../store/ignores.ts";
 import { beginRoomRequest } from "../store/join-state.ts";
 import { captureThreadRead } from "../store/membership-changes.ts";
@@ -660,7 +661,11 @@ export class Engine extends Context.Service<
             const signedIn = yield* boot().pipe(
               Effect.timeout(RESYNC_READ_TIMEOUT),
               Effect.tap((data) =>
-                Effect.sync(() => mutations.setWorkspaceStyles(data.customStyles)),
+                Effect.sync(() => {
+                  mutations.setWorkspaceStyles(data.customStyles);
+                  // A server that names no revision is known by its version.
+                  noteServerRevision(data.revision ?? data.version);
+                }),
               ),
               Effect.map((data) => data.user.id),
               Effect.catch((error) =>

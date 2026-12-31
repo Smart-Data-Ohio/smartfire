@@ -7,6 +7,7 @@ import type { DeviceClass } from "../gen/DeviceClass.ts";
 import type { PushPublicKey } from "../gen/PushPublicKey.ts";
 import type { PushSubscriptionList } from "../gen/PushSubscriptionList.ts";
 import { browserDeviceClass } from "../lib/device-class.ts";
+import { pushSubscriptionChange } from "../service-worker/messages.ts";
 import { store } from "../store/store.ts";
 import { ActionError } from "./run.ts";
 import { settings } from "./settings.ts";
@@ -638,23 +639,29 @@ async function forgetEndpoint(
  * that signed out here when that same account signs back in. Every read and save names the
  * account this tab shows, so a tab left showing one after someone else signed in changes nothing.
  * Runs under the enrollment lock, and not at all once this page signed out while it waited.
+ * `replacedEndpoint` is the subscription the browser just swapped for the current one: the new
+ * one is saved in place of that row, when the server lists it for this account.
  * Resolves false when it couldn't finish.
  */
 export async function tryRefreshPushSubscription(
   browser = pushBrowser(),
   api: PushEnrollmentApi = settings,
+  replacedEndpoint: string | null = null,
 ): Promise<boolean> {
   const epoch = signOutEpoch;
 
   return withPushLock(() =>
     // Signed out here while this waited: the account it would save for has left.
-    signOutEpoch === epoch ? refreshPushSubscription(browser, api) : Promise.resolve(true),
+    signOutEpoch === epoch
+      ? refreshPushSubscription(browser, api, replacedEndpoint)
+      : Promise.resolve(true),
   );
 }
 
 async function refreshPushSubscription(
   browser: PushBrowser | null,
   api: PushEnrollmentApi,
+  replacedEndpoint: string | null,
 ): Promise<boolean> {
   const me = store.getState().me;
 
@@ -709,6 +716,19 @@ async function refreshPushSubscription(
     const saved = list.pushSubscriptions.find((row) => row.endpoint === subscription.endpoint);
 
     if (saved === undefined) {
+      const replaced =
+        replacedEndpoint === null
+          ? undefined
+          : list.pushSubscriptions.find((row) => row.endpoint === replacedEndpoint);
+
+      if (replaced !== undefined) {
+        // The browser swapped this account's subscription for a new one, which takes its row.
+        await replaceSaved(subscription, browser.deviceClass, api, replaced.id, userId);
+        clearRecord(SIGNED_OUT_KEY);
+
+        return true;
+      }
+
       if (signedOut?.userId === userId && signedOut.endpoint === subscription.endpoint) {
         // The same person signed back in on this browser: its subscription is theirs again.
         const restored = await restoreSignedOut(subscription, browser.deviceClass, api, userId);
@@ -761,48 +781,135 @@ export type VisibilitySource = Pick<
   "visibilityState" | "addEventListener" | "removeEventListener"
 >;
 
+type Listening = Pick<EventTarget, "addEventListener" | "removeEventListener">;
+
+/** The moments, besides the page being shown, at which a push subscription may need repair. */
+export interface PushRefreshSources {
+  /** The window: `online` when the browser regains its network. */
+  readonly view: Listening;
+  /** `navigator.serviceWorker`: `controllerchange`, and what the worker says. */
+  readonly worker: Listening | null;
+  /** Calls `listener` each time sync comes back from a dropped connection. */
+  readonly onReconnect: (listener: () => void) => () => void;
+}
+
+/** Calls `listener` when sync comes back from a dropped connection, not when it first connects. */
+export function onSyncReconnect(listener: () => void): () => void {
+  return store.subscribe((state, previous) => {
+    if (
+      state.connection === "online" &&
+      (previous.connection === "reconnecting" || previous.connection === "offline")
+    ) {
+      listener();
+    }
+  });
+}
+
+function browserPushSources(): PushRefreshSources {
+  return {
+    view: window,
+    worker: navigator.serviceWorker ?? null,
+    onReconnect: onSyncReconnect,
+  };
+}
+
 /**
- * Re-saves the push subscription now and whenever the page is shown again, at most once per
- * `PUSH_REFRESH_INTERVAL_MS` after one that finished, so an installed phone app that stays in
- * memory for days still repairs its subscription. A refresh that failed (offline) is tried again
- * the next time the page is shown. Returns a function that stops listening.
+ * Re-saves the push subscription now, and again at most once per `PUSH_REFRESH_INTERVAL_MS` after
+ * one that finished: when the page is shown again, the browser comes back online, a new worker
+ * takes over or sync reconnects, and every interval while the page stays visible. An installed
+ * phone app that stays in memory for days still repairs its subscription this way. When the worker
+ * says the browser changed the subscription, the new one is saved at once in place of the one it
+ * replaced. A refresh that failed (offline) is tried again at the next of these moments. Returns
+ * a function that stops listening.
  */
 export function keepPushSubscriptionFresh(
   page: VisibilitySource = document,
   now: () => number = Date.now,
-  refresh: () => Promise<boolean> = () => tryRefreshPushSubscription(),
+  refresh: (replacedEndpoint: string | null) => Promise<boolean> = (replacedEndpoint) =>
+    tryRefreshPushSubscription(pushBrowser(), settings, replacedEndpoint),
+  sources: PushRefreshSources = browserPushSources(),
 ): () => void {
   let refreshedAt: number | null = null;
   let inFlight = false;
+  // A subscription the browser changed and no refresh has saved yet, and the endpoint it replaced.
+  let changed = false;
+  let replaced: string | null = null;
+  let changedInFlight = false;
 
   const run = () => {
     inFlight = true;
-    void Promise.resolve()
+    changedInFlight = false;
+    void Promise.resolve(replaced)
       .then(refresh)
       .catch(() => false)
       .then((finished) => {
         inFlight = false;
 
         if (finished) refreshedAt = now();
+
+        if (changedInFlight) {
+          // The refresh may have read the subscription before the browser changed it.
+          run();
+        } else if (finished) {
+          changed = false;
+          replaced = null;
+        }
       });
   };
 
   run();
 
-  const shown = () => {
+  /** Refreshes unless one is under way or finished too recently; a change never waits. */
+  const due = () => {
     if (
-      page.visibilityState !== "visible" ||
       inFlight ||
-      (refreshedAt !== null && now() - refreshedAt < PUSH_REFRESH_INTERVAL_MS)
+      (!changed && refreshedAt !== null && now() - refreshedAt < PUSH_REFRESH_INTERVAL_MS)
     )
       return;
 
     run();
   };
 
-  page.addEventListener("visibilitychange", shown);
+  const shown = () => {
+    if (page.visibilityState === "visible") due();
+  };
 
-  return () => page.removeEventListener("visibilitychange", shown);
+  const tick = () => {
+    if (page.visibilityState === "visible" && !inFlight) run();
+  };
+
+  const heard = (event: Event) => {
+    const change = event instanceof MessageEvent ? pushSubscriptionChange(event) : null;
+
+    if (change === null) return;
+
+    changed = true;
+    // Until one is saved, the server's row is still under the first endpoint replaced.
+    replaced ??= change.replacedEndpoint;
+
+    if (inFlight) {
+      changedInFlight = true;
+    } else {
+      run();
+    }
+  };
+
+  const timer = setInterval(tick, PUSH_REFRESH_INTERVAL_MS);
+  const stopReconnect = sources.onReconnect(due);
+
+  page.addEventListener("visibilitychange", shown);
+  sources.view.addEventListener("online", due);
+  sources.worker?.addEventListener("controllerchange", due);
+  sources.worker?.addEventListener("message", heard);
+
+  return () => {
+    clearInterval(timer);
+    stopReconnect();
+    page.removeEventListener("visibilitychange", shown);
+    sources.view.removeEventListener("online", due);
+    sources.worker?.removeEventListener("controllerchange", due);
+    sources.worker?.removeEventListener("message", heard);
+  };
 }
 
 /** Said when the browser's session changed hands while enabling waited. */

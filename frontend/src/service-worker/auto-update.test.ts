@@ -7,7 +7,9 @@ import { mutations, store } from "../store/store.ts";
 import { AUTO_RELOAD_IDLE_MS, autoUpdater, UPDATE_BANNER_DELAY_MS } from "./auto-update.ts";
 
 const NOW = Date.UTC(2026, 11, 30, 12);
+
 const B = "https://smartfire.test/app/assets/index-bbbbbbbb.js";
+
 const C = "https://smartfire.test/app/assets/index-cccccccc.js";
 
 /** Longer than the wait between two looks at a pending update. */
@@ -28,11 +30,18 @@ const UNSENT: PendingMessage = {
   error: null,
 };
 
+/** Every tab a test opened: one left watching would answer the next test's events too. */
+const opened: (() => void)[] = [];
+
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
 });
 
 afterEach(() => {
+  for (const stop of opened.splice(0)) {
+    stop();
+  }
+
   vi.useRealTimers();
   vi.restoreAllMocks();
   sessionStorage.clear();
@@ -50,6 +59,8 @@ function tab(visibility: DocumentVisibilityState = "visible") {
   const announce = vi.fn<() => void>();
   const updater = autoUpdater(reload, announce);
   const stop = updater.watch();
+
+  opened.push(stop);
 
   return {
     updater,
@@ -100,23 +111,20 @@ describe("reloading a tab onto a newer build", () => {
     expect(AUTO_RELOAD_IDLE_MS).toBe(60_000);
   });
 
-  it.each(["pointerdown", "keydown", "input", "wheel"])(
-    "counts a %s as using the tab",
-    (type) => {
-      const f = tab();
+  it.each(["pointerdown", "keydown", "input", "wheel"])("counts a %s as using the tab", (type) => {
+    const f = tab();
 
-      f.updater.note(B);
-      vi.advanceTimersByTime(50_000);
-      document.body.dispatchEvent(new Event(type, { bubbles: true }));
-      vi.advanceTimersByTime(50_000);
+    f.updater.note(B);
+    vi.advanceTimersByTime(50_000);
+    document.body.dispatchEvent(new Event(type, { bubbles: true }));
+    vi.advanceTimersByTime(50_000);
 
-      expect(f.reload).not.toHaveBeenCalled();
+    expect(f.reload).not.toHaveBeenCalled();
 
-      vi.advanceTimersByTime(10_000 + A_WHILE);
+    vi.advanceTimersByTime(10_000 + A_WHILE);
 
-      expect(f.reload).toHaveBeenCalledOnce();
-    },
-  );
+    expect(f.reload).toHaveBeenCalledOnce();
+  });
 
   it("counts focusing the window as using the tab", () => {
     const f = tab();

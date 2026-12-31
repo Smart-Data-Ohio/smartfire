@@ -9,6 +9,11 @@ Retained auth pages register on load. The SPA boot names `/service-worker.js` an
 `registration.update()` on startup; development builds skip registration. Updating the script
 preserves the registration and existing push subscription.
 
+A browser fetches the worker script again only on navigations, and a tab left open makes none.
+The SPA asks for it (`checkForWorkerUpdate()`, at most once a minute) when the tab is shown, comes
+back online or out of the page cache, when sync reconnects, and every 15 minutes while the tab
+stays visible.
+
 The manifest at `/webmanifest.json` preserves its absent `id`, `start_url: "/"` and `scope: "/"`.
 `/app/manifest.webmanifest` redirects there. Shortcuts always open SPA destinations.
 Manifests use private, revalidating caching.
@@ -75,10 +80,42 @@ the panes with a Reload button (`reloadForUpdate()`). When the server names a
 different entry it says "Smartfire has been updated. Reload to get the latest
 version." Otherwise, including offline and failed checks, it says "Couldn't load
 part of Smartfire. Reload to try again." A later failure re-checks, so a deploy
-after an offline blip still gets the update wording. The page never reloads by
-itself, so drafts and open panes survive until the person chooses. Module-import guards and `vite:preloadError`
+after an offline blip still gets the update wording. A failed load never reloads
+the page by itself. Module-import guards and `vite:preloadError`
 detection keep a failed import from crashing the view. They do not catch unrelated
 component render errors or API failures.
+
+## Moving an open tab onto a new build
+
+A tab left open across a deploy keeps running the build it loaded. The SPA hears of a deploy in
+three ways: an API response or a boot read names another revision than the page booted from
+(`X-Rev`, or the version when the server sets no revision), the worker of another build says the
+page reported a different entry than its own (`smartfire:update-available`), or the server ends
+sync for good. None of these says which side is newer. The page fetches `/app/` with
+`cache: "no-store"` and goes on only when the server names a different entry module
+(`newerBuildEntry()`).
+
+The tab then reloads by itself (`frontend/src/service-worker/auto-update.ts`) once it is hidden,
+has gone a minute without input, or its person comes back to it. It waits while a reload would
+cost something:
+
+- the browser is offline, where a reload would show the offline page;
+- a call is open, a message is unsent or a dialog is open;
+- files wait in a composer's tray, a room doc edit is unsaved or new recovery codes aren't
+  saved yet (`acquireAutoReloadBlocker()`);
+- a field someone typed in still holds text, or audio or video is playing.
+
+The composer doesn't hold it off (`data-keeps-draft`): its draft is in session storage and
+survives the reload. Search fields don't either. An update that has waited two minutes opens the
+"Smartfire has been updated" strip, and the tab still reloads by itself once it can.
+
+Session storage remembers the last automatic reload. A tab doesn't reload twice within a minute,
+or again within ten minutes for the build it already reloaded for. It opens the strip instead,
+as it does when session storage is unavailable.
+
+The reload also leaves behind when the tab was last used. The next page's first presence `hello`
+reports that instead of counting the load as input, so a desktop left idle overnight stays idle
+and the server keeps sending its phone notifications.
 
 The SPA worker cleans only its own cache namespace. It leaves the classic
 `smartfire-static-v1` cache in place so classic assets remain available and
@@ -116,10 +153,16 @@ A notification click opens the payload's path at its SPA URL, through the same s
 the server's redirects, so older payloads with classic paths still work. A missing or
 cross-origin path opens `/app/`. The worker picks a window it controls (the app first, then
 the focused, then a visible one) and focuses it before anything else. A mounted app routes
-itself in place and answers the worker. If no answer comes within 500 ms, the worker navigates
+itself in place and answers the worker. If no answer comes within 3 seconds, the worker navigates
 the window. It opens a new window when it controls none, or when that window has closed or
 can't navigate. The standalone fallback does the same, except that it leaves the path to the
 server's redirects and always loads the page.
+
+Loading a page over a window in a call would end the call. The app tells the worker when a call
+starts and ends (`smartfire:call-active`), and says so again when the worker asks about a
+destination the app can't show in place. The worker opens that destination in a new window and
+leaves the call's window alone. Links to app pages inside the app, such as a permalink in a
+message, route in place for the same reason (`frontend/src/features/shell/classic-links.ts`).
 
 Settings → Push devices has a "This browser" row: notifications off (with an
 "Enable notifications" button), on, blocked by the browser, or unsupported. "On"
@@ -136,6 +179,15 @@ subscription, endpoint and busy state for that row. The flow refreshes the
 existing Devices list. Removing the last saved subscription with the current
 browser's endpoint also unsubscribes it locally; another saved key triple for
 that endpoint keeps the browser subscribed.
+
+`keepPushSubscriptionFresh()` saves this browser's subscription again at most once every ten
+minutes: when the page is shown, the browser comes back online, a new worker takes over or sync
+reconnects, and every ten minutes while the page stays visible. When the browser replaces or
+drops the subscription (`pushsubscriptionchange`), the SPA worker subscribes again with the same
+server key if the browser left none, and tells every open window. A window saves the new
+subscription in place of the row that held the old endpoint. With no window open nothing saves
+it: the row keeps the old endpoint, and the "This browser" row offers "Finish setting up" the
+next time the app is opened.
 
 `GET /api/v1/settings/push_subscriptions/key` returns the public key, and
 `POST /api/v1/settings/push_subscriptions` accepts endpoint, p256dhKey and authKey.

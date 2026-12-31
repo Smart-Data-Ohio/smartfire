@@ -13,6 +13,17 @@ export const NAVIGATE_NOTIFICATION = "smartfire:navigate-notification";
 /** A page tells the worker whether it holds a call, which loading a page over it would end. */
 export const CALL_ACTIVE = "smartfire:call-active";
 
+/** The worker tells a page that reported another build than its own that a newer one is live. */
+export const UPDATE_AVAILABLE = "smartfire:update-available";
+
+/** The worker tells open pages that the browser changed the push subscription. */
+export const PUSH_SUBSCRIPTION_CHANGED = "push-subscription-changed";
+
+/** The endpoint the browser's new push subscription replaced, when the browser named it. */
+export interface PushSubscriptionChange {
+  readonly replacedEndpoint: string | null;
+}
+
 /**
  * What the open app did with a notification click: opened it, refused a page load because it
  * holds a call, or left it to the worker.
@@ -126,4 +137,36 @@ export function callActiveMessage(event: Pick<MessageEvent<unknown>, "data">): b
   }
 
   return value.active === false ? false : null;
+}
+
+/**
+ * Whether the worker says a newer build is live. It can't tell newer from older, only different:
+ * the page checks what the server serves before it acts on this.
+ */
+export function announcesNewerBuild(event: Pick<MessageEvent<unknown>, "data">): boolean {
+  const value = event.data;
+
+  return value instanceof Object && "kind" in value && value.kind === UPDATE_AVAILABLE;
+}
+
+/** The worker's word that the push subscription changed; `null` for any other message. */
+export function pushSubscriptionChange(
+  event: Pick<MessageEvent<unknown>, "data">,
+): PushSubscriptionChange | null {
+  const value = event.data;
+
+  if (
+    !(value instanceof Object) ||
+    !("type" in value) ||
+    value.type !== PUSH_SUBSCRIPTION_CHANGED
+  ) {
+    return null;
+  }
+
+  const replaced = "oldEndpoint" in value ? value.oldEndpoint : null;
+
+  return {
+    replacedEndpoint:
+      !(replaced instanceof Object) && String(replaced) === replaced ? replaced : null,
+  };
 }

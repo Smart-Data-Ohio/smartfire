@@ -54,24 +54,24 @@ function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
 }
 
 /**
- * Whether the server now hands out a different build than this tab runs. Being offline, a
- * failed or slow request (past `timeoutMs`, body included), or a page without an entry module
- * all count as no newer build.
+ * The entry of the build the server hands out now, when it differs from the one this tab runs;
+ * else `null`. Being offline, a failed or slow request (past `timeoutMs`, body included), or a
+ * page without an entry module all count as no newer build.
  */
-export async function newerBuildAvailable(
+export async function newerBuildEntry(
   network: typeof fetch = (...args) => fetch(...args),
   doc: Document = document,
   timeoutMs: number = UPDATE_PROBE_TIMEOUT_MS,
-): Promise<boolean> {
+): Promise<string | null> {
   const current = entryScript(doc, doc.baseURI);
 
   if (current === null) {
-    return false;
+    return null;
   }
 
   const controller = new AbortController();
 
-  const probe = async (): Promise<boolean> => {
+  const probe = async (): Promise<string | null> => {
     const page = new URL("/app/", doc.baseURI).href;
 
     const response = await network(page, {
@@ -82,7 +82,7 @@ export async function newerBuildAvailable(
     });
 
     if (!response.ok) {
-      return false;
+      return null;
     }
 
     const served = entryScript(
@@ -90,19 +90,42 @@ export async function newerBuildAvailable(
       response.url || page,
     );
 
-    return served !== null && served !== current;
+    return served === current ? null : served;
   };
 
   try {
     return await within(
-      probe().catch(() => false),
+      probe().catch(() => null),
       timeoutMs,
-      false,
+      null,
     );
   } finally {
     // A probe that is still waiting, on headers or on the body, stops here.
     controller.abort();
   }
+}
+
+/** Whether the server now hands out a different build than this tab runs. */
+export async function newerBuildAvailable(
+  network: typeof fetch = (...args) => fetch(...args),
+  doc: Document = document,
+  timeoutMs: number = UPDATE_PROBE_TIMEOUT_MS,
+): Promise<boolean> {
+  return (await newerBuildEntry(network, doc, timeoutMs)) !== null;
+}
+
+/**
+ * Opens the strip saying Smartfire was updated: a newer build is confirmed, and this tab couldn't
+ * move onto it by itself.
+ */
+export function announceAppUpdate(): void {
+  if (required && kind === "updated") {
+    return;
+  }
+
+  required = true;
+  kind = "updated";
+  notify();
 }
 
 /**

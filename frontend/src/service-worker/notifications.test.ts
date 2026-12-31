@@ -763,7 +763,11 @@ describe("a window running an older build", () => {
 describe("a push subscription the browser changed", () => {
   const key = new Uint8Array([4, 1, 2, 3]).buffer;
   const dropped = { endpoint: "https://push.test/old", options: { applicationServerKey: key } };
-  const changed = (oldEndpoint: string | null) => ({ type: "push-subscription-changed", oldEndpoint });
+
+  const changed = (oldEndpoint: string | null) => ({
+    type: "push-subscription-changed",
+    oldEndpoint,
+  });
 
   it("subscribes again with the same key when the browser left none, and tells open windows", async () => {
     const f = await worker([{ url: `${origin}/app/r/99` }, { url: `${origin}/app/r/12` }]);
