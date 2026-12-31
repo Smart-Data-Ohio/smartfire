@@ -148,6 +148,61 @@ function fixture(permission: NotificationPermission = "default") {
 /** A subscription the browser made for some other server key. */
 const STALE_KEY = new Uint8Array(65).fill(4).buffer;
 
+type SavedRow = PushSubscriptionList["pushSubscriptions"][number];
+
+const row = (id: number, endpoint: string): SavedRow => ({
+  id,
+  endpoint,
+  browser: "Chrome",
+  version: "144",
+  platform: "Linux",
+});
+
+/** `f`'s subscription, as the browser holds it under another `endpoint`. */
+function subscriptionTo(f: ReturnType<typeof fixture>, endpoint: string): Subscription {
+  return {
+    ...f.subscription,
+    endpoint,
+    toJSON: () => ({ endpoint, keys: { p256dh: "p256", auth: "auth" } }),
+  };
+}
+
+/**
+ * Makes `f`'s API keep rows as the server does: a save under a new endpoint is a new row, which
+ * takes the place of the one it names, and naming a row that's gone saves nothing.
+ */
+function serving(f: ReturnType<typeof fixture>, initial: readonly SavedRow[]) {
+  let rows = [...initial];
+  let lastId = Math.max(0, ...rows.map((saved) => saved.id));
+  const list = (): PushSubscriptionList => ({ pushSubscriptions: [...rows] });
+
+  f.pushSubscriptions.mockImplementation(async () => list());
+
+  f.createPushSubscription.mockImplementation(async (body) => {
+    const replaced = body.replaceSubscriptionId;
+
+    if (replaced !== undefined && !rows.some((saved) => saved.id === replaced))
+      throw new ActionError("NotFound", "Not found");
+
+    const same = rows.find((saved) => saved.endpoint === body.endpoint);
+
+    if (same === undefined) lastId += 1;
+
+    rows = rows.filter((saved) => saved.id !== replaced && saved.endpoint !== body.endpoint);
+    rows.push(row(same?.id ?? lastId, body.endpoint));
+
+    return list();
+  });
+
+  return {
+    rows: () => rows,
+    /** Every device was removed from another one. */
+    clear: () => {
+      rows = [];
+    },
+  };
+}
+
 describe("explicit browser push enrollment", () => {
   beforeEach(() => mutations.setMe(meFixture));
   afterEach(() => {
@@ -1127,6 +1182,29 @@ describe("signing this browser out", () => {
     expect(localStorage.getItem(SIGNED_OUT)).toBeNull();
   });
 
+  it("forgets the rows this browser was saved under, once the server signed it out", async () => {
+    const f = fixture("granted");
+    const record = JSON.stringify({ id: 1, endpoint: ENDPOINT });
+    const keys = ["smartfire.push.enrolled.7", "smartfire.push.enrolled.8"];
+    const kept = () => keys.map((key) => localStorage.getItem(key));
+
+    const refusal: SignOutAnswer = {
+      kind: "error",
+      fieldErrors: { base: ["Too many requests. Try again later."] },
+    };
+
+    for (const key of keys) localStorage.setItem(key, record);
+
+    f.getSubscription.mockResolvedValue(f.subscription);
+    await expect(signOutWithPushCleanup(async () => refusal, f.browser)).rejects.toMatchObject({
+      tag: "Refused",
+    });
+    expect(kept()).toEqual([record, record]);
+
+    await signOutWithPushCleanup(async () => signedOut(true, 7), f.browser);
+    expect(kept()).toEqual([null, null]);
+  });
+
   it("counts an already ended session as signed out", async () => {
     const f = fixture("granted");
 
@@ -1597,6 +1675,307 @@ describe("signing this browser out", () => {
   });
 });
 
+describe("the row this browser was last saved under", () => {
+  const ME = meFixture.user.id;
+  const ENROLLED = `smartfire.push.enrolled.${ME}`;
+  const THEIRS = "smartfire.push.enrolled.999";
+  const CHANGED_ENDPOINT = "https://fcm.googleapis.com/fcm/send/changed";
+  const OTHER_DEVICE = "https://fcm.googleapis.com/fcm/send/another-device";
+
+  const enrolled = () => localStorage.getItem(ENROLLED);
+  const savedAs = (id: number, endpoint: string) => JSON.stringify({ id, endpoint });
+
+  const saveOf = (endpoint: string, replaceSubscriptionId: number): CreatePushSubscription => ({
+    endpoint,
+    p256dhKey: "p256",
+    authKey: "auth",
+    deviceClass: "mobile",
+    replaceSubscriptionId,
+    expectedUserId: ME,
+  });
+
+  beforeEach(() => mutations.setMe(meFixture));
+  afterEach(() => {
+    mutations.reset();
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  /** A browser whose subscription a refresh already saved as row 1. */
+  async function enrolledFixture() {
+    const f = fixture("granted");
+    const server = serving(f, [row(1, ENDPOINT)]);
+
+    f.getSubscription.mockResolvedValue(f.subscription);
+    await tryRefreshPushSubscription(f.browser, f.api);
+    f.createPushSubscription.mockClear();
+
+    return { ...f, server };
+  }
+
+  it("remembers the row enabling saved, and the one a refresh confirms", async () => {
+    const f = fixture("granted");
+    const server = serving(f, []);
+
+    await expect(enablePushNotifications(f.browser, f.api, ME)).resolves.toMatchObject({
+      kind: "enabled",
+    });
+    expect(enrolled()).toBe(savedAs(1, ENDPOINT));
+
+    localStorage.clear();
+    f.getSubscription.mockResolvedValue(f.subscription);
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(enrolled()).toBe(savedAs(1, ENDPOINT));
+    expect(server.rows()).toEqual([row(1, ENDPOINT)]);
+  });
+
+  it("remembers the row saved again for the person who signed out here and came back", async () => {
+    const f = fixture("granted");
+    const server = serving(f, []);
+    const signedOut = JSON.stringify({ userId: ME, endpoint: ENDPOINT });
+
+    localStorage.setItem("smartfire.push.signedOut", signedOut);
+    f.getSubscription.mockResolvedValue(f.subscription);
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(server.rows()).toEqual([row(1, ENDPOINT)]);
+    expect(enrolled()).toBe(savedAs(1, ENDPOINT));
+  });
+
+  it("saves a subscription the browser changed with no window open in place of the row it had", async () => {
+    const f = fixture("granted");
+    const server = serving(f, [row(1, ENDPOINT), row(2, OTHER_DEVICE)]);
+
+    f.getSubscription.mockResolvedValue(f.subscription);
+    await tryRefreshPushSubscription(f.browser, f.api);
+
+    // Overnight the browser swapped its subscription, and no page was open to hear of it.
+    f.getSubscription.mockResolvedValue(subscriptionTo(f, CHANGED_ENDPOINT));
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+
+    expect(f.createPushSubscription).toHaveBeenLastCalledWith(saveOf(CHANGED_ENDPOINT, 1));
+    expect(server.rows()).toEqual([row(2, OTHER_DEVICE), row(3, CHANGED_ENDPOINT)]);
+    expect(enrolled()).toBe(savedAs(3, CHANGED_ENDPOINT));
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.unsubscribe).not.toHaveBeenCalled();
+
+    // From then on a refresh renews the row it became.
+    await tryRefreshPushSubscription(f.browser, f.api);
+    expect(f.createPushSubscription).toHaveBeenLastCalledWith(saveOf(CHANGED_ENDPOINT, 3));
+    expect(server.rows()).toEqual([row(2, OTHER_DEVICE), row(3, CHANGED_ENDPOINT)]);
+  });
+
+  it("leaves a device removed from another one removed, and forgets its row", async () => {
+    const f = await enrolledFixture();
+
+    f.server.clear();
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(enrolled()).toBeNull();
+
+    // A subscription the browser changes later doesn't bring the device back either.
+    f.getSubscription.mockResolvedValue(subscriptionTo(f, CHANGED_ENDPOINT));
+    await expect(tryRefreshPushSubscription(f.browser, f.api, [ENDPOINT])).resolves.toBe(true);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.server.rows()).toEqual([]);
+  });
+
+  it("leaves it removed when the browser changed the subscription since", async () => {
+    const f = await enrolledFixture();
+
+    f.server.clear();
+    f.getSubscription.mockResolvedValue(subscriptionTo(f, CHANGED_ENDPOINT));
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+    expect(enrolled()).toBeNull();
+  });
+
+  it("leaves it removed when the removal lands as the changed subscription saves", async () => {
+    const f = await enrolledFixture();
+
+    f.getSubscription.mockResolvedValue(subscriptionTo(f, CHANGED_ENDPOINT));
+    f.createPushSubscription.mockRejectedValueOnce(new ActionError("NotFound", "Not found"));
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(saveOf(CHANGED_ENDPOINT, 1));
+    expect(enrolled()).toBeNull();
+  });
+
+  it("subscribes again when the browser dropped its subscription, in place of the row still pushed to", async () => {
+    const f = await enrolledFixture();
+
+    f.getSubscription.mockResolvedValue(null);
+    f.subscribe.mockResolvedValue(subscriptionTo(f, CHANGED_ENDPOINT));
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+
+    expect(f.subscribe).toHaveBeenCalledExactlyOnceWith({
+      userVisibleOnly: true,
+      applicationServerKey: applicationServerKey(PUBLIC_KEY),
+    });
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(saveOf(CHANGED_ENDPOINT, 1));
+    expect(f.server.rows()).toEqual([row(2, CHANGED_ENDPOINT)]);
+    expect(enrolled()).toBe(savedAs(2, CHANGED_ENDPOINT));
+    expect(f.requestPermission).not.toHaveBeenCalled();
+  });
+
+  it("doesn't subscribe again for a device removed from another one", async () => {
+    const f = await enrolledFixture();
+
+    f.server.clear();
+    f.getSubscription.mockResolvedValue(null);
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+    expect(enrolled()).toBeNull();
+  });
+
+  it.each(["default", "denied"] as const)(
+    "doesn't subscribe again with %s permission",
+    async (permission) => {
+      const f = await enrolledFixture();
+      const browser = { ...f.browser, permission: () => permission };
+
+      f.getSubscription.mockResolvedValue(null);
+      await expect(tryRefreshPushSubscription(browser, f.api)).resolves.toBe(true);
+      expect(f.subscribe).not.toHaveBeenCalled();
+      expect(f.requestPermission).not.toHaveBeenCalled();
+    },
+  );
+
+  it("doesn't subscribe again while the server has no key to subscribe with", async () => {
+    const f = await enrolledFixture();
+    const api = { ...f.api, pushPublicKey: async () => ({ publicKey: null }) };
+
+    f.getSubscription.mockResolvedValue(null);
+    await expect(tryRefreshPushSubscription(f.browser, api)).resolves.toBe(true);
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(enrolled()).toBe(savedAs(1, ENDPOINT));
+  });
+
+  it("tries again when the browser couldn't subscribe, or the new subscription didn't save", async () => {
+    const f = await enrolledFixture();
+    const renewed = subscriptionTo(f, CHANGED_ENDPOINT);
+
+    f.getSubscription.mockResolvedValue(null);
+    f.subscribe.mockRejectedValueOnce(new Error("no active worker"));
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(false);
+    expect(enrolled()).toBe(savedAs(1, ENDPOINT));
+
+    f.subscribe.mockResolvedValue(renewed);
+    f.createPushSubscription.mockRejectedValueOnce(new ActionError("NetworkError", "Offline"));
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(false);
+    expect(enrolled()).toBe(savedAs(1, ENDPOINT));
+
+    // The browser holds the new one now: it still takes the remembered row.
+    f.getSubscription.mockResolvedValue(renewed);
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.subscribe).toHaveBeenCalledTimes(2);
+    expect(f.server.rows()).toEqual([row(2, CHANGED_ENDPOINT)]);
+    expect(enrolled()).toBe(savedAs(2, CHANGED_ENDPOINT));
+  });
+
+  it.each([
+    ["the first, whose save failed", ENDPOINT],
+    ["the second, saved before the browser changed it again", OTHER_DEVICE],
+  ])("saves the last of a chain of changes in place of %s", async (_whichever, savedUnder) => {
+    const f = fixture("granted");
+    const server = serving(f, [row(4, savedUnder)]);
+
+    f.getSubscription.mockResolvedValue(subscriptionTo(f, CHANGED_ENDPOINT));
+    await expect(
+      tryRefreshPushSubscription(f.browser, f.api, [ENDPOINT, OTHER_DEVICE]),
+    ).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(saveOf(CHANGED_ENDPOINT, 4));
+    expect(server.rows()).toEqual([row(5, CHANGED_ENDPOINT)]);
+    expect(enrolled()).toBe(savedAs(5, CHANGED_ENDPOINT));
+  });
+
+  it.each([
+    ["that can't be read", "{oops"],
+    ["of another shape", JSON.stringify({ id: "1", endpoint: ENDPOINT })],
+    ["whose row is now another subscription's", savedAs(1, OTHER_DEVICE)],
+  ])("drops a record %s, saving nothing", async (_what, record) => {
+    const f = fixture("granted");
+
+    localStorage.setItem(ENROLLED, record);
+    f.getSubscription.mockResolvedValue(subscriptionTo(f, CHANGED_ENDPOINT));
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+    expect(localStorage.getItem(ENROLLED)).toBeNull();
+  });
+
+  it("forgets what another account saved here once this one is signed in", async () => {
+    const f = fixture("granted");
+
+    localStorage.setItem(THEIRS, savedAs(8, ENDPOINT));
+    serving(f, [row(1, ENDPOINT)]);
+    f.getSubscription.mockResolvedValue(f.subscription);
+    await tryRefreshPushSubscription(f.browser, f.api);
+    expect(localStorage.getItem(THEIRS)).toBeNull();
+    expect(enrolled()).toBe(savedAs(1, ENDPOINT));
+
+    localStorage.setItem(THEIRS, savedAs(8, ENDPOINT));
+    await enablePushNotifications(f.browser, f.api, ME);
+    expect(localStorage.getItem(THEIRS)).toBeNull();
+    expect(enrolled()).toBe(savedAs(1, ENDPOINT));
+  });
+
+  it("changes nothing from a tab still showing an account after someone else signed in", async () => {
+    const f = fixture("granted");
+    const record = savedAs(1, ENDPOINT);
+    const conflict = new ActionError("Conflict", "Signed in as someone else.");
+
+    localStorage.setItem(ENROLLED, record);
+    localStorage.setItem(THEIRS, record);
+    f.getSubscription.mockResolvedValue(subscriptionTo(f, CHANGED_ENDPOINT));
+    f.pushSubscriptions.mockRejectedValueOnce(conflict);
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+    expect(localStorage.getItem(ENROLLED)).toBe(record);
+    expect(localStorage.getItem(THEIRS)).toBe(record);
+
+    // They signed in between the list and the save: the row is still this account's to replace.
+    f.createPushSubscription.mockRejectedValueOnce(conflict);
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(false);
+    expect(localStorage.getItem(ENROLLED)).toBe(record);
+  });
+
+  it("forgets the row of a device removed in settings, and no other", async () => {
+    const f = fixture("granted");
+    const record = savedAs(1, ENDPOINT);
+
+    localStorage.setItem(ENROLLED, record);
+    await unsubscribePushEndpoint(OTHER_DEVICE, f.browser);
+    expect(localStorage.getItem(ENROLLED)).toBe(record);
+
+    await unsubscribePushEndpoint(ENDPOINT, f.browser);
+    expect(localStorage.getItem(ENROLLED)).toBeNull();
+  });
+
+  it("repairs nothing, and breaks nothing, where storage is out of reach", async () => {
+    const f = fixture("granted");
+    const server = serving(f, [row(1, ENDPOINT)]);
+
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    vi.spyOn(Storage.prototype, "key").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+
+    f.getSubscription.mockResolvedValue(f.subscription);
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith(saveOf(ENDPOINT, 1));
+
+    f.getSubscription.mockResolvedValue(subscriptionTo(f, CHANGED_ENDPOINT));
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    await unsubscribePushEndpoint(OTHER_DEVICE, f.browser);
+    expect(f.createPushSubscription).toHaveBeenCalledOnce();
+    expect(server.rows()).toEqual([row(1, ENDPOINT)]);
+  });
+});
+
 describe("the push enrollment lock", () => {
   it("takes the shared Web Lock when the browser has one", async () => {
     const names: string[] = [];
@@ -1798,7 +2177,7 @@ describe("keeping a long-lived app's push subscription fresh", () => {
     it("refreshes when the browser is back online, the worker changes or sync reconnects, at most once per interval", async () => {
       const page = new Page();
       const m = moments();
-      const refresh = vi.fn(async (_replaced: string | null) => true);
+      const refresh = vi.fn(async (_replaced: readonly string[]) => true);
       const stop = keepPushSubscriptionFresh(page, Date.now, refresh, m.sources);
 
       page.visibilityState = "hidden";
@@ -1825,7 +2204,7 @@ describe("keeping a long-lived app's push subscription fresh", () => {
       m.reconnect();
       await flushed();
       expect(refresh).toHaveBeenCalledTimes(4);
-      expect(refresh).toHaveBeenLastCalledWith(null);
+      expect(refresh).toHaveBeenLastCalledWith([]);
 
       stop();
     });
@@ -1833,7 +2212,7 @@ describe("keeping a long-lived app's push subscription fresh", () => {
     it("refreshes at once when the worker says the subscription changed, naming the one replaced", async () => {
       const page = new Page();
       const m = moments();
-      const refresh = vi.fn(async (_replaced: string | null) => true);
+      const refresh = vi.fn(async (_replaced: readonly string[]) => true);
       const stop = keepPushSubscriptionFresh(page, Date.now, refresh, m.sources);
 
       await flushed();
@@ -1844,13 +2223,13 @@ describe("keeping a long-lived app's push subscription fresh", () => {
       m.says({ type: CHANGED, oldEndpoint: "https://push.test/old" });
       await flushed();
       expect(refresh).toHaveBeenCalledTimes(2);
-      expect(refresh).toHaveBeenLastCalledWith("https://push.test/old");
+      expect(refresh).toHaveBeenLastCalledWith(["https://push.test/old"]);
 
       // Saved: a later refresh has nothing left to replace.
       m.says({ type: CHANGED, oldEndpoint: null });
       await flushed();
       expect(refresh).toHaveBeenCalledTimes(3);
-      expect(refresh).toHaveBeenLastCalledWith(null);
+      expect(refresh).toHaveBeenLastCalledWith([]);
 
       stop();
     });
@@ -1861,7 +2240,7 @@ describe("keeping a long-lived app's push subscription fresh", () => {
       const finishes: ((finished: boolean) => void)[] = [];
 
       const refresh = vi.fn(
-        (_replaced: string | null) =>
+        (_replaced: readonly string[]) =>
           new Promise<boolean>((resolve) => {
             finishes.push(resolve);
           }),
@@ -1877,21 +2256,21 @@ describe("keeping a long-lived app's push subscription fresh", () => {
       finishes[0]?.(true);
       await flushed();
       expect(refresh).toHaveBeenCalledTimes(2);
-      expect(refresh).toHaveBeenLastCalledWith("https://push.test/old");
+      expect(refresh).toHaveBeenLastCalledWith(["https://push.test/old"]);
 
       finishes[1]?.(false);
       await flushed();
       page.show("visible");
       await flushed();
       expect(refresh).toHaveBeenCalledTimes(3);
-      expect(refresh).toHaveBeenLastCalledWith("https://push.test/old");
+      expect(refresh).toHaveBeenLastCalledWith(["https://push.test/old"]);
 
       finishes[2]?.(true);
       await flushed();
       vi.setSystemTime(Date.now() + PUSH_REFRESH_INTERVAL_MS);
       page.show("visible");
       await flushed();
-      expect(refresh).toHaveBeenLastCalledWith(null);
+      expect(refresh).toHaveBeenLastCalledWith([]);
 
       stop();
     });
@@ -1899,7 +2278,7 @@ describe("keeping a long-lived app's push subscription fresh", () => {
     it("refreshes a page left open and visible every interval, and never a hidden one", async () => {
       const page = new Page();
       const m = moments();
-      const refresh = vi.fn(async (_replaced: string | null) => true);
+      const refresh = vi.fn(async (_replaced: readonly string[]) => true);
       const stop = keepPushSubscriptionFresh(page, Date.now, refresh, m.sources);
 
       await flushed();
@@ -1916,10 +2295,170 @@ describe("keeping a long-lived app's push subscription fresh", () => {
       stop();
     });
 
+    it("names every endpoint replaced since the last save when the browser changes it again mid-refresh", async () => {
+      const page = new Page();
+      const m = moments();
+      const finishes: ((finished: boolean) => void)[] = [];
+
+      const refresh = vi.fn(
+        (_replaced: readonly string[]) =>
+          new Promise<boolean>((resolve) => {
+            finishes.push(resolve);
+          }),
+      );
+
+      const stop = keepPushSubscriptionFresh(page, Date.now, refresh, m.sources);
+
+      await flushed();
+      finishes[0]?.(true);
+      await flushed();
+      m.says({ type: CHANGED, oldEndpoint: "https://push.test/first" });
+      await flushed();
+      expect(refresh).toHaveBeenLastCalledWith(["https://push.test/first"]);
+
+      // Changed again before that save answered: the row may be under either by now.
+      m.says({ type: CHANGED, oldEndpoint: "https://push.test/second" });
+      m.says({ type: CHANGED, oldEndpoint: "https://push.test/second" });
+      await flushed();
+      expect(refresh).toHaveBeenCalledTimes(2);
+
+      finishes[1]?.(true);
+      await flushed();
+      expect(refresh).toHaveBeenCalledTimes(3);
+      expect(refresh).toHaveBeenLastCalledWith([
+        "https://push.test/first",
+        "https://push.test/second",
+      ]);
+
+      finishes[2]?.(true);
+      await flushed();
+      vi.setSystemTime(Date.now() + PUSH_REFRESH_INTERVAL_MS);
+      page.show("visible");
+      await flushed();
+      expect(refresh).toHaveBeenLastCalledWith([]);
+
+      stop();
+    });
+
+    it("saves the last of two quick changes in place of the row the first one made", async () => {
+      const SECOND = "https://push.test/second";
+      const THIRD = "https://push.test/third";
+      const page = new Page();
+      const m = moments();
+      const f = fixture("granted");
+      const server = serving(f, [row(1, ENDPOINT)]);
+      const save = f.createPushSubscription.getMockImplementation();
+      let answer: () => void = () => undefined;
+
+      mutations.setMe(meFixture);
+      f.getSubscription.mockResolvedValue(f.subscription);
+
+      const stop = keepPushSubscriptionFresh(
+        page,
+        Date.now,
+        (replaced) => tryRefreshPushSubscription(f.browser, f.api, replaced),
+        m.sources,
+      );
+
+      await flushed();
+
+      // The browser swaps the subscription, and again while the first swap is still saving.
+      f.createPushSubscription.mockImplementationOnce(async (body) => {
+        await new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+
+        return (await save?.(body)) ?? LIST;
+      });
+      f.getSubscription.mockResolvedValue(subscriptionTo(f, SECOND));
+      m.says({ type: CHANGED, oldEndpoint: ENDPOINT });
+      await flushed();
+      f.getSubscription.mockResolvedValue(subscriptionTo(f, THIRD));
+      m.says({ type: CHANGED, oldEndpoint: SECOND });
+      answer();
+      await flushed();
+
+      expect(f.createPushSubscription).toHaveBeenLastCalledWith(
+        expect.objectContaining({ endpoint: THIRD, replaceSubscriptionId: 2 }),
+      );
+      expect(server.rows()).toEqual([row(3, THIRD)]);
+
+      stop();
+      localStorage.clear();
+    });
+
+    it("waits a whole interval after a refresh something else caused", async () => {
+      const page = new Page();
+      const m = moments();
+      const refresh = vi.fn(async (_replaced: readonly string[]) => true);
+      const stop = keepPushSubscriptionFresh(page, Date.now, refresh, m.sources);
+
+      await flushed();
+      await vi.advanceTimersByTimeAsync(PUSH_REFRESH_INTERVAL_MS - 1_000);
+      m.says({ type: CHANGED, oldEndpoint: null });
+      await flushed();
+      expect(refresh).toHaveBeenCalledTimes(2);
+
+      // An interval after the first refresh, and a second after the one just done.
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(refresh).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(PUSH_REFRESH_INTERVAL_MS - 1_001);
+      expect(refresh).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(refresh).toHaveBeenCalledTimes(3);
+
+      stop();
+    });
+
+    it("refreshes a visible page an interval after each refresh finished, however long it took", async () => {
+      const TOOK_MS = 5_000;
+      const page = new Page();
+      const m = moments();
+
+      const refresh = vi.fn(
+        (_replaced: readonly string[]) =>
+          new Promise<boolean>((resolve) => {
+            setTimeout(() => resolve(true), TOOK_MS);
+          }),
+      );
+
+      const stop = keepPushSubscriptionFresh(page, Date.now, refresh, m.sources);
+
+      await vi.advanceTimersByTimeAsync(TOOK_MS + PUSH_REFRESH_INTERVAL_MS - 1);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(refresh).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(TOOK_MS + PUSH_REFRESH_INTERVAL_MS);
+      expect(refresh).toHaveBeenCalledTimes(3);
+
+      stop();
+    });
+
+    it("tries a failing refresh again every interval while the page is visible, on one timer", async () => {
+      const page = new Page();
+      const m = moments();
+      const refresh = vi.fn(async (_replaced: readonly string[]) => false);
+      const stop = keepPushSubscriptionFresh(page, Date.now, refresh, m.sources);
+
+      await flushed();
+      await vi.advanceTimersByTimeAsync(PUSH_REFRESH_INTERVAL_MS * 2);
+      expect(refresh).toHaveBeenCalledTimes(3);
+      expect(vi.getTimerCount()).toBe(1);
+
+      page.visibilityState = "hidden";
+      await vi.advanceTimersByTimeAsync(PUSH_REFRESH_INTERVAL_MS * 2);
+      expect(refresh).toHaveBeenCalledTimes(3);
+      expect(vi.getTimerCount()).toBe(1);
+
+      stop();
+    });
+
     it("stops listening to all of it", async () => {
       const page = new Page();
       const m = moments();
-      const refresh = vi.fn(async (_replaced: string | null) => true);
+      const refresh = vi.fn(async (_replaced: readonly string[]) => true);
       const stop = keepPushSubscriptionFresh(page, Date.now, refresh, m.sources);
 
       await flushed();

@@ -369,9 +369,10 @@ async function unlessSignedInElsewhere<T>(request: Promise<T>): Promise<T | null
 }
 
 /**
- * Saves `subscription` in place of `userId`'s row `replaceSubscriptionId`. When that row is gone
- * the device was removed elsewhere, and it stays removed: the server created nothing. When someone
- * else is signed in now this rejects with the server's `Conflict`, saving nothing.
+ * Saves `subscription` in place of `userId`'s row `replaceSubscriptionId`, and remembers the row
+ * it became. When that row is gone the device was removed elsewhere, and it stays removed: the
+ * server created nothing, and nothing is remembered. When someone else is signed in now this
+ * rejects with the server's `Conflict`, saving nothing.
  */
 async function replaceSaved(
   subscription: Subscription,
@@ -381,14 +382,16 @@ async function replaceSaved(
   userId: number,
 ): Promise<void> {
   try {
-    await savePushSubscription(subscription, deviceClass, api, {
+    const list = await savePushSubscription(subscription, deviceClass, api, {
       replaceSubscriptionId,
       expectedUserId: userId,
     });
-  } catch (error) {
-    if (error instanceof ActionError && error.tag === "NotFound") return;
 
-    throw error;
+    rememberEnrolled(userId, list, subscription.endpoint);
+  } catch (error) {
+    if (!(error instanceof ActionError && error.tag === "NotFound")) throw error;
+
+    clearRecord(enrolledKey(userId));
   }
 }
 
@@ -405,7 +408,11 @@ async function restoreSignedOut(
   userId: number,
 ): Promise<boolean> {
   try {
-    await savePushSubscription(subscription, deviceClass, api, { expectedUserId: userId });
+    const list = await savePushSubscription(subscription, deviceClass, api, {
+      expectedUserId: userId,
+    });
+
+    rememberEnrolled(userId, list, subscription.endpoint);
 
     return true;
   } catch (error) {
@@ -430,10 +437,27 @@ function rotationKey(ownerId: number): string {
   return `smartfire.push.rotation.${ownerId}`;
 }
 
+/**
+ * Where the subscription this browser last saved for `userId` is kept. It outlives the page, so
+ * a subscription the browser changed or dropped with no window open (nothing heard it happen)
+ * still takes the place of the row it had.
+ */
+const ENROLLED_PREFIX = "smartfire.push.enrolled.";
+
+function enrolledKey(userId: number): string {
+  return `${ENROLLED_PREFIX}${userId}`;
+}
+
 /** A key rotation that unsubscribed `oldEndpoint` and hasn't yet replaced its saved row. */
 interface PendingRotation {
   readonly oldId: number;
   readonly oldEndpoint: string;
+}
+
+/** The saved row the server last confirmed for this browser, and the endpoint it was saved under. */
+interface EnrolledPush {
+  readonly id: number;
+  readonly endpoint: string;
 }
 
 /** This browser signed `userId` out while it still held a subscription to `endpoint`. */
@@ -446,6 +470,8 @@ const isRotation = struct({ oldId: isInt, oldEndpoint: isString });
 
 const isSignedOutPush: Guard<SignedOutPush> = struct({ userId: isInt, endpoint: isString });
 
+const isEnrolledPush: Guard<EnrolledPush> = struct({ id: isInt, endpoint: isString });
+
 /** The stored record under `key`, or null when there's none or storage is out of reach. */
 function readRecord(key: string): string | null {
   try {
@@ -455,7 +481,7 @@ function readRecord(key: string): string | null {
   }
 }
 
-function writeRecord(key: string, value: PendingRotation | SignedOutPush): void {
+function writeRecord(key: string, value: PendingRotation | SignedOutPush | EnrolledPush): void {
   try {
     globalThis.localStorage?.setItem(key, JSON.stringify(value));
   } catch {
@@ -482,6 +508,68 @@ function signedOutPush(): SignedOutPush | null {
   const record = readRecord(SIGNED_OUT_KEY);
 
   return Option.getOrNull(parseWith(record, isSignedOutPush));
+}
+
+type SavedRow = PushSubscriptionList["pushSubscriptions"][number];
+
+/** Remembers the row `list`, the server's answer to a save, has for `endpoint` as `userId`'s. */
+function rememberEnrolled(userId: number, list: PushSubscriptionList, endpoint: string): void {
+  const row = list.pushSubscriptions.find((saved) => saved.endpoint === endpoint);
+
+  if (row === undefined) {
+    clearRecord(enrolledKey(userId));
+  } else {
+    writeRecord(enrolledKey(userId), { id: row.id, endpoint });
+  }
+}
+
+/**
+ * The row of `list` this browser last saved for `userId`, if the server still has it. A record
+ * of a row it no longer lists is dropped: the device was removed elsewhere, and stays removed.
+ */
+function enrolledRow(userId: number, list: PushSubscriptionList): SavedRow | undefined {
+  const record = readRecord(enrolledKey(userId));
+  const enrolled = Option.getOrNull(parseWith(record, isEnrolledPush));
+
+  const row =
+    enrolled === null
+      ? undefined
+      : list.pushSubscriptions.find(
+          (saved) => saved.id === enrolled.id && saved.endpoint === enrolled.endpoint,
+        );
+
+  if (record !== null && row === undefined) clearRecord(enrolledKey(userId));
+
+  return row;
+}
+
+/** Forgets the row every account was saved under here, except `keptFor`'s. */
+function forgetEnrolled(keptFor: number | null = null): void {
+  const kept = keptFor === null ? null : enrolledKey(keptFor);
+
+  for (const key of enrolledKeys()) {
+    if (key !== kept) clearRecord(key);
+  }
+}
+
+/** Drops the record of a row saved under `endpoint`, which the server just removed. */
+function forgetEnrolledEndpoint(endpoint: string): void {
+  for (const key of enrolledKeys()) {
+    const enrolled = Option.getOrNull(parseWith(readRecord(key), isEnrolledPush));
+
+    if (enrolled?.endpoint === endpoint) clearRecord(key);
+  }
+}
+
+function enrolledKeys(): string[] {
+  try {
+    const storage = globalThis.localStorage;
+    const keys = Array.from({ length: storage?.length ?? 0 }, (_, index) => storage?.key(index));
+
+    return keys.filter(isString).filter((key) => key.startsWith(ENROLLED_PREFIX));
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -528,13 +616,14 @@ async function rotate(
  * this first remembers it; only a failed unsubscribe leaves the record, so that account (and no
  * other) signing back in here saves that subscription again. Nothing is remembered without the
  * server's word on whose row it was, nor for a device the server no longer listed (removed from
- * another one): it stays removed.
+ * another one): it stays removed. The row the browser was saved under is forgotten either way.
  */
 export async function releasePushAfterSignOut(
   subscription: Pick<PushSubscription, "endpoint" | "unsubscribe"> | null,
   ownerId: number | null,
 ): Promise<void> {
   clearRecord(SIGNED_OUT_KEY);
+  forgetEnrolled();
 
   if (subscription === null) return;
 
@@ -639,21 +728,26 @@ async function forgetEndpoint(
  * that signed out here when that same account signs back in. Every read and save names the
  * account this tab shows, so a tab left showing one after someone else signed in changes nothing.
  * Runs under the enrollment lock, and not at all once this page signed out while it waited.
- * `replacedEndpoint` is the subscription the browser just swapped for the current one: the new
- * one is saved in place of that row, when the server lists it for this account.
+ *
+ * A subscription the server doesn't list takes the place of the row this browser had, and is
+ * never saved as a new device. `replaced` names the subscriptions the browser just swapped for
+ * the current one, oldest first; without them (it changed while no window was open) the row is
+ * the one this browser last saved for the account. That row also gets a new subscription when the
+ * browser dropped its own.
  * Resolves false when it couldn't finish.
  */
 export async function tryRefreshPushSubscription(
   browser = pushBrowser(),
   api: PushEnrollmentApi = settings,
-  replacedEndpoint: string | null = null,
+  replaced: string | readonly string[] | null = null,
 ): Promise<boolean> {
   const epoch = signOutEpoch;
+  const replacedEndpoints = isString(replaced) ? [replaced] : (replaced ?? []);
 
   return withPushLock(() =>
     // Signed out here while this waited: the account it would save for has left.
     signOutEpoch === epoch
-      ? refreshPushSubscription(browser, api, replacedEndpoint)
+      ? refreshPushSubscription(browser, api, replacedEndpoints)
       : Promise.resolve(true),
   );
 }
@@ -661,7 +755,7 @@ export async function tryRefreshPushSubscription(
 async function refreshPushSubscription(
   browser: PushBrowser | null,
   api: PushEnrollmentApi,
-  replacedEndpoint: string | null,
+  replacedEndpoints: readonly string[],
 ): Promise<boolean> {
   const me = store.getState().me;
 
@@ -680,6 +774,10 @@ async function refreshPushSubscription(
     const list = await unlessSignedInElsewhere(api.pushSubscriptions(userId));
 
     if (list === null) return true;
+
+    // This account is the one signed in: what an earlier one saved here is no longer this
+    // browser's to replace.
+    forgetEnrolled(userId);
 
     const signedOut = signedOutPush();
 
@@ -711,15 +809,31 @@ async function refreshPushSubscription(
       }
     }
 
-    if (subscription === null) return true;
+    const enrolled = enrolledRow(userId, list);
+
+    if (subscription === null) {
+      if (enrolled === undefined) return true;
+
+      // The browser dropped the subscription the server still pushes to: its row gets a new one.
+      const { publicKey } = await api.pushPublicKey();
+
+      if (publicKey === null) return true;
+
+      return await rotate(
+        registration,
+        null,
+        applicationServerKey(publicKey),
+        userId,
+        enrolled.id,
+        browser.deviceClass,
+        api,
+      );
+    }
 
     const saved = list.pushSubscriptions.find((row) => row.endpoint === subscription.endpoint);
 
     if (saved === undefined) {
-      const replaced =
-        replacedEndpoint === null
-          ? undefined
-          : list.pushSubscriptions.find((row) => row.endpoint === replacedEndpoint);
+      const replaced = replacedRow(list, replacedEndpoints) ?? enrolled;
 
       if (replaced !== undefined) {
         // The browser swapped this account's subscription for a new one, which takes its row.
@@ -772,6 +886,20 @@ async function refreshPushSubscription(
   }
 }
 
+/** The row of `list` saved under the first of `endpoints` it still has. */
+function replacedRow(
+  list: PushSubscriptionList,
+  endpoints: readonly string[],
+): SavedRow | undefined {
+  for (const endpoint of endpoints) {
+    const row = list.pushSubscriptions.find((saved) => saved.endpoint === endpoint);
+
+    if (row !== undefined) return row;
+  }
+
+  return undefined;
+}
+
 /** How often showing the tab again may re-save its push subscription. */
 export const PUSH_REFRESH_INTERVAL_MS = 10 * 60_000;
 
@@ -816,30 +944,35 @@ function browserPushSources(): PushRefreshSources {
 /**
  * Re-saves the push subscription now, and again at most once per `PUSH_REFRESH_INTERVAL_MS` after
  * one that finished: when the page is shown again, the browser comes back online, a new worker
- * takes over or sync reconnects, and every interval while the page stays visible. An installed
- * phone app that stays in memory for days still repairs its subscription this way. When the worker
- * says the browser changed the subscription, the new one is saved at once in place of the one it
- * replaced. A refresh that failed (offline) is tried again at the next of these moments. Returns
- * a function that stops listening.
+ * takes over or sync reconnects, and once that long has passed while the page stays visible. An
+ * installed phone app that stays in memory for days still repairs its subscription this way. When
+ * the worker says the browser changed the subscription, the new one is saved at once in place of
+ * the ones it replaced. A refresh that failed (offline) is tried again at the next of these
+ * moments. Returns a function that stops listening.
  */
 export function keepPushSubscriptionFresh(
   page: VisibilitySource = document,
   now: () => number = Date.now,
-  refresh: (replacedEndpoint: string | null) => Promise<boolean> = (replacedEndpoint) =>
-    tryRefreshPushSubscription(pushBrowser(), settings, replacedEndpoint),
+  refresh: (replacedEndpoints: readonly string[]) => Promise<boolean> = (replacedEndpoints) =>
+    tryRefreshPushSubscription(pushBrowser(), settings, replacedEndpoints),
   sources: PushRefreshSources = browserPushSources(),
 ): () => void {
   let refreshedAt: number | null = null;
   let inFlight = false;
-  // A subscription the browser changed and no refresh has saved yet, and the endpoint it replaced.
+  // A subscription the browser changed and no refresh has saved yet.
   let changed = false;
-  let replaced: string | null = null;
   let changedInFlight = false;
+  // The endpoints it replaced since, oldest first. The server's row is under one of them, and
+  // which depends on how far a refresh under way had got.
+  let replaced: readonly string[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
   const run = () => {
+    const sent = replaced;
+
     inFlight = true;
     changedInFlight = false;
-    void Promise.resolve(replaced)
+    void Promise.resolve(sent)
       .then(refresh)
       .catch(() => false)
       .then((finished) => {
@@ -852,7 +985,7 @@ export function keepPushSubscriptionFresh(
           run();
         } else if (finished) {
           changed = false;
-          replaced = null;
+          replaced = replaced.filter((endpoint) => !sent.includes(endpoint));
         }
       });
   };
@@ -874,8 +1007,18 @@ export function keepPushSubscriptionFresh(
     if (page.visibilityState === "visible") due();
   };
 
+  /**
+   * Refreshes a page left visible once a refresh is due, then looks again when the next one is:
+   * an interval after the last one finished, or a whole interval on while one is already due
+   * (the page is hidden, or the refresh is under way or failing).
+   */
   const tick = () => {
-    if (page.visibilityState === "visible" && !inFlight) run();
+    shown();
+
+    const left = refreshedAt === null ? 0 : refreshedAt + PUSH_REFRESH_INTERVAL_MS - now();
+    const soon = left > 0 && left < PUSH_REFRESH_INTERVAL_MS;
+
+    timer = setTimeout(tick, soon ? left : PUSH_REFRESH_INTERVAL_MS);
   };
 
   const heard = (event: Event) => {
@@ -883,9 +1026,12 @@ export function keepPushSubscriptionFresh(
 
     if (change === null) return;
 
+    const { replacedEndpoint } = change;
+
     changed = true;
-    // Until one is saved, the server's row is still under the first endpoint replaced.
-    replaced ??= change.replacedEndpoint;
+
+    if (replacedEndpoint !== null && !replaced.includes(replacedEndpoint))
+      replaced = [...replaced, replacedEndpoint];
 
     if (inFlight) {
       changedInFlight = true;
@@ -894,7 +1040,8 @@ export function keepPushSubscriptionFresh(
     }
   };
 
-  const timer = setInterval(tick, PUSH_REFRESH_INTERVAL_MS);
+  timer = setTimeout(tick, PUSH_REFRESH_INTERVAL_MS);
+
   const stopReconnect = sources.onReconnect(due);
 
   page.addEventListener("visibilitychange", shown);
@@ -903,7 +1050,7 @@ export function keepPushSubscriptionFresh(
   sources.worker?.addEventListener("message", heard);
 
   return () => {
-    clearInterval(timer);
+    clearTimeout(timer);
     stopReconnect();
     page.removeEventListener("visibilitychange", shown);
     sources.view.removeEventListener("online", due);
@@ -1030,6 +1177,9 @@ async function subscribeAndSave(
 
   let list = listed;
 
+  forgetEnrolled(userId);
+  rememberEnrolled(userId, list, subscription.endpoint);
+
   // A rotation of this account's that an earlier page load left halfway already unsubscribed
   // its endpoint. Another account's rotation stays for that account to finish.
   replaced ??= pendingRotation(userId)?.oldEndpoint ?? null;
@@ -1054,6 +1204,8 @@ export async function unsubscribePushEndpoint(
   if (browser === null) return;
 
   await withPushLock(async () => {
+    forgetEnrolledEndpoint(endpoint);
+
     const registration = await browser.currentRegistration();
     const subscription = (await registration?.pushManager.getSubscription()) ?? null;
 
