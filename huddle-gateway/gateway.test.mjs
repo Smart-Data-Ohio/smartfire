@@ -323,6 +323,50 @@ test("reauthorizes after the first upstream signal and removes a revoked partici
   assert.match(harness.state.removals[0].authorization, /^Bearer [^.]+\.[^.]+\.[^.]+$/);
 });
 
+test("cleans up a fresh join when the client aborts during post-authorization", async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const { state, gatewayPort } = harness;
+  state.authorizeHook = (call) => {
+    if (call === 2) state.stallAuthorizeBody = true;
+  };
+
+  const client = net.connect(gatewayPort, "127.0.0.1");
+  client.write(
+    `GET /rtc?access_token=${TOKEN} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\n` +
+    "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+  );
+  await waitFor(() => state.authorizeCalls === 2);
+  client.resetAndDestroy();
+
+  await waitFor(() => state.leftPosts.length === 1 && state.removals.length === 1);
+  assert.equal(state.leftPosts[0].grantId, String(GRANT.grant_id));
+  assert.deepEqual(state.removals[0].body, { room: GRANT.room_name, identity: GRANT.identity });
+  assert.ok(state.decisions.some(({ type }) => type === "reconnect_grace_expired"));
+});
+
+test("rejects an abnormal upstream close after the first signal and cleans up after grace", async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const { state, gatewayPort } = harness;
+  state.sendFirstSignal = (upstream) => {
+    upstream.send(Buffer.from("JoinResponse"), () => upstream.terminate());
+  };
+  state.authorizeHook = async (call) => {
+    if (call === 2) await waitFor(() => state.upstreamSockets.size === 0);
+    return null;
+  };
+
+  const result = await websocketAttempt(`ws://127.0.0.1:${gatewayPort}/rtc?access_token=${TOKEN}`);
+  assert.equal(state.authorizeCalls, 2);
+  assert.equal(result.status, 503);
+  assert.deepEqual(result.messages, []);
+  assert.ok(!state.decisions.some(({ type }) => type === "connection_terminal_signal_forwarded"));
+  await waitFor(() => state.leftPosts.length === 1 && state.removals.length === 1);
+  assert.equal(state.leftPosts[0].grantId, String(GRANT.grant_id));
+  assert.deepEqual(state.removals[0].body, { room: GRANT.room_name, identity: GRANT.identity });
+});
+
 const leaveSignal = Buffer.from("Leave{RECONNECT}");
 
 function terminalResume({ state, gatewayPort }, status = 200, code = 4001) {

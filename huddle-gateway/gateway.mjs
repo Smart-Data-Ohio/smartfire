@@ -594,7 +594,7 @@ export function createGateway(options) {
         generation: 0,
         reservations: new Set(),
         owners: new Set(),
-        hadOwner: false,
+        needsCleanup: false,
         interval: null,
         graceTimer: null,
         checking: false,
@@ -614,13 +614,15 @@ export function createGateway(options) {
     return lease;
   }
 
-  function releaseReservation(pending) {
+  function releaseReservation(pending, needsCleanup = false) {
     const lease = pending.lease;
     if (!lease) return;
     lease.reservations.delete(pending);
     pending.lease = null;
+    // Another reservation can outlive an admitted participant or cancel its grace timer.
+    lease.needsCleanup ||= needsCleanup;
     if (lease.owners.size || lease.reservations.size || lease.cleanupStarted) return;
-    if (lease.hadOwner) {
+    if (lease.needsCleanup) {
       scheduleLeaseCleanup(lease);
     } else {
       // A terminal resume never owned a participant. Removing one after grace
@@ -642,7 +644,7 @@ export function createGateway(options) {
     pending.lease = null;
     const state = { upstream, downstream, grant, lease, terminated: false };
     lease.owners.add(state);
-    lease.hadOwner = true;
+    lease.needsCleanup = true;
     activeConnections.add(state);
 
     const ordinaryClose = () => {
@@ -738,7 +740,8 @@ export function createGateway(options) {
       let upstream;
       let initialGrant;
       let participantCreated = false;
-      let postAuthorizationStarted = false;
+      let postAuthorized = false;
+      let forwardedTerminal = false;
       try {
         if (closing || fatalTriggered) throw new GatewayError("closing");
         const parsed = safePath(request.url);
@@ -763,7 +766,8 @@ export function createGateway(options) {
         const buffered = [];
         let bufferedBytes = 0;
         let upstreamFailed = false;
-        let closeCode = 1000;
+        let cleanUpstreamClose = false;
+        let closeCode;
         let closeReason;
         let firstResolve;
         let firstReject;
@@ -781,9 +785,17 @@ export function createGateway(options) {
         };
         upstream.on("message", bufferMessage);
         upstream.once("close", (code, reason) => {
-          // ws validates wire codes. Reserved and synthetic status codes cannot be sent in a close frame.
-          if (isWireCloseCode(code)) closeCode = code;
-          closeReason = reason;
+          if (isWireCloseCode(code)) {
+            cleanUpstreamClose = true;
+            closeCode = code;
+            closeReason = reason;
+          } else if (code === 1005) {
+            // ws received a close frame without a status. 1005 itself cannot go on the wire.
+            cleanUpstreamClose = true;
+            closeCode = 1000;
+          } else {
+            upstreamFailed = true;
+          }
           if (buffered.length === 0) firstReject(new GatewayError("upstream_closed"));
         });
         upstream.once("error", () => {
@@ -805,12 +817,14 @@ export function createGateway(options) {
           clearTimeout(firstSignalTimer);
         }
         participantCreated = true;
-        postAuthorizationStarted = true;
         const confirmedGrant = await authorize(token, abortController.signal);
         if (!sameGrant(initialGrant, confirmedGrant)) throw new GatewayError("grant_changed", 403);
         if (pending.lease?.denied || pending.lease?.cleanupStarted) throw new GatewayError("grant_denied", 403);
+        postAuthorized = true;
         emit(config, "postauthorization_allowed");
-        if (abortController.signal.aborted || socket.destroyed || upstreamFailed || buffered.length === 0) {
+        const upstreamClosed = upstream.readyState !== WebSocket.OPEN;
+        if (abortController.signal.aborted || socket.destroyed || upstreamFailed || buffered.length === 0 ||
+            (upstreamClosed && !cleanUpstreamClose)) {
           throw new GatewayError("connection_lost");
         }
 
@@ -820,7 +834,7 @@ export function createGateway(options) {
         pendingUpgrades.delete(pending);
         downstreamServer.handleUpgrade(request, socket, head, (downstream) => {
           socket.resume();
-          if (upstream.readyState === WebSocket.OPEN) {
+          if (!upstreamClosed) {
             bridge(upstream, downstream, buffered, confirmedGrant, pending);
             return;
           }
@@ -829,11 +843,12 @@ export function createGateway(options) {
           downstream.once("error", () => downstream.terminate());
           for (const { data, isBinary } of buffered) downstream.send(data, { binary: isBinary });
           downstream.close(closeCode, closeReason);
+          forwardedTerminal = true;
           emit(config, "connection_terminal_signal_forwarded");
         });
       } catch (error) {
         if (upstream) upstream.terminate();
-        if (participantCreated && postAuthorizationStarted && initialGrant && !abortController.signal.aborted) {
+        if (participantCreated && !postAuthorized && initialGrant && !abortController.signal.aborted) {
           const lease = pending.lease ?? leases.get(removalKey(initialGrant));
           const removal = lease ? denyLease(lease, "postauthorization_denied") : enforceRemoval(initialGrant);
           await removal.firstAttempt;
@@ -841,7 +856,7 @@ export function createGateway(options) {
         rejectUpgrade(socket, error instanceof GatewayError ? error.status : 503, error instanceof GatewayError ? error.code : undefined);
         emit(config, "upgrade_rejected");
       } finally {
-        releaseReservation(pending);
+        releaseReservation(pending, participantCreated && !forwardedTerminal);
         pendingUpgrades.delete(pending);
       }
     })();
