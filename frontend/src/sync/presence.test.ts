@@ -1554,6 +1554,29 @@ describe("hello activity", () => {
       ),
     );
 
+    it.effect("counts use of the new page before it connected over what the reload carried", () =>
+      withVisibility(() =>
+        Effect.gen(function* () {
+          const presence = yield* Presence;
+          const now = yield* Clock.currentTimeMillis;
+
+          // Idle before the reload. Its person came back and used the new page as it connected.
+          noteLastInput(now - IDLE_AFTER_MS - 1);
+          stashActivity(now);
+          yield* presence.noteActivity;
+          yield* TestClock.adjust(2_000);
+
+          expect(yield* presence.helloActive).toEqual({ active: true, activeAgeSecs: 2 });
+          expect(presence.isRecentlyActive()).toBe(true);
+          expect(takeStashedActivity(now + 2_000)).toBeNull();
+
+          stashActivity(now + 2_000);
+
+          expect(takeStashedActivity(now + 2_000)).toEqual({ lastInputAt: now });
+        }),
+      ),
+    );
+
     it.effect("restores the last input of a tab reloaded while hidden", () =>
       withVisibility((setVisible) =>
         Effect.gen(function* () {

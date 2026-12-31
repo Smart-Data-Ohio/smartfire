@@ -5,10 +5,15 @@
  * offered as a reload by hand instead.
  */
 
-import { callStore } from "../features/huddle/call-store.ts";
+import { activePhase, callStore } from "../features/huddle/call-store.ts";
 import { stashActivity } from "../lib/auto-reload-activity.ts";
 import { store } from "../store/store.ts";
-import { announceAppUpdate, reloadForUpdate } from "./update-required.ts";
+import {
+  announceAppUpdate,
+  type BuildProbeResult,
+  probeBuildEntry,
+  reloadForUpdate,
+} from "./update-required.ts";
 
 /** A visible tab reloads onto a newer build once nobody has touched it for this long. */
 export const AUTO_RELOAD_IDLE_MS = 60_000;
@@ -49,6 +54,8 @@ export interface AutoUpdater {
   note(target: string): void;
   /** Holds reloads off until the returned release is called. */
   block(): () => void;
+  /** How many of those holds are open. */
+  blockers(): number;
   /** Starts watching the tab for a safe moment. Returns how to stop. */
   watch(): () => void;
 }
@@ -151,7 +158,16 @@ function somethingPlays(): boolean {
   return false;
 }
 
-export function autoUpdater(reload: () => void, announce: () => void): AutoUpdater {
+/**
+ * `confirm` asks the server, right before a reload, which build it serves now. The build the tab
+ * heard about can be minutes old by the time a safe moment comes: the server may be restarting,
+ * rolled back, or on a later build still. Without `confirm` the build noted is taken as served.
+ */
+export function autoUpdater(
+  reload: () => void,
+  announce: () => void,
+  confirm?: () => Promise<BuildProbeResult>,
+): AutoUpdater {
   let pending: string | null = null;
   let since = 0;
   let lastUse = Date.now();
@@ -161,6 +177,8 @@ export function autoUpdater(reload: () => void, announce: () => void): AutoUpdat
   // Either ends the wait for `pending`: the page is leaving, or the reload would loop.
   let reloading = false;
   let refused = false;
+  // One question to the server at a time, however often the tab looks while it is out.
+  let confirmingReload = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   const written = new Set<Element>();
 
@@ -183,7 +201,7 @@ export function autoUpdater(reload: () => void, announce: () => void): AutoUpdat
 
   const wouldInterrupt = (): boolean =>
     !navigator.onLine ||
-    callStore.getState().phase !== "idle" ||
+    activePhase(callStore.getState().phase) ||
     Object.keys(store.getState().pending).length > 0 ||
     blockers > 0 ||
     document.querySelector("dialog[open]") !== null ||
@@ -195,7 +213,13 @@ export function autoUpdater(reload: () => void, announce: () => void): AutoUpdat
     timer = undefined;
   };
 
-  const go = (target: string, now: number): void => {
+  const offerIfOverdue = (now: number): void => {
+    if (now - since >= UPDATE_BANNER_DELAY_MS) {
+      offer();
+    }
+  };
+
+  const leave = (target: string, now: number): void => {
     disarm();
 
     if (!recordReload(target, now)) {
@@ -208,6 +232,69 @@ export function autoUpdater(reload: () => void, announce: () => void): AutoUpdat
     reloading = true;
     stashActivity(now);
     reload();
+  };
+
+  /**
+   * Acts on what the server said it serves. The answer took a while, so the moment is checked
+   * again: `usedBefore` is when the tab was last used as the question went out.
+   */
+  const settle = (result: BuildProbeResult, usedBefore: number): void => {
+    if (!watching || pending === null || reloading || refused) {
+      return;
+    }
+
+    const now = Date.now();
+
+    if (result.status === "same") {
+      // The server is back on the build this tab runs: there is nothing to move onto.
+      pending = null;
+      disarm();
+
+      return;
+    }
+
+    if (result.status === "failed") {
+      // A reload now could land on an error page. The next look asks again.
+      offerIfOverdue(now);
+
+      return;
+    }
+
+    pending = result.entry;
+
+    const untouched = document.visibilityState === "hidden" || lastUse === usedBefore;
+
+    if (untouched && !wouldInterrupt()) {
+      leave(result.entry, now);
+    } else {
+      offerIfOverdue(now);
+    }
+  };
+
+  const go = (target: string, now: number): void => {
+    if (confirm === undefined) {
+      leave(target, now);
+
+      return;
+    }
+
+    if (confirmingReload) {
+      return;
+    }
+
+    const usedBefore = lastUse;
+
+    confirmingReload = true;
+
+    // Inside a promise, so a `confirm` that throws counts as no answer too.
+    void new Promise<BuildProbeResult>((resolve) => {
+      resolve(confirm());
+    })
+      .catch((): BuildProbeResult => ({ status: "failed" }))
+      .then((result) => {
+        confirmingReload = false;
+        settle(result, usedBefore);
+      });
   };
 
   /** `arrived`: the person just came back to the tab and hasn't touched it yet. */
@@ -223,8 +310,8 @@ export function autoUpdater(reload: () => void, announce: () => void): AutoUpdat
 
     if (quiet && !wouldInterrupt()) {
       go(pending, now);
-    } else if (now - since >= UPDATE_BANNER_DELAY_MS) {
-      offer();
+    } else {
+      offerIfOverdue(now);
     }
   };
 
@@ -263,6 +350,8 @@ export function autoUpdater(reload: () => void, announce: () => void): AutoUpdat
         }
       };
     },
+
+    blockers: () => blockers,
 
     watch() {
       const used = (): void => {
@@ -317,7 +406,7 @@ export function autoUpdater(reload: () => void, announce: () => void): AutoUpdat
   };
 }
 
-const updater = autoUpdater(reloadForUpdate, announceAppUpdate);
+const updater = autoUpdater(reloadForUpdate, announceAppUpdate, () => probeBuildEntry());
 
 /** Tells the tab the server confirmed a newer build, served from the entry `target`. */
 export const noteUpdateAvailable = updater.note;
@@ -327,6 +416,9 @@ export const noteUpdateAvailable = updater.note;
  * or an unsaved edit. Call the returned release when it ends.
  */
 export const acquireAutoReloadBlocker = updater.block;
+
+/** How many of those holds are open. */
+export const autoReloadBlockers = updater.blockers;
 
 /** Starts reloading this tab onto newer builds at safe moments. Returns how to stop. */
 export const watchAutoUpdate = updater.watch;

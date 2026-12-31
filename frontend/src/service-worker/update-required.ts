@@ -53,15 +53,24 @@ function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-/** Result of checking which build the server currently serves for `/app/`. */
+/** Result of checking which build the server currently serves. */
 export type BuildProbeResult =
   | { readonly status: "newer"; readonly entry: string }
   | { readonly status: "same" }
   | { readonly status: "failed" };
 
 /**
+ * The page the probe reads the served build from. The server answers it with the same shell it
+ * serves at `/app/`, to anyone, and never from a cache. Asking for `/app/` itself would spend the
+ * signed-in person's pending flash, and signed out it would redirect to sign-in and record `/app/`
+ * as where to return.
+ */
+const PROBE_PATH = "/app/about";
+
+/**
  * Checks which build the server hands out now compared to this tab's entry script. Distinguishes
  * a confirmed match (`"same"`) from an offline, slow, error, or entry-less response (`"failed"`).
+ * The request carries no cookies and keeps none, so it can't touch the session.
  */
 export async function probeBuildEntry(
   network: typeof fetch = (...args) => fetch(...args),
@@ -77,11 +86,11 @@ export async function probeBuildEntry(
   const controller = new AbortController();
 
   const probe = async (): Promise<BuildProbeResult> => {
-    const page = new URL("/app/", doc.baseURI).href;
+    const page = new URL(PROBE_PATH, doc.baseURI).href;
 
     const response = await network(page, {
       cache: "no-store",
-      credentials: "same-origin",
+      credentials: "omit",
       headers: { Accept: "text/html" },
       signal: controller.signal,
     });

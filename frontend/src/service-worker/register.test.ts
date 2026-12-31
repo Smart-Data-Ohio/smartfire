@@ -58,7 +58,7 @@ class Link extends EventTarget {
   }
 }
 
-/** `/app/` as the server sends it now, naming `entry`. */
+/** The app's page as the server sends it now, naming `entry`. */
 const serves = (entry: string) =>
   vi.fn(
     async () =>
@@ -386,6 +386,93 @@ describe("a server that names another build than the page booted from", () => {
 
     expect(probe).toHaveBeenCalledTimes(2);
     expect(note).toHaveBeenCalledExactlyOnceWith(B);
+
+    stop();
+  });
+});
+
+describe("a server asked about a revision before", () => {
+  it("is asked again five minutes on, when a deploy still rolling out served the old page", async () => {
+    const f = await page();
+    const note = vi.fn<(target: string) => void>();
+
+    const probe = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(serves(A))
+      .mockImplementation(serves(B));
+
+    runs(A);
+    vi.stubGlobal("fetch", probe);
+    f.mutations.setBoot(BOOT);
+    const stop = f.watchWorkerUpdates(note);
+
+    f.noteServerRevision("def456");
+    await probed();
+
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(note).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(240_000);
+    f.noteServerRevision("def456");
+    await probed();
+
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(60_000);
+    f.noteServerRevision("def456");
+    await probed();
+
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(note).toHaveBeenCalledExactlyOnceWith(B);
+
+    stop();
+  });
+
+  it("is asked again five minutes on about a newer build too, which a rollback can take away", async () => {
+    const f = await page();
+    const note = vi.fn<(target: string) => void>();
+    const probe = serves(B);
+
+    runs(A);
+    vi.stubGlobal("fetch", probe);
+    f.mutations.setBoot(BOOT);
+    const stop = f.watchWorkerUpdates(note);
+
+    f.noteServerRevision("def456");
+    await probed();
+    vi.advanceTimersByTime(240_000);
+    f.noteServerRevision("def456");
+    await probed();
+
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(60_000);
+    f.noteServerRevision("def456");
+    await probed();
+
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(note).toHaveBeenCalledTimes(2);
+    expect(note).toHaveBeenLastCalledWith(B);
+
+    stop();
+  });
+
+  it("asks without credentials for the public page, which leaves the session untouched", async () => {
+    const f = await page();
+    const probe = serves(A);
+
+    runs(A);
+    vi.stubGlobal("fetch", probe);
+    f.mutations.setBoot(BOOT);
+    const stop = f.watchWorkerUpdates(vi.fn<(target: string) => void>());
+
+    f.noteServerRevision("def456");
+    await probed();
+
+    expect(probe).toHaveBeenCalledExactlyOnceWith(
+      `${location.origin}/app/about`,
+      expect.objectContaining({ cache: "no-store", credentials: "omit" }),
+    );
 
     stop();
   });

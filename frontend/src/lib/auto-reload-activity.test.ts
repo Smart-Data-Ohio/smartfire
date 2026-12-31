@@ -34,7 +34,14 @@ it("drops a stash that a later load finds, such as a reload by hand", () => {
 
   expect(takeStashedActivity(50_001 + ACTIVITY_STASH_MS)).toBeNull();
   expect(sessionStorage.getItem(KEY)).toBeNull();
-  expect(ACTIVITY_STASH_MS).toBe(30_000);
+  expect(ACTIVITY_STASH_MS).toBe(300_000);
+});
+
+it("still counts when the next page took minutes to connect, as during a deploy", () => {
+  noteLastInput(1_000);
+  stashActivity(50_000);
+
+  expect(takeStashedActivity(50_000 + 240_000)).toEqual({ lastInputAt: 1_000 });
 });
 
 it.each([

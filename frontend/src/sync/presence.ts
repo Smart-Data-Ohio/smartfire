@@ -406,7 +406,8 @@ export class Presence extends Context.Service<
         // for the next heartbeat, which would otherwise restart the server's idle clock.
         inputBuffered = false;
 
-        if (carried !== null) {
+        // Input the new page already had, before it connected, is newer than what it carried.
+        if (carried !== null && lastInputAt === null) {
           lastInputAt = carried.lastInputAt;
           noteLastInput(lastInputAt);
         }

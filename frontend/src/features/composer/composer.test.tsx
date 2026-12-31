@@ -5,6 +5,7 @@ import type { GroupMentionCheck } from "../../gen/GroupMentionCheck.ts";
 import type { ScheduledMessage } from "../../gen/ScheduledMessage.ts";
 import type { Thread } from "../../gen/Thread.ts";
 import { showAccountPreferences } from "../../lib/appearance.ts";
+import { autoReloadBlockers } from "../../service-worker/auto-update.ts";
 import { emptyTimeline, initialState } from "../../store/state.ts";
 import { store } from "../../store/store.ts";
 import { composerActions } from "../../sync/composer-actions.ts";
@@ -14,6 +15,7 @@ import { clearCommandCache } from "./autocomplete/suggestions.ts";
 import { Composer } from "./composer.tsx";
 import { draftKey, readDraft, writeDraft } from "./draft.ts";
 import { cancelReply, snapshotReply, startReply } from "./reply-store.ts";
+import { resetStickers } from "./sticker-store.ts";
 
 const ROOM = 12;
 
@@ -684,6 +686,95 @@ describe("a Drive grant finishing after send", () => {
       "",
       expect.objectContaining({ driveFileIds: ["budget"] }),
     );
+  });
+});
+
+describe("what an automatic reload would drop", () => {
+  it("holds reloads off while the composer has Drive files, until the last is removed", async () => {
+    serveDrive();
+    render(<Composer roomId={ROOM} placeholder="Message" />);
+
+    expect(autoReloadBlockers()).toBe(0);
+
+    await attachDrive("Roadmap");
+    await attachDrive("Budget");
+
+    expect(autoReloadBlockers()).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Roadmap" }));
+
+    expect(autoReloadBlockers()).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Budget" }));
+
+    expect(autoReloadBlockers()).toBe(0);
+  });
+
+  it("holds reloads off while it replies to a message, and lets go when it closes", () => {
+    const quoted = messageFixture(9, ROOM);
+
+    store.setState({ messages: { [quoted.id]: quoted } });
+    render(<Composer roomId={ROOM} placeholder="Message" />);
+
+    expect(autoReloadBlockers()).toBe(0);
+
+    act(() => startReply(quoted));
+
+    expect(autoReloadBlockers()).toBe(1);
+
+    act(() => cancelReply(draftKey(ROOM, null)));
+
+    expect(autoReloadBlockers()).toBe(0);
+
+    act(() => startReply(quoted));
+    cleanup();
+
+    expect(autoReloadBlockers()).toBe(0);
+  });
+
+  it("holds reloads off while a new thread's first message has a sticker picked", async () => {
+    resetStickers();
+    vi.spyOn(composerActions, "stickerCatalog").mockResolvedValue({
+      stickers: [
+        {
+          id: 1,
+          name: "Wave",
+          description: "Wave sticker",
+          tags: "hello",
+          imageUrl: "/stickers/1",
+          stillUrl: "/stickers/1",
+          animated: false,
+          uploaderId: 1,
+          createdAt: "2026-10-12T12:00:00Z",
+          updatedAt: "2026-10-12T12:00:00Z",
+        },
+      ],
+      capacity: 60,
+    });
+    render(<Composer roomId={ROOM} placeholder="Message" onSubmit={() => Promise.resolve()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sticker" }));
+
+    const picker = await screen.findByRole("dialog", { name: "Send a sticker" });
+
+    expect(autoReloadBlockers()).toBe(0);
+
+    fireEvent.click(within(picker).getByRole("option", { name: "Wave" }));
+
+    expect(await screen.findByRole("button", { name: "Remove Wave sticker" })).toBeTruthy();
+    expect(autoReloadBlockers()).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Wave sticker" }));
+
+    expect(autoReloadBlockers()).toBe(0);
+  });
+
+  it("holds nothing for text alone, which the draft keeps", () => {
+    render(<Composer roomId={ROOM} placeholder="Message" />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+      target: { value: "Half a message" },
+    });
+
+    expect(autoReloadBlockers()).toBe(0);
   });
 });
 

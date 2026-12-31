@@ -6,8 +6,11 @@
 
 const KEY = "smartfire:auto-reload-activity";
 
-/** How long after a reload its stash still counts: long enough for the next page to connect. */
-export const ACTIVITY_STASH_MS = 30_000;
+/**
+ * How long after a reload its stash still counts: long enough for the next page to connect, even
+ * through a deploy that keeps the server away for minutes.
+ */
+export const ACTIVITY_STASH_MS = 300_000;
 
 /** What an automatic reload left behind; `null` for a tab nobody had used. */
 export interface StashedActivity {

@@ -12,6 +12,30 @@ const WORKER_CHECK_SPACING_MS = 60_000;
 /** A tab left open and visible asks for a newer worker this often. */
 const WORKER_CHECK_INTERVAL_MS = 15 * 60_000;
 
+/** A revision the server answered about is asked about again once this long has passed. */
+const REVISION_RECHECK_MS = 300_000;
+
+/**
+ * How asking the server about a revision it named went. No answer is final. Mid-deploy an older
+ * instance can still answer with the build this page runs, and a newer build can be rolled back
+ * before the page moved onto it, then deployed again.
+ */
+type RevisionProbe =
+  | { readonly kind: "asked"; readonly at: number }
+  | { readonly kind: "answered"; readonly at: number };
+
+/** Whether `probe` is recent enough that its revision needn't be asked about again yet. */
+function stillFresh(probe: RevisionProbe | undefined, now: number): boolean {
+  if (probe === undefined) {
+    return false;
+  }
+
+  // An ask the server never answered, such as a 503 mid-deploy, retries sooner.
+  const wait = probe.kind === "answered" ? REVISION_RECHECK_MS : WORKER_CHECK_SPACING_MS;
+
+  return now - probe.at < wait;
+}
+
 interface WorkerRegistration {
   update(): Promise<WorkerRegistration | undefined>;
 }
@@ -99,9 +123,7 @@ const revisionOf = (boot: Boot | null): string | null =>
  */
 export function watchWorkerUpdates(note: NoteUpdate = noteUpdateAvailable): () => void {
   let booted = revisionOf(store.getState().boot);
-  // `"settled"` once a server response confirmed or ruled out an update; otherwise last attempt ms
-  // so a transient 503 during a rolling deploy retries after the spacing window.
-  const probed = new Map<string, "settled" | number>();
+  const probed = new Map<string, RevisionProbe>();
 
   const shown = (): void => {
     if (document.visibilityState === "visible") {
@@ -130,17 +152,16 @@ export function watchWorkerUpdates(note: NoteUpdate = noteUpdateAvailable): () =
       return;
     }
 
-    const prior = probed.get(revision);
     const now = Date.now();
 
-    if (prior === "settled" || (prior !== undefined && now - prior < WORKER_CHECK_SPACING_MS)) {
+    if (stillFresh(probed.get(revision), now)) {
       return;
     }
 
-    probed.set(revision, now);
+    probed.set(revision, { kind: "asked", at: now });
     void serverChanged().then((result) => {
       if (result.status !== "failed") {
-        probed.set(revision, "settled");
+        probed.set(revision, { kind: "answered", at: now });
       }
     });
   });
