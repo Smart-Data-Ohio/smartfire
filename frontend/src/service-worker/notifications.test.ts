@@ -219,7 +219,8 @@ async function worker(tabs: readonly Tab[] = [{ url: `${origin}/app/r/12` }]) {
     if (handler === undefined) throw new Error(`Missing ${name} worker handler`);
 
     await handler({ ...event, waitUntil: (work: Promise<unknown>) => completions.push(work) });
-    await Promise.all(completions);
+    // The cache upkeep a page's report starts has no cache here; what the worker says is asserted.
+    await Promise.allSettled(completions);
   }
 
   return {
@@ -724,5 +725,88 @@ describe("pushes WebKit and Android must always show", () => {
 
     expect(f.log).toEqual(["focus client-1", `navigate client-1 ${origin}/app/`]);
     expect(f.clients.openWindow).not.toHaveBeenCalled();
+  });
+});
+
+describe("a window running an older build", () => {
+  const update = (page: string) => ({ kind: "smartfire:update-available", version: "a", page });
+
+  it("is told a newer one is live when it reports its own", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }]);
+    const [source] = f.windows;
+
+    await f.signal("message", {
+      data: { kind: "smartfire:page-build", page: `${origin}/app/assets/index-00000000.js` },
+      source,
+    });
+
+    expect(source?.postMessage).toHaveBeenCalledWith(
+      update(`${origin}/app/assets/index-aaaaaaaa.js`),
+    );
+  });
+
+  it("hears nothing while it runs the worker's build", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }]);
+    const [source] = f.windows;
+
+    await f.signal("message", {
+      data: { kind: "smartfire:page-build", page: `${origin}/app/assets/index-aaaaaaaa.js` },
+      source,
+    });
+
+    expect(source?.postMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "smartfire:update-available" }),
+    );
+  });
+});
+
+describe("a push subscription the browser changed", () => {
+  const key = new Uint8Array([4, 1, 2, 3]).buffer;
+  const dropped = { endpoint: "https://push.test/old", options: { applicationServerKey: key } };
+  const changed = (oldEndpoint: string | null) => ({ type: "push-subscription-changed", oldEndpoint });
+
+  it("subscribes again with the same key when the browser left none, and tells open windows", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }, { url: `${origin}/app/r/12` }]);
+
+    await f.signal("pushsubscriptionchange", { oldSubscription: dropped, newSubscription: null });
+
+    expect(f.subscribe).toHaveBeenCalledExactlyOnceWith({
+      userVisibleOnly: true,
+      applicationServerKey: key,
+    });
+
+    for (const window of f.windows) {
+      expect(window.postMessage).toHaveBeenCalledWith(changed("https://push.test/old"));
+    }
+  });
+
+  it("keeps the replacement the browser made", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }]);
+
+    await f.signal("pushsubscriptionchange", {
+      oldSubscription: dropped,
+      newSubscription: { endpoint: "https://push.test/new" },
+    });
+
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.windows[0]?.postMessage).toHaveBeenCalledWith(changed("https://push.test/old"));
+  });
+
+  it("still tells windows when it can't subscribe again", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }]);
+
+    f.subscribe.mockRejectedValueOnce(new DOMException("Not allowed", "NotAllowedError"));
+    await f.signal("pushsubscriptionchange", { oldSubscription: dropped, newSubscription: null });
+
+    expect(f.windows[0]?.postMessage).toHaveBeenCalledWith(changed("https://push.test/old"));
+  });
+
+  it("leaves subscribing to the page when the browser names no earlier subscription", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }]);
+
+    await f.signal("pushsubscriptionchange", {});
+
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.windows[0]?.postMessage).toHaveBeenCalledWith(changed(null));
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  announcesNewerBuild,
   asksAboutPageLoad,
   CALL_ACTIVE,
   callActiveMessage,
@@ -7,9 +8,12 @@ import {
   notificationNavigateHref,
   PAGE_BUILD,
   pageBuildMessage,
+  PUSH_SUBSCRIPTION_CHANGED,
+  pushSubscriptionChange,
   REQUEST_PAGE_BUILD,
   requestsPageBuild,
   routeOutcome,
+  UPDATE_AVAILABLE,
 } from "./messages.ts";
 
 const origin = "https://smartfire.test";
@@ -118,6 +122,42 @@ describe("call reports", () => {
       { kind: PAGE_BUILD, active: true },
     ]) {
       expect(callActiveMessage({ data: value })).toBeNull();
+    }
+  });
+});
+
+describe("update notices", () => {
+  it("recognizes the worker's notice of a newer build", () => {
+    expect(
+      announcesNewerBuild({
+        data: { kind: UPDATE_AVAILABLE, version: "b", page: `${origin}/app/assets/index-b.js` },
+      }),
+    ).toBe(true);
+
+    for (const value of [null, "smartfire:update-available", {}, { kind: PAGE_BUILD }]) {
+      expect(announcesNewerBuild({ data: value })).toBe(false);
+    }
+  });
+});
+
+describe("push subscription changes", () => {
+  it("carries the endpoint the browser replaced, when it knows one", () => {
+    expect(
+      pushSubscriptionChange({
+        data: { type: PUSH_SUBSCRIPTION_CHANGED, oldEndpoint: "https://push.test/old" },
+      }),
+    ).toEqual({ replacedEndpoint: "https://push.test/old" });
+
+    for (const oldEndpoint of [null, undefined, 12, { toString: 12 }]) {
+      expect(
+        pushSubscriptionChange({ data: { type: PUSH_SUBSCRIPTION_CHANGED, oldEndpoint } }),
+      ).toEqual({ replacedEndpoint: null });
+    }
+  });
+
+  it("ignores other messages", () => {
+    for (const value of [null, "push-subscription-changed", {}, { type: "badge-pushed" }]) {
+      expect(pushSubscriptionChange({ data: value })).toBeNull();
     }
   });
 });

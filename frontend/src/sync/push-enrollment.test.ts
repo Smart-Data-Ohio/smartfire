@@ -9,6 +9,7 @@ import {
   enablePushNotifications,
   inspectPush,
   keepPushSubscriptionFresh,
+  onSyncReconnect,
   PUSH_ENROLLMENT_LOCK,
   PUSH_REFRESH_INTERVAL_MS,
   type PushBrowser,
@@ -563,6 +564,44 @@ describe("explicit browser push enrollment", () => {
     expect(f.createPushSubscription).not.toHaveBeenCalled();
     expect(f.subscribe).not.toHaveBeenCalled();
     expect(f.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it("saves the subscription the browser changed in place of the one it replaced", async () => {
+    const f = fixture("granted");
+    const NEW_ENDPOINT = "https://fcm.googleapis.com/fcm/send/changed";
+
+    f.getSubscription.mockResolvedValue({
+      ...f.subscription,
+      endpoint: NEW_ENDPOINT,
+      toJSON: () => ({ endpoint: NEW_ENDPOINT, keys: { p256dh: "p256-new", auth: "auth-new" } }),
+    });
+
+    // Without the endpoint it replaced, a subscription the server doesn't list stays unsaved.
+    await expect(tryRefreshPushSubscription(f.browser, f.api)).resolves.toBe(true);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
+
+    await expect(tryRefreshPushSubscription(f.browser, f.api, ENDPOINT)).resolves.toBe(true);
+    expect(f.createPushSubscription).toHaveBeenCalledExactlyOnceWith({
+      endpoint: NEW_ENDPOINT,
+      p256dhKey: "p256-new",
+      authKey: "auth-new",
+      deviceClass: "mobile",
+      replaceSubscriptionId: 1,
+      expectedUserId: meFixture.user.id,
+    });
+    expect(f.subscribe).not.toHaveBeenCalled();
+  });
+
+  it("saves nothing for a changed subscription whose earlier one this account never saved", async () => {
+    const f = fixture("granted");
+    const NEW_ENDPOINT = "https://fcm.googleapis.com/fcm/send/changed";
+
+    f.getSubscription.mockResolvedValue({ ...f.subscription, endpoint: NEW_ENDPOINT });
+
+    await expect(
+      tryRefreshPushSubscription(f.browser, f.api, "https://fcm.googleapis.com/fcm/send/other"),
+    ).resolves.toBe(true);
+    expect(f.createPushSubscription).not.toHaveBeenCalled();
   });
 
   it("replaces a saved subscription made for an old server key in the background", async () => {
@@ -1714,5 +1753,208 @@ describe("keeping a long-lived app's push subscription fresh", () => {
     page.show("visible");
     await settled();
     expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  describe("beyond the page being shown", () => {
+    const CHANGED = "push-subscription-changed";
+
+    beforeEach(() => {
+      vi.useFakeTimers({ now: 1_000 });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      mutations.reset();
+    });
+
+    /** The browser and sync moments a refresh listens for. */
+    function moments() {
+      const view = new EventTarget();
+      const worker = new EventTarget();
+      const stopReconnect = vi.fn<() => void>();
+      let reconnected: () => void = () => undefined;
+
+      return {
+        view,
+        worker,
+        stopReconnect,
+        reconnect: () => reconnected(),
+        says: (data: { readonly type: string; readonly oldEndpoint?: string | null }) =>
+          worker.dispatchEvent(new MessageEvent("message", { data })),
+        sources: {
+          view,
+          worker,
+          onReconnect: (listener: () => void) => {
+            reconnected = listener;
+
+            return stopReconnect;
+          },
+        },
+      };
+    }
+
+    const flushed = () => vi.advanceTimersByTimeAsync(0);
+
+    it("refreshes when the browser is back online, the worker changes or sync reconnects, at most once per interval", async () => {
+      const page = new Page();
+      const m = moments();
+      const refresh = vi.fn(async (_replaced: string | null) => true);
+      const stop = keepPushSubscriptionFresh(page, Date.now, refresh, m.sources);
+
+      page.visibilityState = "hidden";
+      await flushed();
+      expect(refresh).toHaveBeenCalledTimes(1);
+
+      m.view.dispatchEvent(new Event("online"));
+      m.worker.dispatchEvent(new Event("controllerchange"));
+      m.reconnect();
+      await flushed();
+      expect(refresh).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(Date.now() + PUSH_REFRESH_INTERVAL_MS);
+      m.view.dispatchEvent(new Event("online"));
+      await flushed();
+      expect(refresh).toHaveBeenCalledTimes(2);
+
+      vi.setSystemTime(Date.now() + PUSH_REFRESH_INTERVAL_MS);
+      m.worker.dispatchEvent(new Event("controllerchange"));
+      await flushed();
+      expect(refresh).toHaveBeenCalledTimes(3);
+
+      vi.setSystemTime(Date.now() + PUSH_REFRESH_INTERVAL_MS);
+      m.reconnect();
+      await flushed();
+      expect(refresh).toHaveBeenCalledTimes(4);
+      expect(refresh).toHaveBeenLastCalledWith(null);
+
+      stop();
+    });
+
+    it("refreshes at once when the worker says the subscription changed, naming the one replaced", async () => {
+      const page = new Page();
+      const m = moments();
+      const refresh = vi.fn(async (_replaced: string | null) => true);
+      const stop = keepPushSubscriptionFresh(page, Date.now, refresh, m.sources);
+
+      await flushed();
+      m.says({ type: "badge-pushed" });
+      await flushed();
+      expect(refresh).toHaveBeenCalledTimes(1);
+
+      m.says({ type: CHANGED, oldEndpoint: "https://push.test/old" });
+      await flushed();
+      expect(refresh).toHaveBeenCalledTimes(2);
+      expect(refresh).toHaveBeenLastCalledWith("https://push.test/old");
+
+      // Saved: a later refresh has nothing left to replace.
+      m.says({ type: CHANGED, oldEndpoint: null });
+      await flushed();
+      expect(refresh).toHaveBeenCalledTimes(3);
+      expect(refresh).toHaveBeenLastCalledWith(null);
+
+      stop();
+    });
+
+    it("keeps a change that arrives mid-refresh, or whose save failed, until one finishes", async () => {
+      const page = new Page();
+      const m = moments();
+      const finishes: ((finished: boolean) => void)[] = [];
+
+      const refresh = vi.fn(
+        (_replaced: string | null) =>
+          new Promise<boolean>((resolve) => {
+            finishes.push(resolve);
+          }),
+      );
+
+      const stop = keepPushSubscriptionFresh(page, Date.now, refresh, m.sources);
+
+      await flushed();
+      m.says({ type: CHANGED, oldEndpoint: "https://push.test/old" });
+      await flushed();
+      expect(refresh).toHaveBeenCalledTimes(1);
+
+      finishes[0]?.(true);
+      await flushed();
+      expect(refresh).toHaveBeenCalledTimes(2);
+      expect(refresh).toHaveBeenLastCalledWith("https://push.test/old");
+
+      finishes[1]?.(false);
+      await flushed();
+      page.show("visible");
+      await flushed();
+      expect(refresh).toHaveBeenCalledTimes(3);
+      expect(refresh).toHaveBeenLastCalledWith("https://push.test/old");
+
+      finishes[2]?.(true);
+      await flushed();
+      vi.setSystemTime(Date.now() + PUSH_REFRESH_INTERVAL_MS);
+      page.show("visible");
+      await flushed();
+      expect(refresh).toHaveBeenLastCalledWith(null);
+
+      stop();
+    });
+
+    it("refreshes a page left open and visible every interval, and never a hidden one", async () => {
+      const page = new Page();
+      const m = moments();
+      const refresh = vi.fn(async (_replaced: string | null) => true);
+      const stop = keepPushSubscriptionFresh(page, Date.now, refresh, m.sources);
+
+      await flushed();
+      await vi.advanceTimersByTimeAsync(PUSH_REFRESH_INTERVAL_MS);
+      expect(refresh).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(PUSH_REFRESH_INTERVAL_MS);
+      expect(refresh).toHaveBeenCalledTimes(3);
+
+      page.visibilityState = "hidden";
+      await vi.advanceTimersByTimeAsync(PUSH_REFRESH_INTERVAL_MS * 3);
+      expect(refresh).toHaveBeenCalledTimes(3);
+
+      stop();
+    });
+
+    it("stops listening to all of it", async () => {
+      const page = new Page();
+      const m = moments();
+      const refresh = vi.fn(async (_replaced: string | null) => true);
+      const stop = keepPushSubscriptionFresh(page, Date.now, refresh, m.sources);
+
+      await flushed();
+      stop();
+      vi.setSystemTime(Date.now() + PUSH_REFRESH_INTERVAL_MS);
+      m.view.dispatchEvent(new Event("online"));
+      m.worker.dispatchEvent(new Event("controllerchange"));
+      m.says({ type: CHANGED, oldEndpoint: "https://push.test/old" });
+      page.show("visible");
+      await vi.advanceTimersByTimeAsync(PUSH_REFRESH_INTERVAL_MS * 2);
+
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(m.stopReconnect).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("hears sync come back from a dropped connection, not its first connection", () => {
+      const reconnected = vi.fn<() => void>();
+      const stop = onSyncReconnect(reconnected);
+
+      mutations.setConnection("online");
+      expect(reconnected).not.toHaveBeenCalled();
+
+      mutations.setConnection("reconnecting");
+      mutations.setConnection("online");
+      expect(reconnected).toHaveBeenCalledTimes(1);
+
+      mutations.setConnection("offline");
+      mutations.setConnection("online");
+      expect(reconnected).toHaveBeenCalledTimes(2);
+
+      stop();
+      mutations.setConnection("reconnecting");
+      mutations.setConnection("online");
+      expect(reconnected).toHaveBeenCalledTimes(2);
+    });
   });
 });
