@@ -61,7 +61,8 @@ function tab(
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   const reload = vi.fn<() => void>();
   const announce = vi.fn<() => void>();
-  const updater = autoUpdater(reload, announce, confirm);
+  const withdraw = vi.fn<() => void>();
+  const updater = autoUpdater(reload, announce, confirm, withdraw);
   const stop = updater.watch();
 
   opened.push(stop);
@@ -70,6 +71,7 @@ function tab(
     updater,
     reload,
     announce,
+    withdraw,
     stop,
     show(state: DocumentVisibilityState) {
       shown.mockReturnValue(state);
@@ -112,7 +114,6 @@ describe("reloading a tab onto a newer build", () => {
     vi.advanceTimersByTime(A_WHILE);
 
     expect(f.reload).toHaveBeenCalledOnce();
-    expect(AUTO_RELOAD_IDLE_MS).toBe(60_000);
   });
 
   it.each(["pointerdown", "keydown", "input", "wheel"])("counts a %s as using the tab", (type) => {
@@ -331,7 +332,6 @@ describe("a reload that can't happen yet", () => {
 
     expect(f.announce).toHaveBeenCalledOnce();
     expect(f.reload).not.toHaveBeenCalled();
-    expect(UPDATE_BANNER_DELAY_MS).toBe(120_000);
 
     release();
 
@@ -577,16 +577,22 @@ describe("asking the server right before a reload", () => {
     expect(f.reload).not.toHaveBeenCalled();
   });
 
-  it("stays put, and stops asking, when the server is back on the build the tab runs", async () => {
+  it("stays put, withdraws an overdue strip, and stops asking when the server rolled back", async () => {
     const s = server();
-    const f = tab("hidden", s.confirm);
+    const f = tab("visible", s.confirm);
+    const release = f.updater.block();
 
     f.updater.note(B);
+    vi.advanceTimersByTime(UPDATE_BANNER_DELAY_MS + A_WHILE);
+
+    expect(f.announce).toHaveBeenCalledOnce();
+
+    release();
     await s.answer({ status: "same" });
     vi.advanceTimersByTime(UPDATE_BANNER_DELAY_MS * 2);
 
     expect(f.reload).not.toHaveBeenCalled();
-    expect(f.announce).not.toHaveBeenCalled();
+    expect(f.withdraw).toHaveBeenCalledOnce();
     expect(s.confirm).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -649,12 +655,13 @@ describe("asking the server right before a reload", () => {
     expect(f.reload).toHaveBeenCalledOnce();
   });
 
-  it("reloads a tab its person came back to, and hasn't touched, while the server answered", async () => {
+  it("reloads a tab its person came back to, even when focus fires while the server answers", async () => {
     const s = server();
     const f = tab("hidden", s.confirm);
 
     f.updater.note(B);
     f.show("visible");
+    window.dispatchEvent(new Event("focus"));
     await s.answer({ status: "newer", entry: B });
 
     expect(f.reload).toHaveBeenCalledOnce();

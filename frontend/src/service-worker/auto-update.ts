@@ -13,6 +13,7 @@ import {
   type BuildProbeResult,
   probeBuildEntry,
   reloadForUpdate,
+  withdrawAppUpdate,
 } from "./update-required.ts";
 
 /** A visible tab reloads onto a newer build once nobody has touched it for this long. */
@@ -167,10 +168,13 @@ export function autoUpdater(
   reload: () => void,
   announce: () => void,
   confirm?: () => Promise<BuildProbeResult>,
+  withdraw?: () => void,
 ): AutoUpdater {
   let pending: string | null = null;
   let since = 0;
   let lastUse = Date.now();
+  // Real interaction only (excludes `focus`, which fires right after `visibilitychange` on arrival).
+  let lastInput = lastUse;
   let blockers = 0;
   let watching = false;
   let announced = false;
@@ -236,9 +240,9 @@ export function autoUpdater(
 
   /**
    * Acts on what the server said it serves. The answer took a while, so the moment is checked
-   * again: `usedBefore` is when the tab was last used as the question went out.
+   * again: `inputBefore` is when the person last interacted as the question went out.
    */
-  const settle = (result: BuildProbeResult, usedBefore: number): void => {
+  const settle = (result: BuildProbeResult, inputBefore: number): void => {
     if (!watching || pending === null || reloading || refused) {
       return;
     }
@@ -249,6 +253,11 @@ export function autoUpdater(
       // The server is back on the build this tab runs: there is nothing to move onto.
       pending = null;
       disarm();
+
+      if (announced) {
+        announced = false;
+        withdraw?.();
+      }
 
       return;
     }
@@ -262,7 +271,7 @@ export function autoUpdater(
 
     pending = result.entry;
 
-    const untouched = document.visibilityState === "hidden" || lastUse === usedBefore;
+    const untouched = document.visibilityState === "hidden" || lastInput === inputBefore;
 
     if (untouched && !wouldInterrupt()) {
       leave(result.entry, now);
@@ -282,7 +291,7 @@ export function autoUpdater(
       return;
     }
 
-    const usedBefore = lastUse;
+    const inputBefore = lastInput;
 
     confirmingReload = true;
 
@@ -293,7 +302,7 @@ export function autoUpdater(
       .catch((): BuildProbeResult => ({ status: "failed" }))
       .then((result) => {
         confirmingReload = false;
-        settle(result, usedBefore);
+        settle(result, inputBefore);
       });
   };
 
@@ -354,8 +363,15 @@ export function autoUpdater(
     blockers: () => blockers,
 
     watch() {
-      const used = (): void => {
+      const focused = (): void => {
         lastUse = Date.now();
+      };
+
+      const used = (): void => {
+        const now = Date.now();
+
+        lastUse = now;
+        lastInput = now;
       };
 
       const typed = (event: Event): void => {
@@ -364,6 +380,12 @@ export function autoUpdater(
         used();
 
         if (field !== null) {
+          for (const existing of written) {
+            if (!existing.isConnected) {
+              written.delete(existing);
+            }
+          }
+
           written.add(field);
         }
       };
@@ -383,7 +405,7 @@ export function autoUpdater(
       document.addEventListener("wheel", used, { capture: true, passive: true });
       document.addEventListener("input", typed, true);
       document.addEventListener("visibilitychange", shown);
-      window.addEventListener("focus", used);
+      window.addEventListener("focus", focused);
       window.addEventListener("online", again);
       watching = true;
       arm();
@@ -399,14 +421,19 @@ export function autoUpdater(
         document.removeEventListener("wheel", used, true);
         document.removeEventListener("input", typed, true);
         document.removeEventListener("visibilitychange", shown);
-        window.removeEventListener("focus", used);
+        window.removeEventListener("focus", focused);
         window.removeEventListener("online", again);
       };
     },
   };
 }
 
-const updater = autoUpdater(reloadForUpdate, announceAppUpdate, () => probeBuildEntry());
+const updater = autoUpdater(
+  reloadForUpdate,
+  announceAppUpdate,
+  () => probeBuildEntry(),
+  withdrawAppUpdate,
+);
 
 /** Tells the tab the server confirmed a newer build, served from the entry `target`. */
 export const noteUpdateAvailable = updater.note;

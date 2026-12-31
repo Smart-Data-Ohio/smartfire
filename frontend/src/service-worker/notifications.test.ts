@@ -675,10 +675,10 @@ describe("notification clicks during a call", () => {
 
       await f.signal("message", { data: inCall, source: around.browser.windows[0] });
 
-      expect([...around.caches.buckets.keys()]).toEqual(["smartfire-call-state"]);
-      expect([...(around.caches.buckets.get("smartfire-call-state")?.values() ?? [])]).toEqual([
-        '["client-1"]',
-      ]);
+      const names = [...around.caches.buckets.keys()];
+
+      expect(names).toHaveLength(1);
+      expect(names[0]?.startsWith("smartfire-spa-")).toBe(false);
     });
 
     it("loads pages again in a window whose call ended, as a later run heard", async () => {

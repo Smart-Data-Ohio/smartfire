@@ -82,7 +82,7 @@ export const RECONNECT_COUNTDOWN_SECONDS = 30;
 
 const ONLINE_REJOIN_GRACE_MS = 3_000;
 
-const RECOVERY_ATTEMPT_TIMEOUT_MS = 12_000;
+const RECOVERY_ATTEMPT_TIMEOUT_MS = 20_000;
 
 const METER_INTERVAL_MS = 100;
 
@@ -326,6 +326,7 @@ export class CallController {
   #recoveryDeadline: ReturnType<typeof setTimeout> | null = null;
   #recoveryAttempt = 0;
   #wakeRecovery: (() => void) | null = null;
+  #wakeBackoff: (() => void) | null = null;
   #reconnectTimer: ReturnType<typeof setInterval> | null = null;
   #authTimer: ReturnType<typeof setInterval> | null = null;
   #authCheck: Promise<void> | null = null;
@@ -723,7 +724,11 @@ export class CallController {
 
       this.#stopRecovery();
       this.#afkSource = null;
-      this.#audio = null;
+
+      if (terminalJoinError(error)) {
+        this.#audio = null;
+      }
+
       await this.#disconnectCurrent();
 
       if (current()) {
@@ -1477,13 +1482,17 @@ export class CallController {
     }
   }
 
-  /** A network change interrupts both backoff and a join stuck on the old connection. */
+  /**
+   * A real network switch or manual retry interrupts both backoff and a join stuck on the old
+   * connection; `wakeRecovery()` wakes only backoff sleeps so a healthy in-flight join keeps going.
+   */
   #waitForRecovery(delay: number, connect?: () => Promise<void>): Promise<void> {
     return new Promise((resolve, reject) => {
       const clear = () => {
         if (this.#wakeRecovery !== wake) return;
         clearTimeout(timer);
         this.#wakeRecovery = null;
+        this.#wakeBackoff = null;
       };
 
       const wake = () => {
@@ -1501,6 +1510,7 @@ export class CallController {
 
       const timer = setTimeout(wake, delay);
       this.#wakeRecovery = wake;
+      this.#wakeBackoff = connect === undefined ? wake : null;
       void connect?.().finally(clear).then(resolve, reject);
     });
   }
@@ -1509,6 +1519,11 @@ export class CallController {
     if (this.#recoveryDeadline !== null) clearTimeout(this.#recoveryDeadline);
     this.#recoveryDeadline = null;
     this.#wakeRecovery?.();
+  }
+
+  /** Wakes a waiting recovery backoff without interrupting a join attempt already in flight. */
+  wakeRecovery(): void {
+    this.#wakeBackoff?.();
   }
 
   #clearOnlineGrace(): void {
@@ -1660,9 +1675,9 @@ export class CallController {
     return check;
   }
 
-  /** The tab became visible again: check access straight away. */
+  /** The tab became visible again: wake backoff and check access straight away. */
   visible(): void {
-    this.#wakeRecovery?.();
+    this.#wakeBackoff?.();
     void this.#checkAccess();
   }
 

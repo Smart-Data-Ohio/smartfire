@@ -10,6 +10,9 @@ let required = false;
 
 let kind: AppUpdateKind | null = null;
 
+/** True when the banner was opened solely by automatic update detection (not a failed load). */
+let announcedOnly = false;
+
 let checking: Promise<void> | null = null;
 
 const listeners = new Set<() => void>();
@@ -156,8 +159,21 @@ export function announceAppUpdate(): void {
     return;
   }
 
+  announcedOnly = !required;
   required = true;
   kind = "updated";
+  notify();
+}
+
+/** Closes the update strip after a rollback, unless a failed module load also opened it. */
+export function withdrawAppUpdate(): void {
+  if (!announcedOnly) {
+    return;
+  }
+
+  announcedOnly = false;
+  required = false;
+  kind = null;
   notify();
 }
 
@@ -168,6 +184,8 @@ export function announceAppUpdate(): void {
  * later failure re-checks, since a deploy can land after an offline blip.
  */
 export function requireAppUpdate(check: () => Promise<boolean> = newerBuildAvailable): void {
+  announcedOnly = false;
+
   if (!required || kind === null) {
     required = true;
     kind ??= "failed";

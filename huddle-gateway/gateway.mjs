@@ -769,6 +769,8 @@ export function createGateway(options) {
         let cleanUpstreamClose = false;
         let closeCode;
         let closeReason;
+        let upstreamClosedResolve;
+        const upstreamClosedDone = new Promise((resolve) => { upstreamClosedResolve = resolve; });
         let firstResolve;
         let firstReject;
         const firstSignal = new Promise((resolve, reject) => { firstResolve = resolve; firstReject = reject; });
@@ -796,13 +798,16 @@ export function createGateway(options) {
           } else {
             upstreamFailed = true;
           }
+          upstreamClosedResolve();
           if (buffered.length === 0) firstReject(new GatewayError("upstream_closed"));
         });
         upstream.once("error", () => {
           upstreamFailed = true;
+          upstreamClosedResolve();
           firstReject(new GatewayError("upstream_failed"));
         });
         abortController.signal.addEventListener("abort", () => {
+          upstreamClosedResolve();
           firstReject(new GatewayError("client_gone"));
           upstream.terminate();
         }, { once: true });
@@ -822,6 +827,17 @@ export function createGateway(options) {
         if (pending.lease?.denied || pending.lease?.cleanupStarted) throw new GatewayError("grant_denied", 403);
         postAuthorized = true;
         emit(config, "postauthorization_allowed");
+        if (upstream.readyState === WebSocket.CLOSING && !abortController.signal.aborted && !socket.destroyed) {
+          let closeTimer;
+          await Promise.race([
+            upstreamClosedDone,
+            new Promise((resolve) => {
+              closeTimer = setTimeout(resolve, config.requestTimeoutMs);
+              closeTimer.unref();
+            }),
+          ]);
+          clearTimeout(closeTimer);
+        }
         const upstreamClosed = upstream.readyState !== WebSocket.OPEN;
         if (abortController.signal.aborted || socket.destroyed || upstreamFailed || buffered.length === 0 ||
             (upstreamClosed && !cleanUpstreamClose)) {

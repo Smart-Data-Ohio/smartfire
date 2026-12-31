@@ -226,8 +226,10 @@ refresh that saves. The next refresh uses the record:
 - A subscription the server doesn't list is saved in place of the remembered row.
 - When the browser holds no subscription and notifications are still allowed, the app subscribes
   again, and the new subscription takes that row.
-- When the server no longer lists the remembered row, the device was removed from another one.
-  The app drops the record and saves nothing, so the device stays removed.
+- When the server no longer lists the remembered row, it was either removed from another device
+  or pruned after a 410 delivery failure before the app reopened. The app drops the record and
+  saves nothing rather than silently re-enrolling a removed device; Settings -> Devices offers
+  "Finish setting up" if notifications are still wanted there.
 
 Signing out drops the record. So does removing the device in settings, and another account
 signing in on the browser.
