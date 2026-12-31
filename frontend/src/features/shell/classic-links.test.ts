@@ -65,4 +65,52 @@ describe("links to classic pages", () => {
 
     expect(inPlaceTarget(link("/users/me/profile/edit"), origin, 7)).toBe("/app/settings");
   });
+
+  it("open the app's own screens in place, where a page load would end a call", () => {
+    expect(inPlaceTarget(link("/app/r/12/m/34"), origin)).toBe("/app/r/12/m/34");
+    expect(inPlaceTarget(link("/app/agents/7"), origin)).toBe("/app/agents/7");
+    expect(inPlaceTarget(link(`${origin}/app/search?q=a%20b#top`), origin)).toBe(
+      "/app/search?q=a%20b#top",
+    );
+    expect(inPlaceTarget(link("/app/"), origin)).toBe("/app/");
+    expect(inPlaceTarget(link("/app/people/7"), origin, 7)).toBe("/app/people/7");
+  });
+
+  it("leave the app's signed-out pages and files to the browser", () => {
+    for (const path of [
+      "/app/session/new",
+      "/app/session/transfers/abc",
+      "/app/two_factor/setup",
+      "/app/first_run",
+      "/app/passwords/new",
+      "/app/email_addresses/confirm/abc",
+      "/app/join/abc",
+      "/app/invite/abc",
+      "/app/about",
+      "/app/privacy",
+      "/app/terms",
+      "/app/oauth/error?error=denied",
+      "/app/_kitchen-sink",
+      "/app/assets/x.js",
+      "/app/service-worker.js",
+      "/app/offline.html",
+      "/app/manifest.webmanifest",
+    ]) {
+      expect(inPlaceTarget(link(path), origin), path).toBeNull();
+    }
+  });
+
+  it("leave an app link to its own window, a download or another origin to the browser", () => {
+    for (const anchor of [
+      link("https://example.com/app/r/12"),
+      link("/app/r/12", { target: "_blank" }),
+      link("/app/r/12", { download: "" }),
+    ]) {
+      expect(inPlaceTarget(anchor, origin), anchor.outerHTML).toBeNull();
+    }
+  });
+
+  it("leave a jump within the page to the browser, which never reloads for one", () => {
+    expect(inPlaceTarget(link("#fizzy-connection-title"), origin)).toBeNull();
+  });
 });

@@ -10,10 +10,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { NAVIGATE_NOTIFICATION } from "../../service-worker/messages.ts";
 import { initialState } from "../../store/state.ts";
 import { mutations, store } from "../../store/store.ts";
+import { type CallPhase, callStore, initialCallState } from "../huddle/call-store.ts";
 import { useNotificationNavigation } from "./notification-navigation.ts";
 
 afterEach(() => {
   store.setState(initialState, true);
+  callStore.setState(initialCallState, true);
   vi.unstubAllGlobals();
 });
 
@@ -41,20 +43,23 @@ async function openApp() {
 
   await act(() => router.load());
 
-  /** Sends what the service worker sends, and answers whether the app replied. */
-  async function click(href: string): Promise<boolean> {
+  /** Sends what the service worker sends, and gives back each answer the app posted. */
+  async function answers(href: string | null): Promise<readonly (boolean | string)[]> {
     const event = new MessageEvent("message", { data: { kind: NAVIGATE_NOTIFICATION, href } });
-    const postMessage = vi.fn();
+    const postMessage = vi.fn<(answer: boolean | string) => void>();
 
     Object.defineProperty(event, "ports", { value: [{ postMessage }] });
     await act(async () => {
       serviceWorker.dispatchEvent(event);
     });
 
-    return postMessage.mock.calls.length > 0;
+    return postMessage.mock.calls.map(([answer]) => answer);
   }
 
-  return { app, click, location: () => router.history.location };
+  /** Whether the app replied to a click on `href`. */
+  const click = async (href: string): Promise<boolean> => (await answers(href)).length > 0;
+
+  return { app, click, answers, location: () => router.history.location };
 }
 
 it("answers the worker and opens the destination in place", async () => {
@@ -97,4 +102,37 @@ it("stops answering when the app unmounts", async () => {
   f.app.unmount();
 
   expect(await f.click("/app/r/12")).toBe(false);
+});
+
+it.each<CallPhase>(["prejoin", "connecting", "connected", "reconnecting"])(
+  "tells the worker a call is %s, so a page outside the app doesn't load over it",
+  async (phase) => {
+    const f = await openApp();
+
+    callStore.setState({ phase });
+
+    expect(await f.answers(null)).toEqual(["in-call"]);
+    expect(f.location().href).toBe("/app/r/99");
+  },
+);
+
+it.each<CallPhase>(["idle", "failed"])(
+  "leaves a page outside the app to the worker while the call is %s",
+  async (phase) => {
+    const f = await openApp();
+
+    callStore.setState({ phase });
+
+    expect(await f.answers(null)).toEqual(["unhandled"]);
+    expect(f.location().href).toBe("/app/r/99");
+  },
+);
+
+it("opens an app destination in place during a call, which keeps the call", async () => {
+  const f = await openApp();
+
+  callStore.setState({ phase: "connected" });
+
+  expect(await f.answers("/app/r/12/t/56?m=34")).toEqual([true]);
+  expect(f.location().href).toBe("/app/r/12/t/56?m=34");
 });

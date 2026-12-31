@@ -1,6 +1,26 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-afterEach(() => vi.unstubAllGlobals());
+/** How long the worker waits for an open app to answer a click (`ROUTE_ACK_MS`). */
+const ROUTE_ACK_MS = 3_000;
+
+// Only the answer's wait is faked: a silent page costs these tests no real seconds.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+/** Lets a message already posted between ports arrive: Node delivers it on a later loop turn. */
+async function delivered(): Promise<void> {
+  for (let turn = 0; turn < 3; turn += 1) {
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+  }
+}
 
 interface NotificationOptions {
   readonly data: { readonly badge: number | null; readonly path: string };
@@ -13,6 +33,14 @@ interface WorkerEvent {
   readonly waitUntil?: (completion: Promise<unknown>) => void;
 }
 
+/** What a window (`source`) or the browser itself tells the worker. */
+interface WorkerSignal {
+  readonly data?: object;
+  readonly source?: object;
+  readonly oldSubscription?: object | null;
+  readonly newSubscription?: object | null;
+}
+
 const origin = "https://smartfire.test";
 
 interface Tab {
@@ -23,6 +51,10 @@ interface Tab {
   readonly controlled?: boolean;
   /** The signed-in app is listening, so it answers a navigation message. */
   readonly mounted?: boolean;
+  /** The app is in a call, which a page load in its window would end. */
+  readonly inCall?: boolean;
+  /** How long the app takes to answer (a minimized window waking up); at once by default. */
+  readonly answersAfterMs?: number;
   /** "refused" rejects on a live window; "closed" also finds the tab already gone. */
   readonly focus?: "granted" | "refused" | "closed";
   readonly navigate?: "loads" | "rejects" | "unavailable";
@@ -79,12 +111,27 @@ function browser(tabs: readonly Tab[]) {
       }),
       postMessage: vi.fn(
         (
-          message: { readonly kind?: string; readonly href?: string },
+          message: { readonly kind?: string; readonly href?: string | null },
           transfer?: readonly MessagePort[],
         ) => {
-          if (tab.mounted && message.kind === "smartfire:navigate-notification") {
+          if (!tab.mounted || message.kind !== "smartfire:navigate-notification") return;
+
+          const answer = () => {
+            // A page outside the app: the app only says whether a call keeps it from loading one.
+            if (message.href === null) {
+              transfer?.[0]?.postMessage(tab.inCall ? "in-call" : "unhandled");
+
+              return;
+            }
+
             log.push(`route ${id} ${message.href}`);
             transfer?.[0]?.postMessage(true);
+          };
+
+          if (tab.answersAfterMs === undefined) {
+            answer();
+          } else {
+            setTimeout(answer, tab.answersAfterMs);
           }
         },
       ),
@@ -116,6 +163,7 @@ async function worker(tabs: readonly Tab[] = [{ url: `${origin}/app/r/12` }]) {
   const handlers = new Map<string, (event: WorkerEvent) => Promise<void> | void>();
   const { log, windows, clients } = browser(tabs);
   const showNotification = vi.fn(async () => undefined);
+  const subscribe = vi.fn(async (_options: PushSubscriptionOptionsInit) => ({}));
 
   const setAppBadge = vi.fn(async (): Promise<void> => undefined);
 
@@ -128,7 +176,7 @@ async function worker(tabs: readonly Tab[] = [{ url: `${origin}/app/r/12` }]) {
       precache: [],
     },
     navigator: { setAppBadge },
-    registration: { showNotification },
+    registration: { showNotification, pushManager: { subscribe } },
     clients,
     addEventListener: (name: string, handler: (event: WorkerEvent) => Promise<void> | void) => {
       handlers.set(name, handler);
@@ -158,12 +206,27 @@ async function worker(tabs: readonly Tab[] = [{ url: `${origin}/app/r/12` }]) {
 
   async function click(data: NonNullable<WorkerEvent["notification"]>["data"]) {
     const close = vi.fn();
+    const clicked = dispatch("notificationclick", { notification: { close, data } });
 
-    await dispatch("notificationclick", { notification: { close, data } });
+    // An answering app's reply lands first; then a silent one's wait runs out.
+    await delivered();
+    await vi.advanceTimersByTimeAsync(ROUTE_ACK_MS);
+    await clicked;
     expect(close).toHaveBeenCalledOnce();
   }
 
-  return { dispatch, click, log, windows, clients, showNotification, setAppBadge };
+  /** Delivers `signal` to the worker and waits for whatever it extended the event with. */
+  async function signal(name: string, event: WorkerSignal) {
+    const completions: Promise<unknown>[] = [];
+    const handler = handlers.get(name);
+
+    if (handler === undefined) throw new Error(`Missing ${name} worker handler`);
+
+    await handler({ ...event, waitUntil: (work: Promise<unknown>) => completions.push(work) });
+    await Promise.all(completions);
+  }
+
+  return { dispatch, click, signal, log, windows, clients, showNotification, setAppBadge, subscribe };
 }
 
 describe("shared worker notifications", () => {
@@ -418,6 +481,79 @@ describe("notification clicks", () => {
 
     expect(f.log).toEqual([`navigate client-1 ${origin}/app/r/12`]);
     expect(f.windows[0]?.focus).toHaveBeenCalledOnce();
+  });
+});
+
+describe("notification clicks during a call", () => {
+  it("routes in place when the app answers only after its window wakes", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99`, mounted: true, answersAfterMs: 2_500 }]);
+
+    await f.click({ path: "/rooms/12" });
+
+    expect(f.log).toEqual(["focus client-1", "route client-1 /app/r/12"]);
+    expect(f.windows[0]?.navigate).not.toHaveBeenCalled();
+  });
+
+  it("still routes in place, keeping the call, when the destination is in the app", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99`, mounted: true, inCall: true }]);
+
+    await f.click({ path: "/rooms/12" });
+
+    expect(f.log).toEqual(["focus client-1", "route client-1 /app/r/12"]);
+  });
+
+  it("opens a page outside the app in its own window instead of loading it over the call", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99`, mounted: true, inCall: true }]);
+
+    await f.click({ path: "/no/such/screen" });
+
+    expect(f.log).toEqual(["focus client-1", `open ${origin}/no/such/screen`]);
+    expect(f.windows[0]?.navigate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the call's window when the browser refuses to open another", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99`, mounted: true, inCall: true }]);
+
+    f.clients.openWindow.mockRejectedValueOnce(
+      new DOMException("Not allowed to open a window.", "InvalidAccessError"),
+    );
+    await f.click({ path: "/no/such/screen" });
+
+    expect(f.log).toEqual(["focus client-1"]);
+    expect(f.windows[0]?.navigate).not.toHaveBeenCalled();
+  });
+
+  it("never loads a page over a window that reported a call, even when it doesn't answer", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }]);
+
+    await f.signal("message", {
+      data: { kind: "smartfire:call-active", active: true },
+      source: f.windows[0],
+    });
+    await f.click({ path: "/rooms/12" });
+
+    expect(f.log).toEqual(["focus client-1", `open ${origin}/app/r/12`]);
+    expect(f.windows[0]?.navigate).not.toHaveBeenCalled();
+  });
+
+  it("loads the destination again once the window reports its call ended", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }]);
+    const [source] = f.windows;
+
+    await f.signal("message", { data: { kind: "smartfire:call-active", active: true }, source });
+    await f.signal("message", { data: { kind: "smartfire:call-active", active: false }, source });
+    await f.click({ path: "/rooms/12" });
+
+    expect(f.log).toEqual(["focus client-1", `navigate client-1 ${origin}/app/r/12`]);
+  });
+
+  it("loads a signed-out app page at once, without waiting for an answer it can't give", async () => {
+    const f = await worker([{ url: `${origin}/app/session/new` }]);
+    const close = vi.fn();
+
+    await f.dispatch("notificationclick", { notification: { close, data: { path: "/rooms/12" } } });
+
+    expect(f.log).toEqual(["focus client-1", `navigate client-1 ${origin}/app/r/12`]);
   });
 });
 
