@@ -187,6 +187,7 @@ export class FakeTransport implements CallTransport {
   #audioBitrate = DEFAULT_AUDIO_BITRATE;
   readonly #startedAt = Date.now();
   readonly #clips: FakeClip[] = [];
+  readonly #callHooks = this.#hooks();
 
   constructor(roomId: number) {
     this.#roomId = roomId;
@@ -217,7 +218,7 @@ export class FakeTransport implements CallTransport {
         this.#emit({ type: "changed" });
       }
     });
-    window.__smartfireHuddle = this.#hooks();
+    window.__smartfireHuddle = this.#callHooks;
   }
 
   async disconnect(): Promise<void> {
@@ -519,7 +520,7 @@ export class FakeTransport implements CallTransport {
     this.#remoteScreens.clear();
     this.#microphone = false;
 
-    if (window.__smartfireHuddle !== undefined) {
+    if (window.__smartfireHuddle === this.#callHooks) {
       delete window.__smartfireHuddle;
     }
   }

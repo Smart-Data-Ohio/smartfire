@@ -43,7 +43,7 @@ export function listenForNetworkChanges(controller: CallController): () => void 
     const switched = previous !== "" && current !== "" && previous !== current;
     previous = current;
 
-    if (switched || callStore.getState().phase === "reconnecting") controller.networkChanged();
+    if (switched || callStore.getState().recovering) controller.networkChanged();
   };
 
   const offline = () => controller.networkOffline();

@@ -16,7 +16,7 @@ import { SpeakingRing } from "../../ui/speaking-ring.tsx";
 import { Toggle } from "../../ui/toggle.tsx";
 import { usePhoneLayout } from "../panes/use-right-pane.ts";
 import { callController } from "./call-controller.ts";
-import { type CallPhase, livePhase, useCall } from "./call-store.ts";
+import { type CallPhase, controlsLive, livePhase, useCall } from "./call-store.ts";
 import { useCallViewCovers, useCallViewNavigation } from "./call-view-cover.ts";
 import { DevicePickers, MeterBar, ShareQualityPicker } from "./device-pickers.tsx";
 import { formatConnectionStats, formatVideoTrackStats } from "./engine/stats.ts";
@@ -244,7 +244,8 @@ export default function HuddleDockPanel({ compact = false }: HuddleDockProps) {
   const viewedRoomId = useParams({ strict: false }).roomId ?? null;
   const streaming = useCall((state) => state.streaming !== null);
   const live = livePhase(phase);
-  const elapsed = useElapsed(phase === "connected" || phase === "reconnecting");
+  const canControl = useCall(controlsLive);
+  const elapsed = useElapsed(live);
   const beaming = useJoinBeam(phase, roomId);
   const phone = usePhoneLayout();
   // A phone's call view is the URL's (`call=1`), a page over the room (call-view-cover.ts).
@@ -255,7 +256,6 @@ export default function HuddleDockPanel({ compact = false }: HuddleDockProps) {
     return null;
   }
 
-  const connected = phase === "connected";
   const inRoom = viewedRoomId === roomId;
   const shown = phone ? covering : inRoom && viewOpen;
 
@@ -350,7 +350,7 @@ export default function HuddleDockPanel({ compact = false }: HuddleDockProps) {
                   size="sm"
                   aria-pressed={!microphone}
                   data-off={!microphone || undefined}
-                  disabled={!connected || !canPublish || busy.microphone}
+                  disabled={!canControl || !canPublish || busy.microphone}
                   onClick={() => void callController.toggleMute()}
                 />
               </SpeakingRing>
@@ -360,7 +360,7 @@ export default function HuddleDockPanel({ compact = false }: HuddleDockProps) {
                 size="sm"
                 aria-pressed={deafened}
                 data-off={deafened || undefined}
-                disabled={!live}
+                disabled={!canControl}
                 onClick={() => void callController.toggleDeafen()}
               />
               <IconButton
@@ -369,7 +369,7 @@ export default function HuddleDockPanel({ compact = false }: HuddleDockProps) {
                 size="sm"
                 aria-pressed={camera}
                 data-on={camera || undefined}
-                disabled={!connected || !canPublish || busy.camera}
+                disabled={!canControl || !canPublish || busy.camera}
                 onClick={() => void callController.toggleCamera()}
               />
               <IconButton
@@ -379,7 +379,7 @@ export default function HuddleDockPanel({ compact = false }: HuddleDockProps) {
                 className="huddle-dock-share"
                 aria-pressed={screen}
                 data-on={screen || undefined}
-                disabled={!connected || !canPublish || busy.screen || streaming}
+                disabled={!canControl || !canPublish || busy.screen || streaming}
                 onClick={() => void callController.toggleScreenShare()}
               />
               {/* The phone bar holds five controls; its call view carries the soundboard. */}
