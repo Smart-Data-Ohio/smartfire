@@ -551,7 +551,8 @@ export function createGateway(options) {
         await checkGrant(lease.grant, undefined, lease.owners.size > 0);
         emit(config, "active_grant_allowed");
       } catch {
-        denyLease(lease, "active_grant_denied");
+        // A check may finish after an unused reservation was released.
+        if (leases.get(lease.key) === lease) denyLease(lease, "active_grant_denied");
       } finally {
         lease.checking = false;
       }
@@ -585,6 +586,7 @@ export function createGateway(options) {
         generation: 0,
         reservations: new Set(),
         owners: new Set(),
+        hadOwner: false,
         interval: null,
         graceTimer: null,
         checking: false,
@@ -609,7 +611,15 @@ export function createGateway(options) {
     if (!lease) return;
     lease.reservations.delete(pending);
     pending.lease = null;
-    scheduleLeaseCleanup(lease);
+    if (lease.owners.size || lease.reservations.size || lease.cleanupStarted) return;
+    if (lease.hadOwner) {
+      scheduleLeaseCleanup(lease);
+    } else {
+      // A terminal resume never owned a participant. Removing one after grace
+      // could instead remove the caller's immediate full rejoin.
+      stopLeaseTimers(lease);
+      if (leases.get(lease.key) === lease) leases.delete(lease.key);
+    }
   }
 
   function bridge(upstream, downstream, buffered, grant, pending) {
@@ -624,6 +634,7 @@ export function createGateway(options) {
     pending.lease = null;
     const state = { upstream, downstream, grant, lease, terminated: false };
     lease.owners.add(state);
+    lease.hadOwner = true;
     activeConnections.add(state);
 
     const ordinaryClose = () => {
@@ -743,12 +754,16 @@ export function createGateway(options) {
 
         const buffered = [];
         let bufferedBytes = 0;
+        let upstreamFailed = false;
+        let closeCode = 1000;
+        let closeReason;
         let firstResolve;
         let firstReject;
         const firstSignal = new Promise((resolve, reject) => { firstResolve = resolve; firstReject = reject; });
         const bufferMessage = (data, isBinary) => {
           bufferedBytes += data.length;
           if (buffered.length >= MAX_BUFFERED_SIGNAL_MESSAGES || bufferedBytes > MAX_BUFFERED_SIGNAL_BYTES) {
+            upstreamFailed = true;
             firstReject(new GatewayError("signal_buffer_exceeded"));
             upstream.terminate();
             return;
@@ -757,8 +772,17 @@ export function createGateway(options) {
           if (buffered.length === 1) firstResolve();
         };
         upstream.on("message", bufferMessage);
-        upstream.once("close", () => firstReject(new GatewayError("upstream_closed")));
-        upstream.once("error", () => firstReject(new GatewayError("upstream_failed")));
+        upstream.once("close", (code, reason) => {
+          // ws validates wire codes. Its synthetic no-status and abnormal
+          // closure codes cannot be sent in a close frame.
+          if (code !== 1005 && code !== 1006) closeCode = code;
+          closeReason = reason;
+          if (buffered.length === 0) firstReject(new GatewayError("upstream_closed"));
+        });
+        upstream.once("error", () => {
+          upstreamFailed = true;
+          firstReject(new GatewayError("upstream_failed"));
+        });
         abortController.signal.addEventListener("abort", () => {
           firstReject(new GatewayError("client_gone"));
           upstream.terminate();
@@ -779,7 +803,7 @@ export function createGateway(options) {
         if (!sameGrant(initialGrant, confirmedGrant)) throw new GatewayError("grant_changed", 403);
         if (pending.lease?.denied || pending.lease?.cleanupStarted) throw new GatewayError("grant_denied", 403);
         emit(config, "postauthorization_allowed");
-        if (abortController.signal.aborted || socket.destroyed || upstream.readyState !== WebSocket.OPEN) {
+        if (abortController.signal.aborted || socket.destroyed || upstreamFailed || buffered.length === 0) {
           throw new GatewayError("connection_lost");
         }
 
@@ -789,7 +813,16 @@ export function createGateway(options) {
         pendingUpgrades.delete(pending);
         downstreamServer.handleUpgrade(request, socket, head, (downstream) => {
           socket.resume();
-          bridge(upstream, downstream, buffered, confirmedGrant, pending);
+          if (upstream.readyState === WebSocket.OPEN) {
+            bridge(upstream, downstream, buffered, confirmedGrant, pending);
+            return;
+          }
+          // LiveKit can send Leave{RECONNECT} and close before the second
+          // authorization returns. The SDK needs that signal to join afresh.
+          downstream.once("error", () => downstream.terminate());
+          for (const { data, isBinary } of buffered) downstream.send(data, { binary: isBinary });
+          downstream.close(closeCode, closeReason);
+          emit(config, "connection_terminal_signal_forwarded");
         });
       } catch (error) {
         if (upstream) upstream.terminate();
