@@ -47,15 +47,17 @@ async function waitFor(predicate, timeoutMs = 1_000) {
 async function websocketAttempt(url, options = {}) {
   return new Promise((resolve) => {
     const socket = new WebSocket(url, options);
+    const messages = [];
+    socket.on("message", (data, isBinary) => messages.push({ data, isBinary }));
     let settled = false;
     socket.once("open", () => {
       settled = true;
-      resolve({ socket, status: 101 });
+      resolve({ socket, status: 101, messages });
     });
     socket.once("unexpected-response", (_request, response) => {
       response.resume();
       settled = true;
-      resolve({ socket, status: response.statusCode });
+      resolve({ socket, status: response.statusCode, messages });
     });
     socket.once("error", () => {
       if (!settled) resolve({ socket, status: 0 });
@@ -91,7 +93,7 @@ async function createHarness(overrides = {}) {
     leftStatus: 200,
     upstreamConnections: 0,
     upstreamUrls: [],
-    sendFirstSignal: true,
+    sendFirstSignal: (upstream) => upstream.send(Buffer.from("first-signal")),
     upstreamSockets: new Set(),
     removals: [],
     removalHook: null,
@@ -161,7 +163,7 @@ async function createHarness(overrides = {}) {
       state.upstreamUrls.push(request.url);
       state.upstreamSockets.add(upstream);
       upstream.once("close", () => state.upstreamSockets.delete(upstream));
-      if (state.sendFirstSignal) upstream.send(Buffer.from("first-signal"));
+      state.sendFirstSignal?.(upstream);
     });
   });
   const livekitPort = await listen(livekit);
@@ -319,6 +321,78 @@ test("reauthorizes after the first upstream signal and removes a revoked partici
   await waitFor(() => harness.state.removals.length === 1);
   assert.deepEqual(harness.state.removals[0].body, { room: GRANT.room_name, identity: GRANT.identity });
   assert.match(harness.state.removals[0].authorization, /^Bearer [^.]+\.[^.]+\.[^.]+$/);
+});
+
+const leaveSignal = Buffer.from("Leave{RECONNECT}");
+
+function terminalResume({ state, gatewayPort }, status = 200, code = 4001) {
+  const postAuth = state.authorizeCalls + 2;
+  state.sendFirstSignal = (upstream) => {
+    upstream.send(leaveSignal);
+    upstream.send("last signal");
+    if (code === null) upstream.close();
+    else upstream.close(code, "reconnect");
+  };
+  state.authorizeHook = async (call) => {
+    if (call !== postAuth) return null;
+    // Hold post-authorization until LiveKit has completed the close handshake.
+    await waitFor(() => state.upstreamSockets.size === 0);
+    return { status, body: GRANT };
+  };
+  return websocketAttempt(`ws://127.0.0.1:${gatewayPort}/rtc?access_token=${TOKEN}&reconnect=1`);
+}
+
+test("forwards final signals after post-authorization without cleaning up a never-owned lease", async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const { state } = harness;
+  const result = await terminalResume(harness);
+  assert.equal(state.authorizeCalls, 2);
+  assert.equal(result.status, 101);
+  const [code, reason] = await once(result.socket, "close");
+  assert.equal(code, 4001);
+  assert.equal(reason.toString(), "reconnect");
+  assert.deepEqual(result.messages, [
+    { data: leaveSignal, isBinary: true },
+    { data: Buffer.from("last signal"), isBinary: false },
+  ]);
+  assert.ok(state.decisions.some(({ type }) => type === "connection_terminal_signal_forwarded"));
+  const checks = state.grantChecks;
+  await new Promise((resolve) => setTimeout(resolve, 160));
+  assert.equal(state.grantChecks, checks);
+  assert.deepEqual(state.leftPosts, []);
+  assert.deepEqual(state.removals, []);
+});
+
+test("rejects a revoked terminal resume and enforces removal without forwarding signals", async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const result = await terminalResume(harness, 403);
+  assert.equal(harness.state.authorizeCalls, 2);
+  assert.equal(result.status, 403);
+  assert.deepEqual(result.messages, []);
+  assert.equal(harness.state.removals.length, 1);
+  assert.deepEqual(harness.state.removals[0].body, { room: GRANT.room_name, identity: GRANT.identity });
+});
+
+test("a terminal resume during grace still cleans up the previous owner once", async (t) => {
+  const harness = await createHarness({ reconnectGraceMs: 180 });
+  t.after(() => harness.close());
+  const { state } = harness;
+  const first = await websocketAttempt(`ws://127.0.0.1:${harness.gatewayPort}/rtc?access_token=${TOKEN}`);
+  assert.equal(first.status, 101);
+  first.socket.close();
+  await once(first.socket, "close");
+  await waitFor(() => state.upstreamSockets.size === 0);
+  const result = await terminalResume(harness, 200, null);
+  assert.equal(state.authorizeCalls, 4);
+  assert.equal(result.status, 101);
+  const [code] = await once(result.socket, "close");
+  assert.equal(code, 1000);
+  assert.deepEqual(result.messages[0], { data: leaveSignal, isBinary: true });
+  assert.deepEqual(state.removals, []);
+  await waitFor(() => state.leftPosts.length === 1 && state.removals.length === 1);
+  assert.equal(state.decisions.filter(({ type }) => type === "reconnect_grace_expired").length, 1);
 });
 
 test("periodic denial closes both sockets and triggers participant removal", async (t) => {
@@ -503,7 +577,7 @@ test("times out stalled backend bodies and upstreams that never signal", async (
 
   const stalledUpstream = await createHarness({ requestTimeoutMs: 60 });
   t.after(() => stalledUpstream.close());
-  stalledUpstream.state.sendFirstSignal = false;
+  stalledUpstream.state.sendFirstSignal = null;
   const signalTimeout = await websocketAttempt(`ws://127.0.0.1:${stalledUpstream.gatewayPort}/rtc?access_token=${TOKEN}`);
   assert.equal(signalTimeout.status, 503);
   await waitFor(() => stalledUpstream.state.upstreamSockets.size === 0);
@@ -512,7 +586,7 @@ test("times out stalled backend bodies and upstreams that never signal", async (
 test("shutdown cancels a pending upgrade without waiting for its timeout", async (t) => {
   const harness = await createHarness({ requestTimeoutMs: 2_000 });
   t.after(() => harness.close());
-  harness.state.sendFirstSignal = false;
+  harness.state.sendFirstSignal = null;
   const pending = websocketAttempt(`ws://127.0.0.1:${harness.gatewayPort}/rtc?access_token=${TOKEN}`);
   await waitFor(() => harness.state.upstreamConnections === 1);
 
