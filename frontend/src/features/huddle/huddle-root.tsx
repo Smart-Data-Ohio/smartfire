@@ -4,6 +4,7 @@
  * the S5 sync signals, another account signing in, and the presence poll. Renders the device
  * check while one is open.
  */
+
 import { useNavigate } from "@tanstack/react-router";
 import { Suspense, useEffect } from "react";
 import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
@@ -11,7 +12,7 @@ import { store } from "../../store/store.ts";
 import { onHuddleSignal } from "../../sync/huddles.ts";
 import { callNotices, incomingCalls, setCallNavigator } from "./alerts.ts";
 import { CallToasts, RingBanner } from "./call-alerts.tsx";
-import { callController } from "./call-controller.ts";
+import { type CallController, callController } from "./call-controller.ts";
 import { callStore, useCall } from "./call-store.ts";
 import { noticeStore } from "./notices.ts";
 import { startPresencePolling } from "./presence.ts";
@@ -25,6 +26,39 @@ import "./huddle-presence.css";
 
 const PrejoinDialog = lazy(() => import("./prejoin-dialog.tsx"));
 
+export function listenForNetworkChanges(controller: CallController): () => void {
+  const connection =
+    "connection" in navigator && navigator.connection instanceof EventTarget
+      ? navigator.connection
+      : null;
+
+  const interfaceType = () =>
+    connection !== null && "type" in connection ? String(connection.type ?? "") : "";
+
+  let previous = interfaceType();
+
+  const changed = () => {
+    // The same event also fires for bandwidth and latency changes.
+    const current = interfaceType();
+    const switched = previous !== "" && current !== "" && previous !== current;
+    previous = current;
+
+    if (switched || callStore.getState().phase === "reconnecting") controller.networkChanged();
+  };
+
+  const offline = () => controller.networkOffline();
+  const online = () => controller.networkOnline();
+  window.addEventListener("offline", offline);
+  window.addEventListener("online", online);
+  connection?.addEventListener("change", changed);
+
+  return () => {
+    window.removeEventListener("offline", offline);
+    window.removeEventListener("online", online);
+    connection?.removeEventListener("change", changed);
+  };
+}
+
 export function HuddleRoot() {
   const prejoin = useCall((state) => state.phase === "prejoin");
   const navigate = useNavigate();
@@ -35,6 +69,7 @@ export function HuddleRoot() {
 
   useEffect(() => {
     const stopPolling = startPresencePolling();
+    const stopNetwork = listenForNetworkChanges(callController);
 
     const keyDown = (event: KeyboardEvent) => {
       callController.activity();
@@ -155,6 +190,7 @@ export function HuddleRoot() {
 
     return () => {
       stopPolling();
+      stopNetwork();
       stopPresence();
       stopAccount();
       stopBanners();

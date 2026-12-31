@@ -101,6 +101,7 @@ interface CallAudio {
 
 /** Everything the controller reaches outside itself, so tests can stand in for it. */
 export interface CallEnvironment {
+  readonly recoveryTimeoutMs?: number;
   join(roomId: number): Promise<HuddleCredentials>;
   leave(roomId: number): Promise<void>;
   leaveOnUnload(roomId: number): void;
@@ -204,6 +205,27 @@ function joinErrorMessage(error: Error): string {
   }
 }
 
+function terminalJoinError(error: Error): boolean {
+  switch (errorTag(error)) {
+    case "Unauthorized":
+    case "Forbidden":
+    case "NotFound":
+    case "Conflict":
+    case "Validation":
+    case "UnprocessableEntity":
+    case "StageAudienceFull":
+    case "HuddleRoomFull":
+      return true;
+    default:
+      // The SDK carries the gateway's refusal as an HTTP status.
+      return (
+        error.name === "NotAllowedError" ||
+        ("status" in error &&
+          (error.status === 401 || error.status === 403 || error.status === 404))
+      );
+  }
+}
+
 function disconnectMessage(reason: DisconnectReason): string {
   switch (reason) {
     case "removed":
@@ -213,7 +235,7 @@ function disconnectMessage(reason: DisconnectReason): string {
     case "replaced":
       return "This huddle connection was replaced by another connection.";
     default:
-      return "The huddle ended because the connection was lost. Try joining again.";
+      return "The connection dropped.";
   }
 }
 
@@ -289,12 +311,17 @@ export class CallController {
   #canPublishHint: boolean | null = null;
   #pushToTalkActive = false;
   #pushToTalkOpenedMic = false;
-  #microphoneBeforeDeafen = false;
+  // LiveKit unpublishes before reporting a disconnect. Its final snapshot
+  // cannot tell us whether the caller wanted the microphone open.
+  #audio: CallAudio | null = null;
+  #hadOffline = false;
+  #recoveryDeadline: ReturnType<typeof setTimeout> | null = null;
+  #wakeRecovery: (() => void) | null = null;
   #reconnectTimer: ReturnType<typeof setInterval> | null = null;
   #authTimer: ReturnType<typeof setInterval> | null = null;
   #authCheck: Promise<void> | null = null;
   #lastActivity = -Infinity;
-  #afkSource: { identity: string; roomId: number; audio: CallAudio } | null = null;
+  #afkSource: { identity: string; roomId: number } | null = null;
   #meterTimer: ReturnType<typeof setInterval> | null = null;
   #snapshotTimer: ReturnType<typeof setInterval> | null = null;
   #statsTimer: ReturnType<typeof setInterval> | null = null;
@@ -455,14 +482,16 @@ export class CallController {
     this.#autoExpandStream();
   }
 
-  #rememberAudio(microphoneEnabled: boolean): void {
-    if (this.#afkSource !== null) {
-      this.#afkSource.audio = {
-        microphoneEnabled,
-        deafened: this.#state.deafened,
-        microphoneBeforeDeafen: this.#microphoneBeforeDeafen,
-      };
-    }
+  #rememberAudio(microphoneEnabled: boolean, microphoneBeforeDeafen = false): void {
+    this.#audio = { microphoneEnabled, deafened: this.#state.deafened, microphoneBeforeDeafen };
+  }
+
+  #nextOperation(): number {
+    this.#operation += 1;
+    this.#stopRecovery();
+    this.#hadOffline = false;
+
+    return this.#operation;
   }
 
   // ── Joining ───────────────────────────────────────────────────────────────────────────────
@@ -474,7 +503,8 @@ export class CallController {
    * straight away; the token stays the authority on publishing.
    */
   async join(roomId: number, roomName: string, canPublishHint: boolean | null): Promise<void> {
-    await this.#join(roomId, roomName, canPublishHint, null);
+    const audio = this.#state.roomId === roomId ? this.#audio : null;
+    await this.#join(roomId, roomName, canPublishHint, audio);
   }
 
   async #join(
@@ -497,9 +527,9 @@ export class CallController {
     }
 
     this.#afkSource = null;
-    this.#operation += 1;
+    this.#audio = audio;
 
-    const operation = this.#operation;
+    const operation = this.#nextOperation();
     // Switching calls leaves the old one, reported as `leave()` reports it.
     const previous = state.roomId !== null && state.phase !== "idle" ? state.roomId : null;
 
@@ -523,7 +553,6 @@ export class CallController {
     const available = state.noise.available || (await this.#noiseSupported());
 
     if (operation !== this.#operation) return;
-    this.#microphoneBeforeDeafen = audio?.microphoneBeforeDeafen ?? false;
 
     this.#set({
       roomId,
@@ -554,7 +583,7 @@ export class CallController {
       return;
     }
 
-    await this.#connect(operation, audio);
+    await this.#connect(roomId, operation, audio);
   }
 
   async #noiseSupported(): Promise<boolean> {
@@ -563,14 +592,10 @@ export class CallController {
     return noiseSuppressionSupported();
   }
 
-  async #connect(operation: number, audio: CallAudio | null = null): Promise<void> {
-    const roomId = this.#state.roomId;
-
-    if (roomId === null) {
-      return;
+  async #connect(roomId: number, operation: number, audio: CallAudio | null): Promise<void> {
+    if (this.#recoveryDeadline === null) {
+      this.#setPhase("connecting", `Connecting to ${this.#state.roomName}…`);
     }
-
-    this.#setPhase("connecting", `Connecting to ${this.#state.roomName}…`);
 
     let transport: CallTransport | null = null;
 
@@ -606,6 +631,8 @@ export class CallController {
         return;
       }
 
+      // Tracks can arrive during connect, before startAudio resolves.
+      transport.setDeafened(this.#state.deafened);
       await transport.connect(
         credentials.url,
         credentials.token,
@@ -621,12 +648,14 @@ export class CallController {
 
       await transport.startAudio().catch(() => undefined);
 
-      transport.setDeafened(this.#state.deafened);
+      if (operation !== this.#operation || transport !== this.#transport) return;
 
       // A listener's token can't publish, so LiveKit would reject the microphone outright:
       // they join subscribe-only. Push-to-talk joins with the microphone closed.
       const microphoneEnabled =
-        credentials.canPublish && (audio?.microphoneEnabled ?? !this.#pushToTalk());
+        credentials.canPublish &&
+        !this.#state.deafened &&
+        (audio?.microphoneEnabled ?? !this.#pushToTalk());
 
       if (credentials.canPublish) {
         await transport.setMicrophone(microphoneEnabled);
@@ -638,16 +667,11 @@ export class CallController {
         return;
       }
 
+      this.#stopRecovery();
+      this.#hadOffline = false;
+      this.#afkSource = { identity: credentials.identity, roomId };
+      this.#rememberAudio(microphoneEnabled, audio?.microphoneBeforeDeafen);
       this.#setPhase("connected", "Huddle active");
-      this.#afkSource = {
-        identity: credentials.identity,
-        roomId,
-        audio: {
-          microphoneEnabled,
-          deafened: this.#state.deafened,
-          microphoneBeforeDeafen: this.#microphoneBeforeDeafen,
-        },
-      };
       this.#set({ quality: "unknown" });
       this.#refreshSnapshot();
       this.#startAuthChecks();
@@ -670,10 +694,21 @@ export class CallController {
         return;
       }
 
-      await this.#disconnectCurrent();
       const error = caught instanceof Error ? caught : new Error(String(caught));
 
-      this.#setPhase("failed", joinErrorMessage(error), "Couldn’t join huddle");
+      if (this.#recoveryDeadline !== null && !terminalJoinError(error)) {
+        if (transport !== null && transport === this.#transport) await this.#drop(transport);
+
+        return;
+      }
+
+      this.#stopRecovery();
+      this.#afkSource = null;
+      await this.#disconnectCurrent();
+
+      if (operation === this.#operation) {
+        this.#setPhase("failed", joinErrorMessage(error), "Couldn’t join huddle");
+      }
     }
   }
 
@@ -727,7 +762,7 @@ export class CallController {
     const source = this.#afkSource;
 
     if (source?.identity !== moved.identity || source.roomId !== moved.sourceRoomId) return;
-    await this.#join(moved.roomId, moved.roomName, null, source.audio);
+    await this.#join(moved.roomId, moved.roomName, null, this.#audio);
 
     if (this.#state.phase === "connected" && this.#state.roomId === moved.roomId) {
       toast({
@@ -767,25 +802,29 @@ export class CallController {
     void this.#env.activity(roomId, identity).catch(() => undefined);
   }
 
-  async #rejoin(roomId: number): Promise<void> {
+  async #rejoin(roomId: number, mode: "once" | "recover" = "once"): Promise<void> {
     const state = this.#state;
 
     if (state.roomId !== roomId || !(activePhase(state.phase) || state.phase === "failed")) {
       return;
     }
 
+    const operation = this.#nextOperation();
+
+    if (mode === "recover") {
+      await this.#recoverLostConnection(roomId, operation, this.#audio);
+
+      return;
+    }
+
     this.#afkSource = null;
-    this.#operation += 1;
-
-    const operation = this.#operation;
-
     await this.#disconnectCurrent();
 
     if (operation !== this.#operation) {
       return;
     }
 
-    await this.#connect(operation);
+    await this.#connect(roomId, operation, this.#audio);
   }
 
   // ── The device check ──────────────────────────────────────────────────────────────────────
@@ -815,7 +854,7 @@ export class CallController {
   async confirmPrejoin(): Promise<void> {
     const state = this.#state;
 
-    if (state.phase !== "prejoin" || state.prejoin?.canJoin !== true) {
+    if (state.phase !== "prejoin" || state.roomId === null || state.prejoin?.canJoin !== true) {
       return;
     }
 
@@ -827,7 +866,7 @@ export class CallController {
     }
 
     this.#stopPreview();
-    await this.#connect(operation);
+    await this.#connect(state.roomId, operation, null);
   }
 
   async retryPrejoin(): Promise<void> {
@@ -1170,7 +1209,8 @@ export class CallController {
     const roomId = this.#state.roomId;
 
     this.#afkSource = null;
-    this.#operation += 1;
+    this.#audio = null;
+    this.#nextOperation();
     await this.#disconnectCurrent();
 
     if (roomId !== null) {
@@ -1191,11 +1231,16 @@ export class CallController {
   /** The page is going away, or another account signed in: end without waiting. */
   endForPageChange(): void {
     const roomId = this.#state.roomId;
+
     // Mid-connect the grant may already exist: report the leave then too.
-    const live = this.#transport !== null || this.#state.phase === "connecting";
+    const live =
+      this.#transport !== null ||
+      this.#state.phase === "connecting" ||
+      this.#recoveryDeadline !== null;
 
     this.#afkSource = null;
-    this.#operation += 1;
+    this.#audio = null;
+    this.#nextOperation();
     this.#endStreamOnDisconnect(true);
     this.#stopTimers();
     this.#stopPreview();
@@ -1219,8 +1264,10 @@ export class CallController {
 
   async #endForAccess(tag: string | null): Promise<void> {
     this.#afkSource = null;
-    this.#operation += 1;
+    const operation = this.#nextOperation();
     await this.#disconnectCurrent();
+
+    if (operation !== this.#operation) return;
     this.#setPhase(
       "failed",
       tag === "Forbidden" || tag === "NotFound"
@@ -1260,10 +1307,6 @@ export class CallController {
     this.#stopTimers();
     this.#stopPreview();
 
-    if (transport !== null) {
-      await transport.disconnect();
-    }
-
     this.#lastSnapshotKey = "";
     this.#autoExpanded = null;
     // A toggle still running on the old transport skips its own cleanup (it checks the
@@ -1275,6 +1318,10 @@ export class CallController {
       stats: null,
       busy: initialCallState.busy,
     });
+
+    if (transport !== null) {
+      await transport.disconnect();
+    }
   }
 
   #stopTimers(): void {
@@ -1291,6 +1338,9 @@ export class CallController {
       return;
     }
 
+    // A replacement is still connecting. Only its completed join can end recovery.
+    if (this.#recoveryDeadline !== null && event.type !== "disconnected") return;
+
     switch (event.type) {
       case "changed":
         this.#refreshSnapshot();
@@ -1303,6 +1353,7 @@ export class CallController {
 
         return;
       case "reconnected":
+        this.#hadOffline = false;
         this.#setPhase("connected", "Huddle active");
         this.#refreshSnapshot();
 
@@ -1333,25 +1384,105 @@ export class CallController {
   }
 
   async #unexpectedDisconnect(transport: CallTransport, reason: DisconnectReason): Promise<void> {
+    const roomId = this.#state.roomId;
+
+    if (reason === "lost" && roomId !== null) {
+      // A failed Room.connect can emit Disconnected before rejecting. The
+      // attempt already belongs to the loop, so don't restart its deadline.
+      if (this.#recoveryDeadline !== null) {
+        await this.#drop(transport);
+      } else {
+        await this.#rejoin(roomId, "recover");
+      }
+
+      return;
+    }
+
     // AFK enforcement can remove the transport before its move notification arrives.
     if (reason !== "removed") this.#afkSource = null;
-    this.#operation += 1;
-    this.#transport = null;
-    this.#unsubscribeTransport?.();
-    this.#unsubscribeTransport = null;
-    this.#pushToTalkActive = false;
-    this.#pushToTalkOpenedMic = false;
-    this.#stopTimers();
-    this.#stopPreview();
-    void transport.disconnect();
-    this.#lastSnapshotKey = "";
-    this.#set({ snapshot: EMPTY_SNAPSHOT, expandedVideoId: null, meter: 0 });
+    this.#nextOperation();
+    void this.#disconnectCurrent();
     this.#setPhase("failed", disconnectMessage(reason), "Huddle ended");
+  }
+
+  async #recoverLostConnection(
+    roomId: number,
+    operation: number,
+    audio: CallAudio | null,
+  ): Promise<void> {
+    const disconnecting = this.#disconnectCurrent();
+    this.#setPhase("reconnecting", "Connection interrupted. Reconnecting…");
+    this.#startReconnectCountdown();
+    // One deadline also covers a request or a transport that never settles.
+    this.#recoveryDeadline = setTimeout(() => {
+      if (operation !== this.#operation) return;
+      this.#nextOperation();
+      this.#afkSource = null;
+      void this.#disconnectCurrent();
+      this.#setPhase("failed", disconnectMessage("lost"), "Huddle ended");
+    }, this.#env.recoveryTimeoutMs ?? 60_000);
+
+    await disconnecting;
+    let delay = 1000;
+
+    while (operation === this.#operation && this.#recoveryDeadline !== null) {
+      if (navigator.onLine === false) {
+        await this.#waitForNetwork(1000);
+        continue;
+      }
+
+      await this.#connect(roomId, operation, audio);
+
+      if (operation !== this.#operation || this.#recoveryDeadline === null) return;
+      await this.#waitForNetwork(delay);
+      delay = Math.min(delay * 2, 10_000);
+    }
+  }
+
+  #waitForNetwork(delay: number): Promise<void> {
+    return new Promise((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        this.#wakeRecovery = null;
+        resolve();
+      };
+
+      const timer = setTimeout(wake, delay);
+      this.#wakeRecovery = wake;
+    });
+  }
+
+  #stopRecovery(): void {
+    if (this.#recoveryDeadline !== null) clearTimeout(this.#recoveryDeadline);
+    this.#recoveryDeadline = null;
+    this.#wakeRecovery?.();
+  }
+
+  networkOffline(): void {
+    if (livePhase(this.#state.phase)) this.#hadOffline = true;
+  }
+
+  networkOnline(): void {
+    if (this.#hadOffline || this.#state.phase === "reconnecting") this.networkChanged();
+  }
+
+  networkChanged(): void {
+    if (this.#recoveryDeadline !== null) {
+      this.#wakeRecovery?.();
+
+      return;
+    }
+
+    const { roomId, phase } = this.#state;
+
+    if (roomId !== null && livePhase(phase) && this.#transport !== null) {
+      void this.#rejoin(roomId, "recover");
+    }
   }
 
   // ── The reconnect countdown ───────────────────────────────────────────────────────────────
 
-  /** The SDK owns reconnection and may still recover, so expiry never forces a failure. */
+  /** The countdown is only a hint. Both the SDK and a fresh join may still recover. */
   #startReconnectCountdown(): void {
     this.#stopReconnectCountdown();
 
@@ -1453,6 +1584,7 @@ export class CallController {
 
   /** The tab became visible again: check access straight away. */
   visible(): void {
+    this.#wakeRecovery?.();
     void this.#checkAccess();
   }
 
@@ -1595,14 +1727,13 @@ export class CallController {
     }
 
     const enabling = !state.snapshot.microphoneEnabled;
-    const previousMicrophoneEnabled = this.#afkSource?.audio.microphoneEnabled ?? false;
+    const previousMicrophoneEnabled = this.#audio?.microphoneEnabled ?? false;
 
     this.#setBusy("microphone", true);
 
     try {
       // Speaking again while deafened undeafens, as in Slack and Discord.
       if (enabling && state.deafened) {
-        this.#microphoneBeforeDeafen = false;
         this.#set({ deafened: false });
         transport.setDeafened(false);
       }
@@ -1634,19 +1765,16 @@ export class CallController {
     const transport = this.#transport;
     const state = this.#state;
 
-    if (transport === null || !livePhase(state.phase)) {
+    if (transport === null || !livePhase(state.phase) || this.#recoveryDeadline !== null) {
       return;
     }
 
     const deafened = !state.deafened;
-    const reopenMicrophone = this.#microphoneBeforeDeafen;
-
-    this.#microphoneBeforeDeafen = deafened
-      ? (this.#afkSource?.audio.microphoneEnabled ?? false)
-      : false;
+    const reopenMicrophone = this.#audio?.microphoneBeforeDeafen ?? false;
+    const microphoneBeforeDeafen = deafened && (this.#audio?.microphoneEnabled ?? false);
 
     this.#set({ deafened });
-    this.#rememberAudio(!deafened && reopenMicrophone);
+    this.#rememberAudio(!deafened && reopenMicrophone, microphoneBeforeDeafen);
     transport.setDeafened(deafened);
 
     if (!state.canPublish) {

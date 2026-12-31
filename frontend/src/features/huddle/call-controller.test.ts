@@ -659,6 +659,7 @@ describe("the connection", () => {
     const { startedAt, roomName } = callStore.getState();
 
     if (muted) await controller.toggleMute();
+
     if (deafened) await controller.toggleDeafen();
     const microphone = vi.spyOn(FakeTransport.prototype, "setMicrophone");
 
@@ -690,6 +691,7 @@ describe("the connection", () => {
         deafened,
         reconnectSeconds: null,
       });
+
       if (deafened) await controller.toggleDeafen();
       expect(callStore.getState().snapshot.microphoneEnabled).toBe(!muted);
     } finally {
@@ -783,6 +785,7 @@ describe("lost connection recovery", () => {
     vi.spyOn(broken, "connect").mockRejectedValue(new Error("timeout"));
     vi.spyOn(env, "transport").mockResolvedValueOnce(broken);
     const phases: string[] = [];
+
     const stop = callStore.subscribe((state, previous) => {
       if (state.phase !== previous.phase) phases.push(state.phase);
     });
@@ -810,10 +813,12 @@ describe("lost connection recovery", () => {
     await controller.join(ROOM, "Lounge", null);
     await controller.toggleMute();
     const pending = Promise.withResolvers<HuddleCredentials>();
+
     const join = vi
       .spyOn(env, "join")
       .mockRejectedValueOnce(new Error("offline"))
       .mockReturnValueOnce(pending.promise);
+
     window.__smartfireHuddle?.disconnect("lost");
     await vi.advanceTimersByTimeAsync(59_999);
     expect(join).toHaveBeenCalledTimes(2);
@@ -883,9 +888,13 @@ describe("lost connection recovery", () => {
       window.__smartfireHuddle?.disconnect("lost");
       await vi.advanceTimersByTimeAsync(0);
       expect(join).toHaveBeenCalledOnce();
+
       if (change === "room") await controller.join(OTHER_ROOM, "Other", null);
+
       if (change === "role") await controller.roleChanged(ROOM, "speaker", false);
+
       if (change === "manual") await controller.reconnectNow();
+
       if (change === "AFK") {
         await controller.afkMoved({
           identity: `viewer-${ROOM}`,
@@ -895,6 +904,7 @@ describe("lost connection recovery", () => {
           timeoutMinutes: 1,
         });
       }
+
       await vi.advanceTimersByTimeAsync(65_000);
       expect(join).toHaveBeenCalledTimes(2);
       expect(callStore.getState()).toMatchObject({
@@ -952,10 +962,12 @@ describe("lost connection recovery", () => {
       const { controller, env } = harness();
       await controller.join(ROOM, "Lounge", null);
       const pending = Promise.withResolvers<HuddleCredentials>();
+
       const join = vi
         .spyOn(env, "join")
         .mockRejectedValueOnce(new Error("offline"))
         .mockReturnValueOnce(pending.promise);
+
       window.__smartfireHuddle?.disconnect("lost");
       await vi.advanceTimersByTimeAsync(0);
       controller[wake]();
