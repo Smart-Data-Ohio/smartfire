@@ -74,9 +74,25 @@ describe("notification navigation messages", () => {
       expect(notificationNavigateHref({ data: value }, origin)).toBeNull();
     }
   });
+
+  it.each([
+    "/app/about",
+    "/app/privacy",
+    "/app/terms",
+    "/app/session/new",
+    "/app/two_factor/setup",
+    "/app/oauth/error?reason=denied",
+    "/app/join/abc123",
+    "/app/offline.html",
+    "/app/assets/index-abCD1234.js",
+  ])("leaves %s to a page load: it mounts without the shell the app runs in", (href) => {
+    expect(
+      notificationNavigateHref({ data: { kind: NAVIGATE_NOTIFICATION, href } }, origin),
+    ).toBeNull();
+  });
 });
 
-describe("notification clicks for a page outside the app", () => {
+describe("notification clicks for a page the app can't open in place", () => {
   it("asks the page only with a null href", () => {
     expect(asksAboutPageLoad({ data: { kind: NAVIGATE_NOTIFICATION, href: null } })).toBe(true);
 

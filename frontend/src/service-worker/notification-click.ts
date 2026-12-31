@@ -10,7 +10,12 @@ const ROUTE_ACK_MS = 3_000;
 
 interface NotificationTarget {
   readonly url: string;
-  /** The path to route to inside an open app; `null` for a page the SPA doesn't have. */
+  /**
+   * The path to route to inside an open app; `null` for a page the app can't open in place. That
+   * is a page the SPA doesn't have, and one under `/app/` that mounts without the signed-in
+   * shell, such as two-factor setup or About: routing there would take the shell, and a call in
+   * it, down.
+   */
   readonly spaHref: string | null;
 }
 
@@ -57,29 +62,12 @@ export function resolveNotificationTarget(path: string | null, origin: string): 
   }
 
   const spaHref = `${spa}${url.hash}`;
+  const destination = new URL(spaHref, origin);
 
-  return { url: new URL(spaHref, origin).href, spaHref };
-}
-
-function showsApp(client: WindowClient): boolean {
-  const url = parseUrl(client.url);
-
-  return url !== null && isSpaPath(url.pathname);
-}
-
-/** The window to reuse: the app over other pages, then the focused, then a visible one. */
-export function preferredClient(
-  clients: readonly WindowClient[],
-  origin: string,
-): WindowClient | undefined {
-  const rank = (client: WindowClient) =>
-    (showsApp(client) ? 4 : 0) +
-    (client.focused ? 2 : 0) +
-    (client.visibilityState === "visible" ? 1 : 0);
-
-  return clients
-    .filter((client) => parseUrl(client.url)?.origin === origin)
-    .sort((a, b) => rank(b) - rank(a))[0];
+  return {
+    url: destination.href,
+    spaHref: isShellSpaPath(destination.pathname) ? spaHref : null,
+  };
 }
 
 /** Sign-in and public pages mount without the shell, so nothing there answers a click. */
@@ -90,9 +78,28 @@ function showsShell(client: WindowClient): boolean {
 }
 
 /**
+ * The window to reuse: the signed-in app over other pages, then the focused, then a visible one.
+ * A sign-in or public page under `/app/` is one of the other pages, however focused it is: it
+ * can't take the click in place, and the app in another window can.
+ */
+export function preferredClient(
+  clients: readonly WindowClient[],
+  origin: string,
+): WindowClient | undefined {
+  const rank = (client: WindowClient) =>
+    (showsShell(client) ? 4 : 0) +
+    (client.focused ? 2 : 0) +
+    (client.visibilityState === "visible" ? 1 : 0);
+
+  return clients
+    .filter((client) => parseUrl(client.url)?.origin === origin)
+    .sort((a, b) => rank(b) - rank(a))[0];
+}
+
+/**
  * Asks the app open in `client` to take the click, which keeps its page, live connection and
- * call. `href` is the screen to open, or `null` for a page the app doesn't have: it can't open
- * that, but it says when a page load would end a call.
+ * call. `href` is the screen to open, or `null` for a page the app can't open in place: it says
+ * instead when a page load would end a call.
  */
 export async function routeInPlace(
   client: WindowClient,

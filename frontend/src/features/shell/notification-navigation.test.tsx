@@ -87,6 +87,18 @@ it("ignores a destination outside the app", async () => {
   expect(f.location().href).toBe("/app/r/99");
 });
 
+it.each(["/app/about", "/app/two_factor/setup", "/app/session/new", "/app/oauth/error"])(
+  "leaves %s to the worker: opening it in place would take the shell, and its call, down",
+  async (href) => {
+    const f = await openApp();
+
+    callStore.setState({ phase: "connected" });
+
+    expect(await f.click(href)).toBe(false);
+    expect(f.location().href).toBe("/app/r/99");
+  },
+);
+
 it("leaves the click to the worker once another account has signed in", async () => {
   const f = await openApp();
 

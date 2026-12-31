@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { callClientRecord } from "./call-clients.ts";
 import {
   callActiveMessage,
   pageBuildMessage,
@@ -36,10 +37,74 @@ const currentPage = new URL(self.smartfireBuild.page, self.location.origin).href
 const pageBuilds = new Map<string, string>();
 
 /**
- * Windows that reported a call. A restarted worker has forgotten them until they report again,
- * but a page asked during a click still answers for itself.
+ * Windows that reported a call. The set is saved as it changes: the browser stops an idle worker,
+ * and the one a click starts would otherwise know of no call until its pages report again.
  */
 const activeCallClients = new Set<string>();
+
+const callRecord = callClientRecord(caches, self.location.origin);
+
+let recalledCalls: Promise<void> | null = null;
+
+let savedCalls: Promise<void> = Promise.resolve();
+
+/** Saves the set as it stands once earlier saves are done, so the last write is the latest. */
+function saveCallClients(): Promise<void> {
+  savedCalls = savedCalls.then(() => callRecord.write([...activeCallClients]));
+
+  return savedCalls;
+}
+
+/**
+ * Brings back, once, the calls an earlier run of this worker saved. Only windows still open
+ * count: a closed or reloaded one took its call with it.
+ */
+function recallCallClients(): Promise<void> {
+  recalledCalls ??= (async () => {
+    const remembered = await callRecord.read();
+
+    if (remembered.length === 0) {
+      return;
+    }
+
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const open = new Set(windows.map((client) => client.id));
+    const live = remembered.filter((id) => open.has(id));
+
+    for (const id of live) {
+      activeCallClients.add(id);
+    }
+
+    if (live.length < remembered.length) {
+      await saveCallClients();
+    }
+  })().catch(() => undefined);
+
+  return recalledCalls;
+}
+
+/**
+ * Records a window's report that its call started or ended. What the last run saved is brought
+ * back first: read afterwards, it would put back a call this report just ended.
+ */
+async function noteCall(id: string, active: boolean): Promise<void> {
+  await recallCallClients();
+
+  if (active) {
+    activeCallClients.add(id);
+  } else {
+    activeCallClients.delete(id);
+  }
+
+  await saveCallClients();
+}
+
+/** Whether the window reported a call, to this run of the worker or to an earlier one. */
+async function reportedCall(id: string): Promise<boolean> {
+  await recallCallClients();
+
+  return activeCallClients.has(id);
+}
 
 let maintenance: Promise<void> = Promise.resolve();
 
@@ -54,10 +119,18 @@ async function livePages(): Promise<readonly (string | null)[]> {
     }
   }
 
+  let closed = false;
+
   for (const id of activeCallClients) {
     if (!ids.has(id)) {
       activeCallClients.delete(id);
+      closed = true;
     }
+  }
+
+  if (closed) {
+    // Not waited for: a closed window left in the saved list is dropped when it is next read.
+    void saveCallClients();
   }
 
   return windows.map((client) => {
@@ -108,11 +181,7 @@ self.addEventListener("message", (event) => {
   const inCall = callActiveMessage(event);
 
   if (inCall !== null) {
-    if (inCall) {
-      activeCallClients.add(source.id);
-    } else {
-      activeCallClients.delete(source.id);
-    }
+    event.waitUntil(noteCall(source.id, inCall));
 
     return;
   }
@@ -333,6 +402,8 @@ self.addEventListener("notificationclick", (event) => {
 /** Exported in the worker's IIFE so the browser tests can run a click without a notification. */
 export async function openNotification(path: string | null): Promise<WindowClient | null> {
   const target = resolveNotificationTarget(path, self.location.origin);
+  // Read now, so it is known by the time the open app has answered or stayed silent.
+  void recallCallClients();
   // A worker can't navigate a window it doesn't control, so those can't show the destination.
   const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: false });
   const existing = preferredClient(clients, self.location.origin);
@@ -361,7 +432,7 @@ export async function openNotification(path: string | null): Promise<WindowClien
   }
 
   // Loading a page over a window that holds a call would end the call, so it opens in its own.
-  if (outcome === "in-call" || activeCallClients.has(client.id)) {
+  if (outcome === "in-call" || (await reportedCall(client.id))) {
     try {
       return (await self.clients.openWindow(target.url)) ?? client;
     } catch {

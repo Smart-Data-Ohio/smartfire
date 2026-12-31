@@ -1,4 +1,4 @@
-import { isSpaPath } from "../lib/screens.ts";
+import { isShellSpaPath } from "../lib/screens.ts";
 
 export const REQUEST_PAGE_BUILD = "smartfire:request-page-build";
 
@@ -6,7 +6,7 @@ export const PAGE_BUILD = "smartfire:page-build";
 
 /**
  * A notification click asks the open app to route itself; the app answers on the sent port. A
- * `null` href asks about a page the app doesn't have, which only a page load can show.
+ * `null` href asks about a page the app can't open in place, which only a page load can show.
  */
 export const NAVIGATE_NOTIFICATION = "smartfire:navigate-notification";
 
@@ -64,7 +64,11 @@ export function requestsPageBuild(event: Pick<MessageEvent<unknown>, "data">): b
   return value instanceof Object && "kind" in value && value.kind === REQUEST_PAGE_BUILD;
 }
 
-/** The SPA path, search and hash a notification click asks this page to open, else `null`. */
+/**
+ * The path, search and hash of the shell screen a notification click asks this page to open,
+ * else `null`. Sign-in and public pages under `/app/` mount without the shell: routing to one
+ * in place would take the shell, and a call in it, down.
+ */
 export function notificationNavigateHref(
   event: Pick<MessageEvent<unknown>, "data">,
   origin: string,
@@ -87,7 +91,7 @@ export function notificationNavigateHref(
 
     return url.origin === origin &&
       (url.protocol === "https:" || url.protocol === "http:") &&
-      isSpaPath(url.pathname)
+      isShellSpaPath(url.pathname)
       ? `${url.pathname}${url.search}${url.hash}`
       : null;
   } catch {
@@ -95,7 +99,7 @@ export function notificationNavigateHref(
   }
 }
 
-/** Whether a notification click asks this page about a destination outside the app. */
+/** Whether a notification click asks this page about a destination it can't open in place. */
 export function asksAboutPageLoad(event: Pick<MessageEvent<unknown>, "data">): boolean {
   const value = event.data;
 
