@@ -20,6 +20,8 @@ import { FakeTransport } from "./engine/fake.ts";
 import { liveKitTransport } from "./engine/livekit.ts";
 import { loadCameraQuality, loadDevicePreferences } from "./engine/preferences.ts";
 import { installVideoMedia, VideoMediaStub } from "./engine/sdk-testing.ts";
+import type { DisconnectReason } from "./engine/transport.ts";
+import { listenForNetworkChanges } from "./huddle-root.tsx";
 
 const ROOM = 8;
 
@@ -630,18 +632,78 @@ describe("the connection", () => {
     await controller.leave();
   });
 
-  it("ends with the reason when the connection drops, and Retry rejoins", async () => {
-    const { controller, calls } = harness();
+  it.each(["removed", "ended", "replaced"] satisfies DisconnectReason[])(
+    "ends a %s call without automatically rejoining",
+    async (reason) => {
+      vi.useFakeTimers();
+      const { controller, calls } = harness();
+      await controller.join(ROOM, "Lounge", null);
+      window.__smartfireHuddle?.disconnect(reason);
+      expect(callStore.getState()).toMatchObject({ phase: "failed", failureTitle: "Huddle ended" });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toEqual([`hold ${ROOM}`, `join ${ROOM}`]);
+      await controller.leave();
+    },
+  );
 
+  it.each([
+    { lost: true, muted: false, deafened: false },
+    { lost: true, muted: true, deafened: false },
+    { lost: true, muted: true, deafened: true },
+    { lost: false, muted: false, deafened: true },
+    { lost: false, muted: true, deafened: false },
+  ])("restores the caller's audio on a fresh connection %o", async ({ lost, muted, deafened }) => {
+    vi.useFakeTimers();
+    const { controller, calls, transports } = harness();
     await controller.join(ROOM, "Lounge", null);
-    window.__smartfireHuddle?.disconnect("lost");
+    const { startedAt, roomName } = callStore.getState();
 
-    await vi.waitFor(() => expect(callStore.getState().phase).toBe("failed"));
-    expect(callStore.getState().failureTitle).toBe("Huddle ended");
+    if (muted) await controller.toggleMute();
+    if (deafened) await controller.toggleDeafen();
+    const microphone = vi.spyOn(FakeTransport.prototype, "setMicrophone");
 
-    controller.retry();
-    await vi.waitFor(() => expect(callStore.getState().phase).toBe("connected"));
-    expect(calls.filter((call) => call.startsWith("join"))).toHaveLength(2);
+    try {
+      if (lost) {
+        window.__smartfireHuddle?.disconnect("lost");
+        expect(callStore.getState()).toMatchObject({
+          phase: "reconnecting",
+          roomId: ROOM,
+          startedAt,
+          roomName,
+          deafened,
+          reconnectSeconds: 30,
+        });
+        await vi.advanceTimersByTimeAsync(0);
+      } else {
+        await controller.reconnectNow();
+      }
+
+      expect(calls).toEqual([`hold ${ROOM}`, `join ${ROOM}`, `join ${ROOM}`]);
+      expect(transports[0]?.snapshot().participants).toEqual([]);
+      expect(transports[1]?.playbackVolume("other")).toBe(deafened ? 0 : 100);
+      expect(microphone).toHaveBeenCalledExactlyOnceWith(!muted && !deafened);
+      expect(callStore.getState()).toMatchObject({
+        phase: "connected",
+        roomId: ROOM,
+        startedAt,
+        roomName,
+        deafened,
+        reconnectSeconds: null,
+      });
+      if (deafened) await controller.toggleDeafen();
+      expect(callStore.getState().snapshot.microphoneEnabled).toBe(!muted);
+    } finally {
+      microphone.mockRestore();
+      await controller.leave();
+    }
+  });
+
+  it("keeps a manual mute when a role change renews a publishing grant", async () => {
+    const { controller } = harness();
+    await controller.join(ROOM, "Lounge", null);
+    await controller.toggleMute();
+    await controller.roleChanged(ROOM, "speaker", false);
+    expect(callStore.getState().snapshot.microphoneEnabled).toBe(false);
     await controller.leave();
   });
 
@@ -683,6 +745,288 @@ describe("the connection", () => {
     expect(check).toHaveBeenCalledTimes(2);
     expect(callStore.getState().phase).toBe("connected");
     await controller.leave();
+  });
+});
+
+describe("lost connection recovery", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  it.each([
+    ["Forbidden", "You no longer have access to this room."],
+    ["Unauthorized", "Your sign-in expired. Sign in again to join a huddle."],
+    ["NotFound", "You no longer have access to this room."],
+    ["HuddleRoomFull", "This voice room is full. Try again when someone leaves."],
+    ["StageAudienceFull", "This stage is full. Try again when someone leaves."],
+    ["Conflict", "The huddle could not connect. Check your connection and try again."],
+    ["Validation", "The huddle could not connect. Check your connection and try again."],
+  ])("stops on %s and shows the join error", async (tag, message) => {
+    const { controller, env } = harness();
+    await controller.join(ROOM, "Lounge", null);
+    const join = vi.spyOn(env, "join").mockRejectedValue(new ActionError(tag, message));
+    window.__smartfireHuddle?.disconnect("lost");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(callStore.getState()).toMatchObject({ phase: "failed", notice: message });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(join).toHaveBeenCalledExactlyOnceWith(ROOM);
+    await controller.leave();
+  });
+
+  it("backs off across HTTP and transport failures without flashing another phase", async () => {
+    const { controller, env, transports } = harness();
+    await controller.join(ROOM, "Lounge", null);
+    await controller.toggleMute();
+    const join = vi.spyOn(env, "join").mockRejectedValueOnce(new ActionError("Unavailable", "503"));
+    const broken = new FakeTransport(ROOM);
+    const disconnect = vi.spyOn(broken, "disconnect");
+    vi.spyOn(broken, "connect").mockRejectedValue(new Error("timeout"));
+    vi.spyOn(env, "transport").mockResolvedValueOnce(broken);
+    const phases: string[] = [];
+    const stop = callStore.subscribe((state, previous) => {
+      if (state.phase !== previous.phase) phases.push(state.phase);
+    });
+
+    try {
+      window.__smartfireHuddle?.disconnect("lost");
+      await vi.advanceTimersByTimeAsync(999);
+      expect(join).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(disconnect).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(join).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(join).toHaveBeenCalledTimes(3);
+      expect(phases).toEqual(["reconnecting", "connected"]);
+      expect(transports[1]?.snapshot().microphoneEnabled).toBe(false);
+    } finally {
+      stop();
+      await controller.leave();
+    }
+  });
+
+  it("ends after one minute, even if the last token request never completes, and allows Retry", async () => {
+    const { controller, env, transports } = harness();
+    await controller.join(ROOM, "Lounge", null);
+    await controller.toggleMute();
+    const pending = Promise.withResolvers<HuddleCredentials>();
+    const join = vi
+      .spyOn(env, "join")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockReturnValueOnce(pending.promise);
+    window.__smartfireHuddle?.disconnect("lost");
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(join).toHaveBeenCalledTimes(2);
+    expect(callStore.getState().phase).toBe("reconnecting");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(callStore.getState()).toMatchObject({
+      phase: "failed",
+      failureTitle: "Huddle ended",
+      notice: "The connection dropped.",
+    });
+    pending.resolve(credentials(ROOM));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(transports).toHaveLength(1);
+    controller.retry();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(callStore.getState().phase).toBe("connected");
+    expect(callStore.getState().snapshot.microphoneEnabled).toBe(false);
+    await controller.leave();
+  });
+
+  it("disconnects an unfinished transport at the configured deadline", async () => {
+    const { controller, env } = harness({ recoveryTimeoutMs: 1500 });
+    await controller.join(ROOM, "Lounge", null);
+    const pending = Promise.withResolvers<void>();
+    const stalled = new FakeTransport(ROOM);
+    const disconnect = vi.spyOn(stalled, "disconnect");
+    vi.spyOn(stalled, "connect").mockReturnValue(pending.promise);
+    vi.spyOn(env, "transport").mockResolvedValueOnce(stalled);
+    window.__smartfireHuddle?.disconnect("lost");
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(disconnect).toHaveBeenCalledOnce();
+    pending.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(callStore.getState().phase).toBe("failed");
+    await controller.leave();
+  });
+
+  it("keeps one deadline when a failed LiveKit connect also emits disconnected", async () => {
+    const { controller, env } = harness({ recoveryTimeoutMs: 1500 });
+    await controller.join(ROOM, "Lounge", null);
+    const join = vi.spyOn(env, "join");
+    const broken = new FakeTransport(ROOM);
+    const connect = broken.connect.bind(broken);
+    vi.spyOn(broken, "connect").mockImplementation(async (...args) => {
+      await connect(...args);
+      window.__smartfireHuddle?.disconnect("lost");
+      throw new Error("connection failed");
+    });
+    vi.spyOn(env, "transport").mockResolvedValueOnce(broken);
+    join.mockResolvedValueOnce(credentials(ROOM)).mockRejectedValue(new Error("offline"));
+    window.__smartfireHuddle?.disconnect("lost");
+    await vi.advanceTimersByTimeAsync(999);
+    expect(join).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(501);
+    expect(join).toHaveBeenCalledTimes(2);
+    expect(callStore.getState().phase).toBe("failed");
+    await controller.leave();
+  });
+
+  it.each(["room", "role", "manual", "AFK"])(
+    "supersedes pending recovery on a change of call or grant (%s)",
+    async (change) => {
+      const { controller, env } = harness();
+      await controller.join(ROOM, "Lounge", null);
+      await controller.toggleMute();
+      const join = vi.spyOn(env, "join").mockRejectedValueOnce(new Error("offline"));
+      window.__smartfireHuddle?.disconnect("lost");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(join).toHaveBeenCalledOnce();
+      if (change === "room") await controller.join(OTHER_ROOM, "Other", null);
+      if (change === "role") await controller.roleChanged(ROOM, "speaker", false);
+      if (change === "manual") await controller.reconnectNow();
+      if (change === "AFK") {
+        await controller.afkMoved({
+          identity: `viewer-${ROOM}`,
+          sourceRoomId: ROOM,
+          roomId: OTHER_ROOM,
+          roomName: "AFK",
+          timeoutMinutes: 1,
+        });
+      }
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect(join).toHaveBeenCalledTimes(2);
+      expect(callStore.getState()).toMatchObject({
+        phase: "connected",
+        roomId: change === "room" || change === "AFK" ? OTHER_ROOM : ROOM,
+        snapshot: { microphoneEnabled: change === "room" },
+      });
+      await controller.leave();
+    },
+  );
+
+  it.each(["leave", "endForPageChange"] satisfies (keyof CallController)[])(
+    "%s cancels a pending retry",
+    async (end) => {
+      const { controller, env } = harness();
+      await controller.join(ROOM, "Lounge", null);
+      const join = vi.spyOn(env, "join").mockRejectedValue(new Error("network"));
+      window.__smartfireHuddle?.disconnect("lost");
+      await vi.advanceTimersByTimeAsync(0);
+      await controller[end]();
+      expect(vi.getTimerCount()).toBe(0);
+      controller.networkOnline();
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect(join).toHaveBeenCalledOnce();
+      expect(callStore.getState().phase).toBe("idle");
+    },
+  );
+
+  it("waits offline without requesting credentials and wakes as soon as the network returns", async () => {
+    const { controller, env } = harness();
+    await controller.join(ROOM, "Lounge", null);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const join = vi.spyOn(env, "join");
+
+    try {
+      controller.networkOffline();
+      window.__smartfireHuddle?.disconnect("lost");
+      await vi.advanceTimersByTimeAsync(12_345);
+      expect(join).not.toHaveBeenCalled();
+      expect(callStore.getState().phase).toBe("reconnecting");
+      online.mockReturnValue(true);
+      controller.networkOnline();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(join).toHaveBeenCalledExactlyOnceWith(ROOM);
+      expect(callStore.getState().phase).toBe("connected");
+    } finally {
+      online.mockRestore();
+      await controller.leave();
+    }
+  });
+
+  it.each(["visible", "networkOnline", "networkChanged"] satisfies (keyof CallController)[])(
+    "%s wakes a retry without competing with a pending request",
+    async (wake) => {
+      const { controller, env } = harness();
+      await controller.join(ROOM, "Lounge", null);
+      const pending = Promise.withResolvers<HuddleCredentials>();
+      const join = vi
+        .spyOn(env, "join")
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockReturnValueOnce(pending.promise);
+      window.__smartfireHuddle?.disconnect("lost");
+      await vi.advanceTimersByTimeAsync(0);
+      controller[wake]();
+      await vi.advanceTimersByTimeAsync(0);
+      controller[wake]();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(join).toHaveBeenCalledTimes(2);
+      pending.resolve(credentials(ROOM));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(callStore.getState().phase).toBe("connected");
+      await controller.leave();
+    },
+  );
+
+  it.each(["reconnecting", "offline"])("rejoins a muted %s call on online", async (event) => {
+    const { controller, env } = harness();
+    await controller.join(ROOM, "Lounge", null);
+    await controller.toggleMute();
+    const join = vi.spyOn(env, "join");
+    controller.networkOnline();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(join).not.toHaveBeenCalled();
+
+    if (event === "reconnecting") window.__smartfireHuddle?.reconnecting();
+    else controller.networkOffline();
+    controller.networkOnline();
+    controller.networkOnline();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(join).toHaveBeenCalledExactlyOnceWith(ROOM);
+    expect(callStore.getState().phase).toBe("connected");
+    expect(callStore.getState().snapshot.microphoneEnabled).toBe(false);
+    await controller.leave();
+  });
+
+  it("ignores network quality changes on the same interface and unsubscribes on unmount", async () => {
+    const { controller, env } = harness();
+    await controller.join(ROOM, "Lounge", null);
+    const join = vi.spyOn(env, "join");
+    const connection = Object.assign(new EventTarget(), { type: "" });
+    vi.stubGlobal("navigator", { connection, onLine: true });
+
+    try {
+      const stop = listenForNetworkChanges(controller);
+      connection.type = "wifi";
+      connection.dispatchEvent(new Event("change"));
+      connection.dispatchEvent(new Event("change"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(join).not.toHaveBeenCalled();
+      connection.type = "cellular";
+      connection.dispatchEvent(new Event("change"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(join).toHaveBeenCalledTimes(1);
+      window.__smartfireHuddle?.reconnecting();
+      connection.dispatchEvent(new Event("change"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(join).toHaveBeenCalledTimes(2);
+      window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(join).toHaveBeenCalledTimes(3);
+      stop();
+      connection.type = "wifi";
+      connection.dispatchEvent(new Event("change"));
+      window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(join).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+      await controller.leave();
+    }
   });
 });
 
