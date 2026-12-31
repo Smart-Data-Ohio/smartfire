@@ -17,7 +17,7 @@ import { toast } from "../../ui/toast-store.ts";
 import { PageFrame } from "../destinations/page-frame.tsx";
 import { goJoin } from "../huddle/alerts.ts";
 import { PaneError, PaneListSkeleton } from "../panes/pane-states.tsx";
-import { botPage, directoryBadge, selectionPlan, toggleSelection } from "./people-format.ts";
+import { directoryBadge, selectionPlan, toggleSelection } from "./people-format.ts";
 import { UNKNOWN_NAME, useUser } from "./people.ts";
 import { UserAvatar } from "./user-avatar.tsx";
 import "./people.css";
@@ -49,9 +49,9 @@ export function PersonLink({
 
   if (user?.role === "bot" && user.agent !== null && hasAgentPage) {
     return (
-      <a href={botPage(user, hasAgentPage)} className={className}>
+      <Link to="/agents/$agentId" params={{ agentId: user.agent.agentId }} className={className}>
         {children}
-      </a>
+      </Link>
     );
   }
 

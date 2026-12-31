@@ -283,3 +283,37 @@ export function spaUrlFor(path: string, search = "", viewerId?: number): string 
 export function isSpaPath(path: string): boolean {
   return path === "/app" || path.startsWith(BASE);
 }
+
+/**
+ * First segments under `/app/` of the sign-in and public pages, which mount without the shell,
+ * and of the build's files.
+ */
+const OUTSIDE_SHELL = new Set([
+  "_kitchen-sink",
+  "about",
+  "assets",
+  "email_addresses",
+  "first_run",
+  "invite",
+  "join",
+  "passwords",
+  "privacy",
+  "session",
+  "terms",
+  "two_factor",
+]);
+
+/**
+ * Whether `path` is a screen of the signed-in shell, which the running app can open without
+ * loading a page. Sign-in pages, public pages and files under `/app/` need a load of their own.
+ */
+export function isShellSpaPath(path: string): boolean {
+  if (!isSpaPath(path)) {
+    return false;
+  }
+
+  const [, first = "", second = ""] = segments(path);
+  const file = (segments(path).at(-1) ?? "").includes(".");
+
+  return !file && !OUTSIDE_SHELL.has(first) && !(first === "oauth" && second === "error");
+}

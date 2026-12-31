@@ -6,6 +6,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { vi } from "vitest";
 import type { TwoFactorRequirement } from "../gen/TwoFactorRequirement.ts";
+import { onServerRevision } from "../lib/server-revision.ts";
 import { applyEvents, applyPage } from "../store/reducers.ts";
 import { initialState } from "../store/state.ts";
 import { isTransient } from "../sync/outbox.ts";
@@ -45,8 +46,8 @@ interface Seen {
   readonly body: string;
 }
 
-/** A canned reply: a status and body, or a dropped connection. */
-type Reply = { readonly status: number; readonly body: string } | "network";
+/** A canned reply: a status and body (and the build that sent it), or a dropped connection. */
+type Reply = { readonly status: number; readonly body: string; readonly rev?: string } | "network";
 
 const json = <Body>(status: number, body: Body): Reply => ({ status, body: JSON.stringify(body) });
 
@@ -109,7 +110,10 @@ function harness(answer: (seen: Seen, index: number) => Reply) {
         // A 204 can't carry a body, not even an empty one.
         new Response(reply.status === 204 ? null : reply.body, {
           status: reply.status,
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            ...(reply.rev === undefined ? null : { "x-rev": reply.rev }),
+          },
         }),
       );
     }),
@@ -326,6 +330,40 @@ describe("ApiClient", () => {
     return Effect.gen(function* () {
       expect(yield* me()).toEqual(meFixture);
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("reports the build that answered, whatever the answer was", () => {
+    const builds: string[] = [];
+    const stop = onServerRevision((revision) => builds.push(revision));
+
+    const { layer } = harness((_seen, index) =>
+      index === 0
+        ? { status: 200, body: JSON.stringify(meFixture), rev: "abc123" }
+        : {
+            status: 404,
+            body: JSON.stringify({ error: new NotFound({ message: "No such room" }) }),
+            rev: "def456",
+          },
+    );
+
+    return Effect.gen(function* () {
+      yield* me();
+      yield* Effect.flip(room(12));
+
+      expect(builds).toEqual(["abc123", "def456"]);
+    }).pipe(Effect.ensuring(Effect.sync(stop)), Effect.provide(layer));
+  });
+
+  it.effect("reports nothing for a server that doesn't name its build", () => {
+    const builds: string[] = [];
+    const stop = onServerRevision((revision) => builds.push(revision));
+    const { layer } = harness(() => json(200, meFixture));
+
+    return Effect.gen(function* () {
+      yield* me();
+
+      expect(builds).toEqual([]);
+    }).pipe(Effect.ensuring(Effect.sync(stop)), Effect.provide(layer));
   });
 
   it.effect("puts the page cursor in the query", () => {

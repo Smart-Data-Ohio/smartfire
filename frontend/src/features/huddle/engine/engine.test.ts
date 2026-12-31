@@ -1,5 +1,7 @@
+import { RoomEvent } from "livekit-client";
 import { beforeEach, describe, expect, it } from "vitest";
 import { FakeTransport, parseFakeToken } from "./fake.ts";
+import { liveKitTransport } from "./livekit.ts";
 import { scaleMeterVolume } from "./meter.ts";
 import {
   DEVICE_STORAGE_KEY,
@@ -18,6 +20,7 @@ import {
   storeParticipantVolume,
   storeShareQuality,
 } from "./preferences.ts";
+import { offlineLiveKit } from "./sdk-testing.ts";
 import {
   formatConnectionStats,
   type StatEntry,
@@ -28,6 +31,26 @@ import {
 function report(entries: readonly StatEntry[]): StatsReport {
   return new Map(entries.map((entry, index) => [entry.id ?? `entry-${index}`, entry]));
 }
+
+it("reports a signaling interruption and its recovery to the call controller", async () => {
+  const { lk, rooms } = offlineLiveKit();
+  const transport = liveKitTransport(lk);
+  const events: string[] = [];
+  transport.subscribe((event) => events.push(event.type));
+  await transport.connect("wss://livekit.test", "token", false, 48_000);
+  const [room] = rooms;
+
+  if (room === undefined) throw new Error("no LiveKit room");
+
+  try {
+    room.emit(RoomEvent.SignalReconnecting);
+    expect(events).toEqual(["reconnecting"]);
+    room.emit(RoomEvent.Reconnected);
+    expect(events).toEqual(["reconnecting", "reconnected", "changed"]);
+  } finally {
+    await transport.disconnect();
+  }
+});
 
 describe("connection stats", () => {
   const publisher = report([

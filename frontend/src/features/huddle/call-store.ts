@@ -44,6 +44,11 @@ export function livePhase(phase: CallPhase): boolean {
   return phase === "connected" || phase === "reconnecting";
 }
 
+/** The SDK can still be sending media while it resumes signaling. */
+export function controlsLive(state: CallState): boolean {
+  return livePhase(state.phase) && !state.recovering;
+}
+
 export interface PrejoinState {
   readonly selected: DevicePreferences;
   readonly error: string | null;
@@ -76,6 +81,8 @@ export interface CallBusy {
 
 export interface CallState {
   readonly phase: CallPhase;
+  /** The controller is replacing a lost transport with a fresh join. */
+  readonly recovering: boolean;
   readonly roomId: number | null;
   readonly roomName: string;
   /** The dock's status line ("Huddle active", "You're sharing your screen"…). */
@@ -122,6 +129,7 @@ export const NO_DEVICES: DevicePreferences = { audioinput: "", audiooutput: "", 
 
 export const initialCallState: CallState = {
   phase: "idle",
+  recovering: false,
   roomId: null,
   roomName: "Huddle",
   status: "Not in a huddle",

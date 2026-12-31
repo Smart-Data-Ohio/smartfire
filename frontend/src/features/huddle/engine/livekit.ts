@@ -4,6 +4,7 @@
  * camera unpublish, per-person volume with a Web Audio boost, RNNoise and its capture sync, the
  * level meter and the statistics sample). The call controller owns the flow; this owns the SDK.
  */
+
 import type {
   AudioCaptureOptions,
   LocalAudioTrack,
@@ -1302,10 +1303,14 @@ class LiveKitTransport implements CallTransport {
       });
     };
 
-    on(RoomEvent.Reconnecting, () => {
-      this.#emit({ type: "reconnecting" });
-    });
+    const reconnecting = (): void => {
+      if (room === this.#room) this.#emit({ type: "reconnecting" });
+    };
+
+    on(RoomEvent.SignalReconnecting, reconnecting);
+    on(RoomEvent.Reconnecting, reconnecting);
     on(RoomEvent.Reconnected, () => {
+      if (room !== this.#room) return;
       this.#emit({ type: "reconnected" });
       changed();
     });

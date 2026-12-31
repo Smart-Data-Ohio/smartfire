@@ -1,6 +1,26 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-afterEach(() => vi.unstubAllGlobals());
+/** How long the worker waits for an open app to answer a click (`ROUTE_ACK_MS`). */
+const ROUTE_ACK_MS = 3_000;
+
+// Only the answer's wait is faked: a silent page costs these tests no real seconds.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+/** Lets a message already posted between ports arrive: Node delivers it on a later loop turn. */
+async function delivered(): Promise<void> {
+  for (let turn = 0; turn < 3; turn += 1) {
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+  }
+}
 
 interface NotificationOptions {
   readonly data: { readonly badge: number | null; readonly path: string };
@@ -8,7 +28,11 @@ interface NotificationOptions {
 }
 
 interface WorkerEvent {
-  readonly data?: { json(): object } | null;
+  /** A push's payload, or what a window (`source`) told the worker. */
+  readonly data?: object | null;
+  readonly source?: object | undefined;
+  readonly oldSubscription?: object | null;
+  readonly newSubscription?: object | null;
   readonly notification?: { close(): void; readonly data: unknown };
   readonly waitUntil?: (completion: Promise<unknown>) => void;
 }
@@ -23,6 +47,10 @@ interface Tab {
   readonly controlled?: boolean;
   /** The signed-in app is listening, so it answers a navigation message. */
   readonly mounted?: boolean;
+  /** The app is in a call, which a page load in its window would end. */
+  readonly inCall?: boolean;
+  /** How long the app takes to answer (a minimized window waking up); at once by default. */
+  readonly answersAfterMs?: number;
   /** "refused" rejects on a live window; "closed" also finds the tab already gone. */
   readonly focus?: "granted" | "refused" | "closed";
   readonly navigate?: "loads" | "rejects" | "unavailable";
@@ -79,12 +107,27 @@ function browser(tabs: readonly Tab[]) {
       }),
       postMessage: vi.fn(
         (
-          message: { readonly kind?: string; readonly href?: string },
+          message: { readonly kind?: string; readonly href?: string | null },
           transfer?: readonly MessagePort[],
         ) => {
-          if (tab.mounted && message.kind === "smartfire:navigate-notification") {
+          if (!tab.mounted || message.kind !== "smartfire:navigate-notification") return;
+
+          const answer = () => {
+            // A page outside the app: the app only says whether a call keeps it from loading one.
+            if (message.href === null) {
+              transfer?.[0]?.postMessage(tab.inCall ? "in-call" : "unhandled");
+
+              return;
+            }
+
             log.push(`route ${id} ${message.href}`);
             transfer?.[0]?.postMessage(true);
+          };
+
+          if (tab.answersAfterMs === undefined) {
+            answer();
+          } else {
+            setTimeout(answer, tab.answersAfterMs);
           }
         },
       ),
@@ -112,10 +155,56 @@ function browser(tabs: readonly Tab[]) {
   return { log, windows, clients };
 }
 
-async function worker(tabs: readonly Tab[] = [{ url: `${origin}/app/r/12` }]) {
+/** Cache Storage as the browser keeps it: on disk, through every restart of the worker. */
+function cacheStorage() {
+  const buckets = new Map<string, Map<string, string>>();
+
+  const held = (name: string, url: string): Response | undefined => {
+    const body = buckets.get(name)?.get(url);
+
+    return body === undefined ? undefined : new Response(body);
+  };
+
+  return {
+    buckets,
+    keys: async () => [...buckets.keys()],
+    delete: async (name: string) => buckets.delete(name),
+    match: async (url: string, options: { readonly cacheName: string }) =>
+      held(options.cacheName, url),
+    open: async (name: string) => {
+      const bucket = buckets.get(name) ?? new Map<string, string>();
+
+      buckets.set(name, bucket);
+
+      return {
+        keys: async () => [],
+        match: async (url: string) => held(name, url),
+        put: async (url: string, response: Response) => {
+          bucket.set(url, await response.text());
+        },
+      };
+    },
+  };
+}
+
+/** What outlives one run of the worker: the browser's windows and its Cache Storage. */
+interface Surroundings {
+  readonly browser: ReturnType<typeof browser>;
+  readonly caches: object;
+}
+
+/**
+ * Starts the worker. A second start with the same `surroundings` is the browser restarting it:
+ * the new run has the windows and the storage of the last, and none of its memory.
+ */
+async function worker(
+  tabs: readonly Tab[] = [{ url: `${origin}/app/r/12` }],
+  surroundings: Surroundings = { browser: browser(tabs), caches: {} },
+) {
   const handlers = new Map<string, (event: WorkerEvent) => Promise<void> | void>();
-  const { log, windows, clients } = browser(tabs);
+  const { log, windows, clients } = surroundings.browser;
   const showNotification = vi.fn(async () => undefined);
+  const subscribe = vi.fn(async (_options: PushSubscriptionOptionsInit) => ({}));
 
   const setAppBadge = vi.fn(async (): Promise<void> => undefined);
 
@@ -128,13 +217,13 @@ async function worker(tabs: readonly Tab[] = [{ url: `${origin}/app/r/12` }]) {
       precache: [],
     },
     navigator: { setAppBadge },
-    registration: { showNotification },
+    registration: { showNotification, pushManager: { subscribe } },
     clients,
     addEventListener: (name: string, handler: (event: WorkerEvent) => Promise<void> | void) => {
       handlers.set(name, handler);
     },
   });
-  vi.stubGlobal("caches", {});
+  vi.stubGlobal("caches", surroundings.caches);
   vi.resetModules();
   await import("./worker.ts");
 
@@ -158,12 +247,38 @@ async function worker(tabs: readonly Tab[] = [{ url: `${origin}/app/r/12` }]) {
 
   async function click(data: NonNullable<WorkerEvent["notification"]>["data"]) {
     const close = vi.fn();
+    const clicked = dispatch("notificationclick", { notification: { close, data } });
 
-    await dispatch("notificationclick", { notification: { close, data } });
+    // An answering app's reply lands first; then a silent one's wait runs out.
+    await delivered();
+    await vi.advanceTimersByTimeAsync(ROUTE_ACK_MS);
+    await clicked;
     expect(close).toHaveBeenCalledOnce();
   }
 
-  return { dispatch, click, log, windows, clients, showNotification, setAppBadge };
+  /** Delivers `signal` to the worker and waits for whatever it extended the event with. */
+  async function signal(name: string, event: WorkerEvent) {
+    const completions: Promise<unknown>[] = [];
+    const handler = handlers.get(name);
+
+    if (handler === undefined) throw new Error(`Missing ${name} worker handler`);
+
+    await handler({ ...event, waitUntil: (work: Promise<unknown>) => completions.push(work) });
+    // The cache upkeep a page's report starts has no cache here; what the worker says is asserted.
+    await Promise.allSettled(completions);
+  }
+
+  return {
+    dispatch,
+    click,
+    signal,
+    log,
+    windows,
+    clients,
+    showNotification,
+    setAppBadge,
+    subscribe,
+  };
 }
 
 describe("shared worker notifications", () => {
@@ -421,6 +536,244 @@ describe("notification clicks", () => {
   });
 });
 
+describe("notification clicks during a call", () => {
+  it("routes in place when the app answers only after its window wakes", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99`, mounted: true, answersAfterMs: 2_500 }]);
+
+    await f.click({ path: "/rooms/12" });
+
+    expect(f.log).toEqual(["focus client-1", "route client-1 /app/r/12"]);
+    expect(f.windows[0]?.navigate).not.toHaveBeenCalled();
+  });
+
+  it("still routes in place, keeping the call, when the destination is in the app", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99`, mounted: true, inCall: true }]);
+
+    await f.signal("message", {
+      data: { kind: "smartfire:call-active", active: true },
+      source: f.windows[0],
+    });
+    await f.click({ path: "/rooms/12" });
+
+    expect(f.log).toEqual(["focus client-1", "route client-1 /app/r/12"]);
+    expect(f.clients.openWindow).not.toHaveBeenCalled();
+    expect(f.windows[0]?.navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["two-factor setup", "/app/two_factor/setup"],
+    ["the About page", "/app/about"],
+    ["the sign-in page", "/app/session/new"],
+    ["the OAuth error page", "/app/oauth/error?reason=denied"],
+  ])(
+    "opens %s in its own window: it is in the app, but not in the shell the call runs in",
+    async (_page, path) => {
+      const f = await worker([{ url: `${origin}/app/r/99`, mounted: true, inCall: true }]);
+
+      await f.click({ path });
+
+      expect(f.log).toEqual(["focus client-1", `open ${origin}${path}`]);
+      expect(f.windows[0]?.navigate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("loads a page outside the shell in the app's window when no call is up", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99`, mounted: true }]);
+
+    await f.click({ path: "/app/two_factor/setup" });
+
+    expect(f.log).toEqual(["focus client-1", `navigate client-1 ${origin}/app/two_factor/setup`]);
+  });
+
+  it.each([
+    ["the About page", "/app/about"],
+    ["two-factor setup", "/app/two_factor/setup"],
+    ["the sign-in page", "/app/session/new"],
+  ])("prefers the signed-in app over a focused window on %s", async (_page, path) => {
+    const f = await worker([
+      { url: `${origin}${path}`, focused: true, visibilityState: "visible" },
+      { url: `${origin}/app/r/99`, mounted: true, inCall: true },
+    ]);
+
+    await f.click({ path: "/rooms/12" });
+
+    expect(f.log).toEqual(["focus client-2", "route client-2 /app/r/12"]);
+    expect(f.windows[0]?.navigate).not.toHaveBeenCalled();
+  });
+
+  it("opens a page outside the app in its own window instead of loading it over the call", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99`, mounted: true, inCall: true }]);
+
+    await f.click({ path: "/no/such/screen" });
+
+    expect(f.log).toEqual(["focus client-1", `open ${origin}/no/such/screen`]);
+    expect(f.windows[0]?.navigate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the call's window when the browser refuses to open another", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99`, mounted: true, inCall: true }]);
+
+    f.clients.openWindow.mockRejectedValueOnce(
+      new DOMException("Not allowed to open a window.", "InvalidAccessError"),
+    );
+    await f.click({ path: "/no/such/screen" });
+
+    expect(f.log).toEqual(["focus client-1"]);
+    expect(f.windows[0]?.navigate).not.toHaveBeenCalled();
+  });
+
+  it("never loads a page over a window that reported a call, even when it doesn't answer", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }]);
+
+    await f.signal("message", {
+      data: { kind: "smartfire:call-active", active: true },
+      source: f.windows[0],
+    });
+    await f.click({ path: "/rooms/12" });
+
+    expect(f.log).toEqual(["focus client-1", `open ${origin}/app/r/12`]);
+    expect(f.windows[0]?.navigate).not.toHaveBeenCalled();
+  });
+
+  it("loads the destination again once the window reports its call ended", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }]);
+    const [source] = f.windows;
+
+    await f.signal("message", { data: { kind: "smartfire:call-active", active: true }, source });
+    await f.signal("message", { data: { kind: "smartfire:call-active", active: false }, source });
+    await f.click({ path: "/rooms/12" });
+
+    expect(f.log).toEqual(["focus client-1", `navigate client-1 ${origin}/app/r/12`]);
+  });
+
+  describe("after the browser restarted the worker", () => {
+    const inCall = { kind: "smartfire:call-active", active: true };
+
+    /** The windows and storage a worker and the runs after it share. */
+    const surroundings = (tabs: readonly Tab[]) => ({
+      browser: browser(tabs),
+      caches: cacheStorage(),
+    });
+
+    it("still never loads a page over a window that reported a call to the last run", async () => {
+      const around = surroundings([{ url: `${origin}/app/r/99` }]);
+      const first = await worker([], around);
+
+      await first.signal("message", { data: inCall, source: around.browser.windows[0] });
+
+      const second = await worker([], around);
+
+      await second.click({ path: "/rooms/12" });
+
+      expect(around.browser.log).toEqual(["focus client-1", `open ${origin}/app/r/12`]);
+      expect(around.browser.windows[0]?.navigate).not.toHaveBeenCalled();
+    });
+
+    it("keeps the list outside the build caches, which pruning would delete it with", async () => {
+      const around = surroundings([{ url: `${origin}/app/r/99` }]);
+      const f = await worker([], around);
+
+      await f.signal("message", { data: inCall, source: around.browser.windows[0] });
+
+      const names = [...around.caches.buckets.keys()];
+
+      expect(names).toHaveLength(1);
+      expect(names[0]?.startsWith("smartfire-spa-")).toBe(false);
+    });
+
+    it("loads pages again in a window whose call ended, as a later run heard", async () => {
+      const around = surroundings([{ url: `${origin}/app/r/99` }]);
+      const [source] = around.browser.windows;
+      const first = await worker([], around);
+
+      await first.signal("message", { data: inCall, source });
+
+      const second = await worker([], around);
+
+      await second.signal("message", { data: { ...inCall, active: false }, source });
+
+      expect(around.caches.buckets.size).toBe(0);
+
+      const third = await worker([], around);
+
+      await third.click({ path: "/rooms/12" });
+
+      expect(around.browser.log).toEqual([
+        "focus client-1",
+        `navigate client-1 ${origin}/app/r/12`,
+      ]);
+    });
+
+    it("keeps each window's call apart: one ending leaves the other's alone", async () => {
+      const around = surroundings([
+        { url: `${origin}/app/r/1`, focused: true, visibilityState: "visible" },
+        { url: `${origin}/app/r/2` },
+      ]);
+
+      const [front, back] = around.browser.windows;
+      const first = await worker([], around);
+
+      await first.signal("message", { data: inCall, source: front });
+      await first.signal("message", { data: inCall, source: back });
+
+      const second = await worker([], around);
+
+      await second.signal("message", { data: { ...inCall, active: false }, source: back });
+
+      const third = await worker([], around);
+
+      await third.click({ path: "/rooms/12" });
+
+      expect(around.browser.log).toEqual(["focus client-1", `open ${origin}/app/r/12`]);
+    });
+
+    it("forgets a call whose window has since loaded another page", async () => {
+      const around = surroundings([{ url: `${origin}/app/r/99` }]);
+      const first = await worker([], around);
+
+      await first.signal("message", { data: inCall, source: around.browser.windows[0] });
+      // The page reloads: its call is over, and the browser knows the new document by a new id.
+      await around.browser.windows[0]?.navigate(`${origin}/app/r/99`);
+      around.browser.log.length = 0;
+
+      const second = await worker([], around);
+
+      await second.click({ path: "/rooms/12" });
+
+      expect(around.browser.log).toEqual([
+        "focus client-2",
+        `navigate client-2 ${origin}/app/r/12`,
+      ]);
+      expect(around.caches.buckets.size).toBe(0);
+    });
+
+    it("reads a list it can't make sense of as no calls", async () => {
+      const around = surroundings([{ url: `${origin}/app/r/99` }]);
+      const bucket = await around.caches.open("smartfire-call-state");
+
+      await bucket.put(`${origin}/app/call-state.json`, new Response('{"client-1":true}'));
+
+      const f = await worker([], around);
+
+      await f.click({ path: "/rooms/12" });
+
+      expect(around.browser.log).toEqual([
+        "focus client-1",
+        `navigate client-1 ${origin}/app/r/12`,
+      ]);
+    });
+  });
+
+  it("loads a signed-out app page at once, without waiting for an answer it can't give", async () => {
+    const f = await worker([{ url: `${origin}/app/session/new` }]);
+    const close = vi.fn();
+
+    await f.dispatch("notificationclick", { notification: { close, data: { path: "/rooms/12" } } });
+
+    expect(f.log).toEqual(["focus client-1", `navigate client-1 ${origin}/app/r/12`]);
+  });
+});
+
 describe("pushes WebKit and Android must always show", () => {
   it.each([
     ["no payload", null],
@@ -582,5 +935,92 @@ describe("pushes WebKit and Android must always show", () => {
 
     expect(f.log).toEqual(["focus client-1", `navigate client-1 ${origin}/app/`]);
     expect(f.clients.openWindow).not.toHaveBeenCalled();
+  });
+});
+
+describe("a window running an older build", () => {
+  const update = (page: string) => ({ kind: "smartfire:update-available", version: "a", page });
+
+  it("is told a newer one is live when it reports its own", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }]);
+    const [source] = f.windows;
+
+    await f.signal("message", {
+      data: { kind: "smartfire:page-build", page: `${origin}/app/assets/index-00000000.js` },
+      source,
+    });
+
+    expect(source?.postMessage).toHaveBeenCalledWith(
+      update(`${origin}/app/assets/index-aaaaaaaa.js`),
+    );
+  });
+
+  it("hears nothing while it runs the worker's build", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }]);
+    const [source] = f.windows;
+
+    await f.signal("message", {
+      data: { kind: "smartfire:page-build", page: `${origin}/app/assets/index-aaaaaaaa.js` },
+      source,
+    });
+
+    expect(source?.postMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "smartfire:update-available" }),
+    );
+  });
+});
+
+describe("a push subscription the browser changed", () => {
+  const key = new Uint8Array([4, 1, 2, 3]).buffer;
+  const dropped = { endpoint: "https://push.test/old", options: { applicationServerKey: key } };
+
+  const changed = (oldEndpoint: string | null) => ({
+    type: "push-subscription-changed",
+    oldEndpoint,
+  });
+
+  it("subscribes again with the same key when the browser left none, and tells open windows", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }, { url: `${origin}/app/r/12` }]);
+
+    await f.signal("pushsubscriptionchange", { oldSubscription: dropped, newSubscription: null });
+
+    expect(f.subscribe).toHaveBeenCalledExactlyOnceWith({
+      userVisibleOnly: true,
+      applicationServerKey: key,
+    });
+
+    for (const window of f.windows) {
+      expect(window.postMessage).toHaveBeenCalledWith(changed("https://push.test/old"));
+    }
+  });
+
+  it("keeps the replacement the browser made", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }]);
+
+    await f.signal("pushsubscriptionchange", {
+      oldSubscription: dropped,
+      newSubscription: { endpoint: "https://push.test/new" },
+    });
+
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.windows[0]?.postMessage).toHaveBeenCalledWith(changed("https://push.test/old"));
+  });
+
+  it("still tells windows when it can't subscribe again", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }]);
+
+    f.subscribe.mockRejectedValueOnce(new DOMException("Not allowed", "NotAllowedError"));
+    await f.signal("pushsubscriptionchange", { oldSubscription: dropped, newSubscription: null });
+
+    expect(f.windows[0]?.postMessage).toHaveBeenCalledWith(changed("https://push.test/old"));
+  });
+
+  it("leaves subscribing to the page when the browser names no earlier subscription", async () => {
+    const f = await worker([{ url: `${origin}/app/r/99` }]);
+
+    await f.signal("pushsubscriptionchange", {});
+
+    expect(f.subscribe).not.toHaveBeenCalled();
+    expect(f.windows[0]?.postMessage).toHaveBeenCalledWith(changed(null));
   });
 });

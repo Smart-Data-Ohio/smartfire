@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "@effect/vitest";
+import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import {
   Clock,
   Context,
@@ -26,6 +26,12 @@ import {
   sidebarRowFixture,
 } from "../api/testing.ts";
 import type { ClientFrame } from "../gen/ClientFrame.ts";
+import {
+  ACTIVITY_STASH_MS,
+  noteLastInput,
+  stashActivity,
+  takeStashedActivity,
+} from "../lib/auto-reload-activity.ts";
 import type { Boot } from "../store/model.ts";
 import { initialState } from "../store/state.ts";
 import { mutations, store } from "../store/store.ts";
@@ -1496,6 +1502,135 @@ describe("hello activity", () => {
       }),
     ),
   );
+
+  describe("after an automatic reload", () => {
+    afterEach(() => {
+      sessionStorage.clear();
+      noteLastInput(null);
+    });
+
+    it.effect(
+      "keeps a tab that sat idle before the reload idle, so its phone still gets pushes",
+      () =>
+        withVisibility(() =>
+          Effect.gen(function* () {
+            const presence = yield* Presence;
+            const now = yield* Clock.currentTimeMillis;
+
+            // The page before the reload: last used over ten minutes ago, reloaded just now.
+            noteLastInput(now - IDLE_AFTER_MS - 1);
+            stashActivity(now);
+
+            expect(yield* presence.helloActive).toEqual({ active: false });
+            expect(presence.isRecentlyActive()).toBe(false);
+            expect(takeStashedActivity(now)).toBeNull();
+          }),
+        ),
+    );
+
+    it.effect("keeps a tab nobody had used idle", () =>
+      withVisibility(() =>
+        Effect.gen(function* () {
+          const presence = yield* Presence;
+
+          stashActivity(yield* Clock.currentTimeMillis);
+
+          expect(yield* presence.helloActive).toEqual({ active: false });
+        }),
+      ),
+    );
+
+    it.effect("keeps a tab used shortly before the reload active, as long ago as it was", () =>
+      withVisibility(() =>
+        Effect.gen(function* () {
+          const presence = yield* Presence;
+          const now = yield* Clock.currentTimeMillis;
+
+          noteLastInput(now - 120_000);
+          stashActivity(now);
+
+          expect(yield* presence.helloActive).toEqual({ active: true, activeAgeSecs: 120 });
+        }),
+      ),
+    );
+
+    it.effect("counts use of the new page before it connected over what the reload carried", () =>
+      withVisibility(() =>
+        Effect.gen(function* () {
+          const presence = yield* Presence;
+          const now = yield* Clock.currentTimeMillis;
+
+          // Idle before the reload. Its person came back and used the new page as it connected.
+          noteLastInput(now - IDLE_AFTER_MS - 1);
+          stashActivity(now);
+          yield* presence.noteActivity;
+          yield* TestClock.adjust(2_000);
+
+          expect(yield* presence.helloActive).toEqual({ active: true, activeAgeSecs: 2 });
+          expect(presence.isRecentlyActive()).toBe(true);
+          expect(takeStashedActivity(now + 2_000)).toBeNull();
+
+          stashActivity(now + 2_000);
+
+          expect(takeStashedActivity(now + 2_000)).toEqual({ lastInputAt: now });
+        }),
+      ),
+    );
+
+    it.effect("restores the last input of a tab reloaded while hidden", () =>
+      withVisibility((setVisible) =>
+        Effect.gen(function* () {
+          const presence = yield* Presence;
+          const now = yield* Clock.currentTimeMillis;
+
+          noteLastInput(now - 1_000);
+          stashActivity(now);
+          setVisible(false);
+
+          expect(yield* presence.helloActive).toEqual({ active: false });
+
+          setVisible(true);
+
+          expect(yield* presence.helloActive).toEqual({ active: true, activeAgeSecs: 1 });
+        }),
+      ),
+    );
+
+    it.effect("counts a later load, such as a reload by hand, as opening the app", () =>
+      withVisibility(() =>
+        Effect.gen(function* () {
+          const presence = yield* Presence;
+          const now = yield* Clock.currentTimeMillis;
+
+          noteLastInput(now - IDLE_AFTER_MS - 1);
+          stashActivity(now - ACTIVITY_STASH_MS - 1);
+
+          expect(yield* presence.helloActive).toEqual({ active: true, activeAgeSecs: 0 });
+        }),
+      ),
+    );
+
+    it.effect("leaves what it knows for the next automatic reload", () =>
+      withVisibility(() =>
+        Effect.gen(function* () {
+          const presence = yield* Presence;
+          const now = yield* Clock.currentTimeMillis;
+
+          noteLastInput(now - IDLE_AFTER_MS - 1);
+          stashActivity(now);
+          yield* presence.helloActive;
+          stashActivity(now);
+
+          expect(takeStashedActivity(now)).toEqual({ lastInputAt: now - IDLE_AFTER_MS - 1 });
+
+          yield* presence.noteActivity;
+          stashActivity(now);
+
+          expect(takeStashedActivity(now)).toEqual({ lastInputAt: now });
+        }),
+      ),
+    );
+  });
 
   it.effect("tells listeners when an idle tab is used again, once", () =>
     withVisibility(() =>

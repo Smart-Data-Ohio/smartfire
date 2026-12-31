@@ -25,6 +25,7 @@ import type { Settings } from "../gen/Settings.ts";
 import type { SidebarRow } from "../gen/SidebarRow.ts";
 import type { SyncEvent } from "../gen/SyncEvent.ts";
 import type { ThreadDetail } from "../gen/ThreadDetail.ts";
+import { onServerRevision } from "../lib/server-revision.ts";
 import { followWorkspaceStyles } from "../lib/workspace-styles.ts";
 import { activityListOf, activityLoadStart } from "../store/activity.ts";
 import { emptyIgnores, ignoresStale } from "../store/ignores.ts";
@@ -1960,6 +1961,33 @@ describe("resync", () => {
         yield* socket.push({ t: "resync", topics: ["user"], reason: "skipped" });
         yield* settle;
         expect(document.head.querySelector("style#workspace-styles")).toBeNull();
+      }).pipe(Effect.scoped),
+    ),
+  );
+
+  it.effect("reports the build each boot read names, so a deploy is noticed on reconnect", () =>
+    withSync(
+      Effect.gen(function* () {
+        yield* serve([]);
+        const api = yield* FakeApi;
+        const socket = yield* MemorySocket;
+        const builds: string[] = [];
+        const stop = onServerRevision((revision) => builds.push(revision));
+
+        yield* Effect.addFinalizer(() => Effect.sync(stop));
+        mutations.setBoot(workspaceBoot);
+        yield* api.reply("GET /boot", { ...workspaceBoot, revision: "abc123", csrfToken: "token" });
+        yield* startEngine;
+        yield* welcome(5, false);
+        expect(builds).toEqual(["abc123"]);
+
+        yield* socket.drop;
+        // A server that names no revision is known by its version.
+        yield* api.reply("GET /boot", { ...workspaceBoot, version: "2.1.0", csrfToken: "token" });
+        yield* TestClock.adjust(250);
+        yield* welcome(1, false, "e2");
+
+        expect(builds).toEqual(["abc123", "2.1.0"]);
       }).pipe(Effect.scoped),
     ),
   );

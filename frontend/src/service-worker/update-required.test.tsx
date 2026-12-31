@@ -248,8 +248,26 @@ describe("telling a deploy apart from a failed load", () => {
     await expect(
       newerBuildAvailable(serve("/app/assets/index-AAAA1111.js"), current),
     ).resolves.toBe(false);
-    expect(requests[0]?.[0]).toBe("https://smartfire.test/app/");
     expect(requests[0]?.[1]?.cache).toBe("no-store");
+  });
+
+  it("asks for the public page without cookies, so the probe can't touch the session", async () => {
+    const { probeBuildEntry } = await import("./update-required.ts");
+    const current = pageWithEntry("/app/assets/index-AAAA1111.js");
+    const requests: Array<[string, RequestInit | undefined]> = [];
+
+    await probeBuildEntry((url, init) => {
+      requests.push([String(url), init]);
+
+      return Promise.resolve(
+        new Response(servedPage("/app/assets/index-AAAA1111.js"), { status: 200 }),
+      );
+    }, current);
+
+    // `/app/` would spend a pending flash, and signed out would redirect to sign-in.
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.[0]).toBe("https://smartfire.test/app/about");
+    expect(requests[0]?.[1]?.credentials).toBe("omit");
   });
 
   it("counts offline, error responses and pages without an entry as no newer build", async () => {

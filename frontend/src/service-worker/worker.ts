@@ -1,5 +1,12 @@
 /// <reference lib="webworker" />
-import { pageBuildMessage, REQUEST_PAGE_BUILD } from "./messages.ts";
+import { callClientRecord } from "./call-clients.ts";
+import {
+  callActiveMessage,
+  pageBuildMessage,
+  PUSH_SUBSCRIPTION_CHANGED,
+  REQUEST_PAGE_BUILD,
+  UPDATE_AVAILABLE,
+} from "./messages.ts";
 import {
   notificationPath,
   preferredClient,
@@ -24,7 +31,80 @@ const cache = new WorkerCache(
   coordinator,
 );
 
+/** The entry of this worker's build, as a page running it reports its own. */
+const currentPage = new URL(self.smartfireBuild.page, self.location.origin).href;
+
 const pageBuilds = new Map<string, string>();
+
+/**
+ * Windows that reported a call. The set is saved as it changes: the browser stops an idle worker,
+ * and the one a click starts would otherwise know of no call until its pages report again.
+ */
+const activeCallClients = new Set<string>();
+
+const callRecord = callClientRecord(caches, self.location.origin);
+
+let recalledCalls: Promise<void> | null = null;
+
+let savedCalls: Promise<void> = Promise.resolve();
+
+/** Saves the set as it stands once earlier saves are done, so the last write is the latest. */
+function saveCallClients(): Promise<void> {
+  savedCalls = savedCalls.then(() => callRecord.write([...activeCallClients]));
+
+  return savedCalls;
+}
+
+/**
+ * Brings back, once, the calls an earlier run of this worker saved. Only windows still open
+ * count: a closed or reloaded one took its call with it.
+ */
+function recallCallClients(): Promise<void> {
+  recalledCalls ??= (async () => {
+    const remembered = await callRecord.read();
+
+    if (remembered.length === 0) {
+      return;
+    }
+
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const open = new Set(windows.map((client) => client.id));
+    const live = remembered.filter((id) => open.has(id));
+
+    for (const id of live) {
+      activeCallClients.add(id);
+    }
+
+    if (live.length < remembered.length) {
+      await saveCallClients();
+    }
+  })().catch(() => undefined);
+
+  return recalledCalls;
+}
+
+/**
+ * Records a window's report that its call started or ended. What the last run saved is brought
+ * back first: read afterwards, it would put back a call this report just ended.
+ */
+async function noteCall(id: string, active: boolean): Promise<void> {
+  await recallCallClients();
+
+  if (active) {
+    activeCallClients.add(id);
+  } else {
+    activeCallClients.delete(id);
+  }
+
+  await saveCallClients();
+}
+
+/** Whether the window reported a call, to this run of the worker or to an earlier one. */
+async function reportedCall(id: string): Promise<boolean> {
+  await recallCallClients();
+
+  return activeCallClients.has(id);
+}
 
 let maintenance: Promise<void> = Promise.resolve();
 
@@ -37,6 +117,20 @@ async function livePages(): Promise<readonly (string | null)[]> {
     if (!ids.has(id)) {
       pageBuilds.delete(id);
     }
+  }
+
+  let closed = false;
+
+  for (const id of activeCallClients) {
+    if (!ids.has(id)) {
+      activeCallClients.delete(id);
+      closed = true;
+    }
+  }
+
+  if (closed) {
+    // Not waited for: a closed window left in the saved list is dropped when it is next read.
+    void saveCallClients();
   }
 
   return windows.map((client) => {
@@ -78,11 +172,33 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("message", (event) => {
-  const page = pageBuildMessage(event, self.location.origin);
   const source = event.source;
 
-  if (page === null || source === null || !("id" in source) || source.type !== "window") {
+  if (source === null || !("id" in source) || source.type !== "window") {
     return;
+  }
+
+  const inCall = callActiveMessage(event);
+
+  if (inCall !== null) {
+    event.waitUntil(noteCall(source.id, inCall));
+
+    return;
+  }
+
+  const page = pageBuildMessage(event, self.location.origin);
+
+  if (page === null) {
+    return;
+  }
+
+  // A window on another build is usually a tab left open across a deploy.
+  if (page !== currentPage) {
+    source.postMessage({
+      kind: UPDATE_AVAILABLE,
+      version: self.smartfireBuild.version,
+      page: currentPage,
+    });
   }
 
   event.waitUntil(
@@ -202,6 +318,59 @@ self.addEventListener("push", (event) => {
   );
 });
 
+/** The subscription the browser dropped: where it pointed, and the server key it was made for. */
+interface DroppedSubscription {
+  readonly endpoint: string | null;
+  readonly key: ArrayBuffer | null;
+}
+
+/** Browsers differ on whether `pushsubscriptionchange` carries the subscriptions at all. */
+function droppedSubscription(event: Event): DroppedSubscription {
+  const old = "oldSubscription" in event ? event.oldSubscription : null;
+
+  if (!(old instanceof Object)) {
+    return { endpoint: null, key: null };
+  }
+
+  const options = "options" in old ? old.options : null;
+
+  return {
+    endpoint: "endpoint" in old ? textOf(old.endpoint) : null,
+    key:
+      options instanceof Object &&
+      "applicationServerKey" in options &&
+      options.applicationServerKey instanceof ArrayBuffer
+        ? options.applicationServerKey
+        : null,
+  };
+}
+
+/**
+ * The browser replaced or dropped the push subscription. When it left none, subscribing again
+ * with the same server key keeps pushes arriving. The server still holds the old endpoint, and
+ * only a signed-in page can save the new one, so every open page is told to.
+ */
+async function repairPushSubscription(event: Event): Promise<void> {
+  const dropped = droppedSubscription(event);
+  const replaced = "newSubscription" in event && event.newSubscription instanceof Object;
+
+  if (!replaced && dropped.key !== null) {
+    await self.registration.pushManager
+      .subscribe({ userVisibleOnly: true, applicationServerKey: dropped.key })
+      .catch(() => null);
+  }
+
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+
+  for (const client of windows) {
+    client.postMessage({ type: PUSH_SUBSCRIPTION_CHANGED, oldEndpoint: dropped.endpoint });
+  }
+}
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(repairPushSubscription(event));
+});
+
 async function updateBadgeCount(options: NotificationOptions) {
   const data = options.data;
 
@@ -233,6 +402,8 @@ self.addEventListener("notificationclick", (event) => {
 /** Exported in the worker's IIFE so the browser tests can run a click without a notification. */
 export async function openNotification(path: string | null): Promise<WindowClient | null> {
   const target = resolveNotificationTarget(path, self.location.origin);
+  // Read now, so it is known by the time the open app has answered or stayed silent.
+  void recallCallClients();
   // A worker can't navigate a window it doesn't control, so those can't show the destination.
   const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: false });
   const existing = preferredClient(clients, self.location.origin);
@@ -254,8 +425,19 @@ export async function openNotification(path: string | null): Promise<WindowClien
     }
   }
 
-  if (target.spaHref !== null && (await routeInPlace(client, target.spaHref))) {
+  const outcome = await routeInPlace(client, target.spaHref);
+
+  if (outcome === "routed") {
     return client;
+  }
+
+  // Loading a page over a window that holds a call would end the call, so it opens in its own.
+  if (outcome === "in-call" || (await reportedCall(client.id))) {
+    try {
+      return (await self.clients.openWindow(target.url)) ?? client;
+    } catch {
+      return client;
+    }
   }
 
   const navigated = await client.navigate(target.url).catch(() => null);

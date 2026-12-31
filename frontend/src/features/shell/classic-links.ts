@@ -1,6 +1,6 @@
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { spaUrlFor } from "../../lib/screens.ts";
+import { isShellSpaPath, spaUrlFor } from "../../lib/screens.ts";
 import { useStore } from "../../store/store.ts";
 import { messageLinkSnapshot } from "../room/message-link.ts";
 
@@ -17,10 +17,11 @@ function isPlainClick(event: MouseEvent): boolean {
 }
 
 /**
- * The SPA path a click on `anchor` should open in place: a same-origin link to a classic page the
- * SPA has ported (a permalink pasted into a message, `/rooms/12/@34`, even with an old
- * `?classic=1`). `null` leaves the click to the browser: other origins, downloads, links to their
- * own window, and protocol or authentication URLs outside the application screen map.
+ * The SPA path a click on `anchor` should open in place: a same-origin link to one of the shell's
+ * screens, or to a classic page the SPA has ported (a permalink pasted into a message,
+ * `/rooms/12/@34`, even with an old `?classic=1`). Loading the page instead would end a call.
+ * `null` leaves the click to the browser: other origins, downloads, links to their own window,
+ * jumps within the page, and sign-in pages, files and protocol URLs outside the shell.
  */
 export function inPlaceTarget(
   anchor: HTMLAnchorElement,
@@ -33,10 +34,18 @@ export function inPlaceTarget(
     return null;
   }
 
+  if (anchor.getAttribute("href")?.startsWith("#") === true) {
+    return null;
+  }
+
   const url = new URL(anchor.href, origin);
 
   if (url.origin !== origin) {
     return null;
+  }
+
+  if (isShellSpaPath(url.pathname)) {
+    return `${url.pathname}${url.search}${url.hash}`;
   }
 
   const spa = spaUrlFor(url.pathname, url.search, viewerId);
@@ -45,9 +54,8 @@ export function inPlaceTarget(
 }
 
 /**
- * Opens links to ported classic pages inside the SPA instead of loading the page (which would
- * only redirect back here): one document-level listener, so message bodies' server-rendered HTML
- * is covered too.
+ * Opens links to the app's screens and to ported classic pages inside the SPA instead of loading
+ * the page: one document-level listener, so message bodies' server-rendered HTML is covered too.
  */
 export function useClassicLinks(): void {
   const router = useRouter();

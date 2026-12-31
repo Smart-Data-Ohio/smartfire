@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SCREENS, spaUrlFor } from "./screens.ts";
+import { isShellSpaPath, SCREENS, spaUrlFor } from "./screens.ts";
 
 /** `pattern` with its parameters filled with 7, 8, 9 in order. */
 function sample(pattern: string): string {
@@ -7,6 +7,50 @@ function sample(pattern: string): string {
 
   return pattern.replace(/:[a-z_]+/g, () => String(next++));
 }
+
+describe("the signed-in shell's screens", () => {
+  it.each([
+    "/app",
+    "/app/",
+    "/app/r/12",
+    "/app/r/12/m/34",
+    "/app/agents/7",
+    "/app/settings/security",
+    "/app/admin/bots/3",
+    "/app/sudo/new",
+    "/app/oauth/consent/abc",
+  ])("counts %s as one the running app can open", (path) => {
+    expect(isShellSpaPath(path)).toBe(true);
+  });
+
+  it.each([
+    "/",
+    "/rooms/12",
+    "/application",
+    "/app/session/new",
+    "/app/session/transfers/abc",
+    "/app/two_factor/challenge",
+    "/app/two_factor/setup",
+    "/app/first_run",
+    "/app/passwords/new",
+    "/app/passwords/abc",
+    "/app/email_addresses/confirm/abc",
+    "/app/join/abc",
+    "/app/invite/abc",
+    "/app/about",
+    "/app/privacy",
+    "/app/terms",
+    "/app/oauth/error",
+    "/app/_kitchen-sink",
+    "/app/assets/index-abCD1234.js",
+    "/app/service-worker.js",
+    "/app/offline.html",
+    "/app/manifest.webmanifest",
+    "/app/licenses/LICENSE.txt",
+  ])("leaves %s to a page load of its own", (path) => {
+    expect(isShellSpaPath(path)).toBe(false);
+  });
+});
 
 describe("the screen map", () => {
   it("maps profile and edit aliases, with the viewer's numeric id opening settings", () => {

@@ -6,6 +6,7 @@ import {
   UploadTask,
   uploadSizeError,
 } from "../../../lib/upload/direct-upload.ts";
+import { acquireAutoReloadBlocker } from "../../../service-worker/auto-update.ts";
 import type { PendingAttachment } from "../../../store/model.ts";
 import { useStore } from "../../../store/store.ts";
 import { actions } from "../../../sync/runtime.ts";
@@ -224,12 +225,19 @@ export function useAttachments(max: number): Attachments {
 
   const phases = files.map((entry) => entry.snapshot.phase);
 
+  const uploading = phases.some(
+    (phase) => phase === "hashing" || phase === "starting" || phase === "uploading",
+  );
+
+  const holdsFiles = files.length > 0;
+
+  // The tray lives only in this page: a reload would drop its files, uploaded or not.
+  useEffect(() => (holdsFiles ? acquireAutoReloadBlocker() : undefined), [holdsFiles]);
+
   return {
     files,
     ready: phases.every((phase) => phase === "done"),
-    uploading: phases.some(
-      (phase) => phase === "hashing" || phase === "starting" || phase === "uploading",
-    ),
+    uploading,
     failed: phases.some((phase) => phase === "failed"),
     add,
     remove,

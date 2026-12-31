@@ -22,6 +22,7 @@ import {
   shortcutKeys,
 } from "../../lib/shortcuts.ts";
 import { uuid7 } from "../../lib/uuid7.ts";
+import { acquireAutoReloadBlocker } from "../../service-worker/auto-update.ts";
 import { store, useStore } from "../../store/store.ts";
 import { composerActions } from "../../sync/composer-actions.ts";
 import { gifActions } from "../../sync/gif-actions.ts";
@@ -462,6 +463,11 @@ function ComposerForm({
   const stickerLocked = groupConfirmation.checking || (creating && (waiting || running));
   // An inline reply (classic's Reply): a new thread's first message never carries one.
   const reply = useReplyTarget(creating ? null : key);
+  const holdsUnkept = hasDrive || hasSticker || reply !== null;
+
+  // The draft keeps its text across a reload, and nothing else: not the Drive files and sticker
+  // picked for it, nor the message it replies to.
+  useEffect(() => (holdsUnkept ? acquireAutoReloadBlocker() : undefined), [holdsUnkept]);
 
   const replyGone = useStore(
     (state) => reply !== null && state.messages[reply.messageId] === undefined,
@@ -1842,6 +1848,8 @@ function ComposerForm({
               ref={textareaRef}
               wrapperClassName="composer-input-field"
               className="composer-input"
+              // The draft is in session storage as typed: an automatic reload keeps it.
+              data-keeps-draft=""
               value={text}
               mentions={mentions}
               readOnly={groupConfirmation.checking}

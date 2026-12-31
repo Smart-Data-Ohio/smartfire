@@ -9,6 +9,11 @@ Retained auth pages register on load. The SPA boot names `/service-worker.js` an
 `registration.update()` on startup; development builds skip registration. Updating the script
 preserves the registration and existing push subscription.
 
+A browser fetches the worker script again only on navigations, and a tab left open makes none.
+The SPA asks for it (`checkForWorkerUpdate()`, at most once a minute) when the tab is shown, comes
+back online or out of the page cache, when sync reconnects, and every 15 minutes while the tab
+stays visible.
+
 The manifest at `/webmanifest.json` preserves its absent `id`, `start_url: "/"` and `scope: "/"`.
 `/app/manifest.webmanifest` redirects there. Shortcuts always open SPA destinations.
 Manifests use private, revalidating caching.
@@ -69,16 +74,66 @@ without Web Locks keep serving and installing but skip cache pruning.
 
 If a lazy module still fails to load, the SPA records that an update is required
 (`useAppUpdateRequired()`) and asks the server whether a newer build exists: it
-fetches `/app/` with `cache: "no-store"` and compares that page's entry module
-with the one this tab runs (`newerBuildAvailable()`). A strip then slides open over
+fetches the public About page, `/app/about`, with `cache: "no-store"` and without
+cookies, and compares that page's entry module with the one this tab runs
+(`newerBuildAvailable()`). The server renders that page from the same shell as the
+app without reading the session, so the check never spends a flash message, records
+a return-to or follows a signed-out redirect, as `/app/` would. A strip then slides open over
 the panes with a Reload button (`reloadForUpdate()`). When the server names a
 different entry it says "Smartfire has been updated. Reload to get the latest
 version." Otherwise, including offline and failed checks, it says "Couldn't load
 part of Smartfire. Reload to try again." A later failure re-checks, so a deploy
-after an offline blip still gets the update wording. The page never reloads by
-itself, so drafts and open panes survive until the person chooses. Module-import guards and `vite:preloadError`
+after an offline blip still gets the update wording. A failed load never reloads
+the page by itself. Module-import guards and `vite:preloadError`
 detection keep a failed import from crashing the view. They do not catch unrelated
 component render errors or API failures.
+
+## Moving an open tab onto a new build
+
+A tab left open across a deploy keeps running the build it loaded. The SPA hears of a deploy in
+three ways: an API response or a boot read names another revision than the page booted from
+(`X-Rev`, or the version when the server sets no revision), the worker of another build says the
+page reported a different entry than its own (`smartfire:update-available`), or the server ends
+sync for good. None of these says which side is newer. The page makes the same `/app/about`
+request and goes on only when the server names a different entry module (`newerBuildEntry()`).
+While a deploy rolls out, the answer depends on which instance replied, so a revision the page
+already asked about is asked about again once five minutes have passed.
+
+The tab then reloads by itself (`frontend/src/service-worker/auto-update.ts`) once it is hidden,
+has gone a minute without input, or its person comes back to it. It waits while a reload would
+cost something:
+
+- the browser is offline, where a reload would show the offline page;
+- a call is being joined, is connected or is reconnecting, a message is unsent or a dialog is
+  open;
+- files wait in a composer's tray, a room doc edit is unsaved or new recovery codes aren't
+  saved yet (`acquireAutoReloadBlocker()`);
+- a composer holds Drive files, a picked sticker or the message it replies to;
+- a field someone typed in still holds text, or audio or video is playing.
+
+A call that failed holds nothing, even while its notice is still up. The composer's text doesn't
+hold the reload off either (`data-keeps-draft`): the draft is in session storage and survives the
+reload. The draft keeps only the text, so Drive files, a picked sticker and a reply do hold it
+off. Search fields don't. An update that has waited two minutes opens the "Smartfire has been
+updated" strip, and the tab still reloads by itself once it can.
+
+Right before it reloads, the tab asks the server once more (`probeBuildEntry()`), because the
+answer it acted on may be minutes old. It reloads only when the server still names a newer entry,
+and records the reload for that entry. The server may instead name the entry the tab already
+runs, after a rollback or when an older instance answers mid-deploy. The tab then drops the
+update until it hears of one again. When the check fails, the tab stays on its build and asks
+again the next time it looks for a safe moment. If its person used the tab while the check was
+out, the reload waits for the next safe moment.
+
+Session storage remembers the last automatic reload. A tab doesn't reload twice within a minute,
+or again within ten minutes for the build it already reloaded for. It opens the strip instead,
+as it does when session storage is unavailable.
+
+The reload also leaves behind when the tab was last used. The next page's first presence `hello`
+reports that instead of counting the load as input, so a desktop left idle overnight stays idle
+and the server keeps sending its phone notifications. The record counts for five minutes, enough
+for a page that reloaded into a deploy to connect. Input on the new page before it connects is
+newer than the record and wins.
 
 The SPA worker cleans only its own cache namespace. It leaves the classic
 `smartfire-static-v1` cache in place so classic assets remain available and
@@ -116,10 +171,27 @@ A notification click opens the payload's path at its SPA URL, through the same s
 the server's redirects, so older payloads with classic paths still work. A missing or
 cross-origin path opens `/app/`. The worker picks a window it controls (the app first, then
 the focused, then a visible one) and focuses it before anything else. A mounted app routes
-itself in place and answers the worker. If no answer comes within 500 ms, the worker navigates
+itself in place and answers the worker. If no answer comes within 3 seconds, the worker navigates
 the window. It opens a new window when it controls none, or when that window has closed or
 can't navigate. The standalone fallback does the same, except that it leaves the path to the
 server's redirects and always loads the page.
+
+Only the signed-in shell routes in place. The pages under `/app/` that the shell doesn't mount
+(About, sign-in, two-factor, the OAuth error page and the other public pages; `isShellSpaPath()`)
+are loaded by the worker, and a window showing one of them is picked after a window showing the
+shell.
+
+Loading a page over a window in a call would end the call. The app tells the worker when a call
+starts and ends (`smartfire:call-active`), and says so again when the worker asks about a
+destination the app can't show in place. The worker opens that destination in a new window and
+leaves the call's window alone. Links to app pages inside the app, such as a permalink in a
+message, route in place for the same reason (`frontend/src/features/shell/classic-links.ts`).
+
+The browser stops a worker that sat idle for seconds, and the next push or click starts one that
+remembers nothing. The worker therefore keeps the ids of the windows in a call in Cache Storage
+(`smartfire-call-state`, outside the `smartfire-spa-*` build caches, so pruning never deletes it
+and no request is answered from it). A click reads the list back and drops windows that have
+closed. Where Cache Storage is unavailable the list lasts only as long as the worker runs.
 
 Settings → Push devices has a "This browser" row: notifications off (with an
 "Enable notifications" button), on, blocked by the browser, or unsupported. "On"
@@ -136,6 +208,31 @@ subscription, endpoint and busy state for that row. The flow refreshes the
 existing Devices list. Removing the last saved subscription with the current
 browser's endpoint also unsubscribes it locally; another saved key triple for
 that endpoint keeps the browser subscribed.
+
+`keepPushSubscriptionFresh()` saves this browser's subscription again at most once every ten
+minutes: when the page is shown, the browser comes back online, a new worker takes over or sync
+reconnects, and ten minutes after the last refresh while the page stays visible. When the browser
+replaces or drops the subscription (`pushsubscriptionchange`), the SPA worker subscribes again
+with the same server key if the browser left none, and tells every open window. A window saves
+the new subscription in place of the row that held the old endpoint. If the browser changes it
+again before that save answers, the next save names every endpoint replaced since, and the
+newest subscription takes whichever of their rows the server has.
+
+With no window open, nothing hears the change. The app therefore keeps, for each account, the
+row this browser was last saved under: its id and endpoint, in local storage under
+`smartfire.push.enrolled.<user id>`. Enabling notifications writes the record, and so does every
+refresh that saves. The next refresh uses the record:
+
+- A subscription the server doesn't list is saved in place of the remembered row.
+- When the browser holds no subscription and notifications are still allowed, the app subscribes
+  again, and the new subscription takes that row.
+- When the server no longer lists the remembered row, it was either removed from another device
+  or pruned after a 410 delivery failure before the app reopened. The app drops the record and
+  saves nothing rather than silently re-enrolling a removed device; Settings -> Devices offers
+  "Finish setting up" if notifications are still wanted there.
+
+Signing out drops the record. So does removing the device in settings, and another account
+signing in on the browser.
 
 `GET /api/v1/settings/push_subscriptions/key` returns the public key, and
 `POST /api/v1/settings/push_subscriptions` accepts endpoint, p256dhKey and authKey.

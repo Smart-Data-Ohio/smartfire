@@ -44,6 +44,14 @@ class GatewayError extends Error {
   }
 }
 
+function isWireCloseCode(code) {
+  return (
+    Number.isInteger(code) &&
+    ((code >= 1000 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006) ||
+      (code >= 3000 && code <= 4999))
+  );
+}
+
 function parseFixedBase(value, name) {
   let url;
   try {
@@ -551,7 +559,8 @@ export function createGateway(options) {
         await checkGrant(lease.grant, undefined, lease.owners.size > 0);
         emit(config, "active_grant_allowed");
       } catch {
-        denyLease(lease, "active_grant_denied");
+        // A check may finish after an unused reservation was released.
+        if (leases.get(lease.key) === lease) denyLease(lease, "active_grant_denied");
       } finally {
         lease.checking = false;
       }
@@ -585,6 +594,7 @@ export function createGateway(options) {
         generation: 0,
         reservations: new Set(),
         owners: new Set(),
+        needsCleanup: false,
         interval: null,
         graceTimer: null,
         checking: false,
@@ -604,12 +614,22 @@ export function createGateway(options) {
     return lease;
   }
 
-  function releaseReservation(pending) {
+  function releaseReservation(pending, needsCleanup = false) {
     const lease = pending.lease;
     if (!lease) return;
     lease.reservations.delete(pending);
     pending.lease = null;
-    scheduleLeaseCleanup(lease);
+    // Another reservation can outlive an admitted participant or cancel its grace timer.
+    lease.needsCleanup ||= needsCleanup;
+    if (lease.owners.size || lease.reservations.size || lease.cleanupStarted) return;
+    if (lease.needsCleanup) {
+      scheduleLeaseCleanup(lease);
+    } else {
+      // A terminal resume never owned a participant. Removing one after grace
+      // could instead remove the caller's immediate full rejoin.
+      stopLeaseTimers(lease);
+      if (leases.get(lease.key) === lease) leases.delete(lease.key);
+    }
   }
 
   function bridge(upstream, downstream, buffered, grant, pending) {
@@ -624,6 +644,7 @@ export function createGateway(options) {
     pending.lease = null;
     const state = { upstream, downstream, grant, lease, terminated: false };
     lease.owners.add(state);
+    lease.needsCleanup = true;
     activeConnections.add(state);
 
     const ordinaryClose = () => {
@@ -719,7 +740,8 @@ export function createGateway(options) {
       let upstream;
       let initialGrant;
       let participantCreated = false;
-      let postAuthorizationStarted = false;
+      let postAuthorized = false;
+      let forwardedTerminal = false;
       try {
         if (closing || fatalTriggered) throw new GatewayError("closing");
         const parsed = safePath(request.url);
@@ -743,12 +765,19 @@ export function createGateway(options) {
 
         const buffered = [];
         let bufferedBytes = 0;
+        let upstreamFailed = false;
+        let cleanUpstreamClose = false;
+        let closeCode;
+        let closeReason;
+        let upstreamClosedResolve;
+        const upstreamClosedDone = new Promise((resolve) => { upstreamClosedResolve = resolve; });
         let firstResolve;
         let firstReject;
         const firstSignal = new Promise((resolve, reject) => { firstResolve = resolve; firstReject = reject; });
         const bufferMessage = (data, isBinary) => {
           bufferedBytes += data.length;
           if (buffered.length >= MAX_BUFFERED_SIGNAL_MESSAGES || bufferedBytes > MAX_BUFFERED_SIGNAL_BYTES) {
+            upstreamFailed = true;
             firstReject(new GatewayError("signal_buffer_exceeded"));
             upstream.terminate();
             return;
@@ -757,9 +786,28 @@ export function createGateway(options) {
           if (buffered.length === 1) firstResolve();
         };
         upstream.on("message", bufferMessage);
-        upstream.once("close", () => firstReject(new GatewayError("upstream_closed")));
-        upstream.once("error", () => firstReject(new GatewayError("upstream_failed")));
+        upstream.once("close", (code, reason) => {
+          if (isWireCloseCode(code)) {
+            cleanUpstreamClose = true;
+            closeCode = code;
+            closeReason = reason;
+          } else if (code === 1005) {
+            // ws received a close frame without a status. 1005 itself cannot go on the wire.
+            cleanUpstreamClose = true;
+            closeCode = 1000;
+          } else {
+            upstreamFailed = true;
+          }
+          upstreamClosedResolve();
+          if (buffered.length === 0) firstReject(new GatewayError("upstream_closed"));
+        });
+        upstream.once("error", () => {
+          upstreamFailed = true;
+          upstreamClosedResolve();
+          firstReject(new GatewayError("upstream_failed"));
+        });
         abortController.signal.addEventListener("abort", () => {
+          upstreamClosedResolve();
           firstReject(new GatewayError("client_gone"));
           upstream.terminate();
         }, { once: true });
@@ -774,12 +822,25 @@ export function createGateway(options) {
           clearTimeout(firstSignalTimer);
         }
         participantCreated = true;
-        postAuthorizationStarted = true;
         const confirmedGrant = await authorize(token, abortController.signal);
         if (!sameGrant(initialGrant, confirmedGrant)) throw new GatewayError("grant_changed", 403);
         if (pending.lease?.denied || pending.lease?.cleanupStarted) throw new GatewayError("grant_denied", 403);
+        postAuthorized = true;
         emit(config, "postauthorization_allowed");
-        if (abortController.signal.aborted || socket.destroyed || upstream.readyState !== WebSocket.OPEN) {
+        if (upstream.readyState === WebSocket.CLOSING && !abortController.signal.aborted && !socket.destroyed) {
+          let closeTimer;
+          await Promise.race([
+            upstreamClosedDone,
+            new Promise((resolve) => {
+              closeTimer = setTimeout(resolve, config.requestTimeoutMs);
+              closeTimer.unref();
+            }),
+          ]);
+          clearTimeout(closeTimer);
+        }
+        const upstreamClosed = upstream.readyState !== WebSocket.OPEN;
+        if (abortController.signal.aborted || socket.destroyed || upstreamFailed || buffered.length === 0 ||
+            (upstreamClosed && !cleanUpstreamClose)) {
           throw new GatewayError("connection_lost");
         }
 
@@ -789,11 +850,21 @@ export function createGateway(options) {
         pendingUpgrades.delete(pending);
         downstreamServer.handleUpgrade(request, socket, head, (downstream) => {
           socket.resume();
-          bridge(upstream, downstream, buffered, confirmedGrant, pending);
+          if (!upstreamClosed) {
+            bridge(upstream, downstream, buffered, confirmedGrant, pending);
+            return;
+          }
+          // LiveKit can send Leave{RECONNECT} and close before the second
+          // authorization returns. The SDK needs that signal to join afresh.
+          downstream.once("error", () => downstream.terminate());
+          for (const { data, isBinary } of buffered) downstream.send(data, { binary: isBinary });
+          downstream.close(closeCode, closeReason);
+          forwardedTerminal = true;
+          emit(config, "connection_terminal_signal_forwarded");
         });
       } catch (error) {
         if (upstream) upstream.terminate();
-        if (participantCreated && postAuthorizationStarted && initialGrant && !abortController.signal.aborted) {
+        if (participantCreated && !postAuthorized && initialGrant && !abortController.signal.aborted) {
           const lease = pending.lease ?? leases.get(removalKey(initialGrant));
           const removal = lease ? denyLease(lease, "postauthorization_denied") : enforceRemoval(initialGrant);
           await removal.firstAttempt;
@@ -801,7 +872,7 @@ export function createGateway(options) {
         rejectUpgrade(socket, error instanceof GatewayError ? error.status : 503, error instanceof GatewayError ? error.code : undefined);
         emit(config, "upgrade_rejected");
       } finally {
-        releaseReservation(pending);
+        releaseReservation(pending, participantCreated && !forwardedTerminal);
         pendingUpgrades.delete(pending);
       }
     })();

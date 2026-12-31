@@ -2,7 +2,7 @@ import { Component, type ReactNode, Suspense } from "react";
 import { lazyForUpdate as lazy } from "../../service-worker/lazy.ts";
 import { IconButton } from "../../ui/icon-button.tsx";
 import { callController } from "./call-controller.ts";
-import { useCall } from "./call-store.ts";
+import { controlsLive, useCall } from "./call-store.ts";
 
 export interface HuddleDockProps {
   /** The phone bar over the conversation rather than the sidebar panel. */
@@ -15,7 +15,7 @@ export interface HuddleDockProps {
  * on without a way to mute or leave it.
  */
 export function HuddleDockFallback({ compact = false }: HuddleDockProps) {
-  const phase = useCall((state) => state.phase);
+  const canControl = useCall(controlsLive);
   const status = useCall((state) => state.status);
   const canPublish = useCall((state) => state.canPublish);
   const busy = useCall((state) => state.busy.microphone);
@@ -36,7 +36,7 @@ export function HuddleDockFallback({ compact = false }: HuddleDockProps) {
           label={microphone ? "Mute microphone" : "Unmute microphone"}
           size="sm"
           aria-pressed={!microphone}
-          disabled={phase !== "connected" || !canPublish || busy}
+          disabled={!canControl || !canPublish || busy}
           onClick={() => void callController.toggleMute()}
         />
         <IconButton
