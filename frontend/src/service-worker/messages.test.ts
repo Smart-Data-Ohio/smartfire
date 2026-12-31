@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  asksAboutPageLoad,
+  CALL_ACTIVE,
+  callActiveMessage,
   NAVIGATE_NOTIFICATION,
   notificationNavigateHref,
   PAGE_BUILD,
   pageBuildMessage,
   REQUEST_PAGE_BUILD,
   requestsPageBuild,
+  routeOutcome,
 } from "./messages.ts";
 
 const origin = "https://smartfire.test";
@@ -64,6 +68,56 @@ describe("notification navigation messages", () => {
       { kind: "another-message", href: "/app/r/12" },
     ]) {
       expect(notificationNavigateHref({ data: value }, origin)).toBeNull();
+    }
+  });
+});
+
+describe("notification clicks for a page outside the app", () => {
+  it("asks the page only with a null href", () => {
+    expect(asksAboutPageLoad({ data: { kind: NAVIGATE_NOTIFICATION, href: null } })).toBe(true);
+
+    for (const value of [
+      null,
+      {},
+      { kind: NAVIGATE_NOTIFICATION },
+      { kind: NAVIGATE_NOTIFICATION, href: "/app/r/12" },
+      { kind: NAVIGATE_NOTIFICATION, href: undefined },
+      { kind: "another-message", href: null },
+    ]) {
+      expect(asksAboutPageLoad({ data: value })).toBe(false);
+    }
+  });
+
+  it.each([
+    [true, "routed"],
+    ["routed", "routed"],
+    ["in-call", "in-call"],
+    ["unhandled", "unhandled"],
+    [false, "unhandled"],
+    [null, "unhandled"],
+    [{ toString: 12 }, "unhandled"],
+  ])("reads the answer %j as %s", (answer, outcome) => {
+    expect(routeOutcome({ data: answer })).toBe(outcome);
+  });
+});
+
+describe("call reports", () => {
+  it("reads whether the page holds a call", () => {
+    expect(callActiveMessage({ data: { kind: CALL_ACTIVE, active: true } })).toBe(true);
+    expect(callActiveMessage({ data: { kind: CALL_ACTIVE, active: false } })).toBe(false);
+  });
+
+  it("ignores other messages and a report that doesn't say", () => {
+    for (const value of [
+      null,
+      "smartfire:call-active",
+      {},
+      { kind: CALL_ACTIVE },
+      { kind: CALL_ACTIVE, active: "true" },
+      { kind: CALL_ACTIVE, active: 1 },
+      { kind: PAGE_BUILD, active: true },
+    ]) {
+      expect(callActiveMessage({ data: value })).toBeNull();
     }
   });
 });

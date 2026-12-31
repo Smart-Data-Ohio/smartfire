@@ -28,17 +28,13 @@ interface NotificationOptions {
 }
 
 interface WorkerEvent {
-  readonly data?: { json(): object } | null;
-  readonly notification?: { close(): void; readonly data: unknown };
-  readonly waitUntil?: (completion: Promise<unknown>) => void;
-}
-
-/** What a window (`source`) or the browser itself tells the worker. */
-interface WorkerSignal {
-  readonly data?: object;
-  readonly source?: object;
+  /** A push's payload, or what a window (`source`) told the worker. */
+  readonly data?: object | null;
+  readonly source?: object | undefined;
   readonly oldSubscription?: object | null;
   readonly newSubscription?: object | null;
+  readonly notification?: { close(): void; readonly data: unknown };
+  readonly waitUntil?: (completion: Promise<unknown>) => void;
 }
 
 const origin = "https://smartfire.test";
@@ -216,7 +212,7 @@ async function worker(tabs: readonly Tab[] = [{ url: `${origin}/app/r/12` }]) {
   }
 
   /** Delivers `signal` to the worker and waits for whatever it extended the event with. */
-  async function signal(name: string, event: WorkerSignal) {
+  async function signal(name: string, event: WorkerEvent) {
     const completions: Promise<unknown>[] = [];
     const handler = handlers.get(name);
 
@@ -226,7 +222,17 @@ async function worker(tabs: readonly Tab[] = [{ url: `${origin}/app/r/12` }]) {
     await Promise.all(completions);
   }
 
-  return { dispatch, click, signal, log, windows, clients, showNotification, setAppBadge, subscribe };
+  return {
+    dispatch,
+    click,
+    signal,
+    log,
+    windows,
+    clients,
+    showNotification,
+    setAppBadge,
+    subscribe,
+  };
 }
 
 describe("shared worker notifications", () => {

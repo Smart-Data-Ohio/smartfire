@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { pageBuildMessage, REQUEST_PAGE_BUILD } from "./messages.ts";
+import { callActiveMessage, pageBuildMessage, REQUEST_PAGE_BUILD } from "./messages.ts";
 import {
   notificationPath,
   preferredClient,
@@ -26,6 +26,12 @@ const cache = new WorkerCache(
 
 const pageBuilds = new Map<string, string>();
 
+/**
+ * Windows that reported a call. A restarted worker has forgotten them until they report again,
+ * but a page asked during a click still answers for itself.
+ */
+const activeCallClients = new Set<string>();
+
 let maintenance: Promise<void> = Promise.resolve();
 
 /** The snapshot, rather than remembered IDs, decides which pages are still alive. */
@@ -36,6 +42,12 @@ async function livePages(): Promise<readonly (string | null)[]> {
   for (const id of pageBuilds.keys()) {
     if (!ids.has(id)) {
       pageBuilds.delete(id);
+    }
+  }
+
+  for (const id of activeCallClients) {
+    if (!ids.has(id)) {
+      activeCallClients.delete(id);
     }
   }
 
@@ -78,10 +90,27 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("message", (event) => {
-  const page = pageBuildMessage(event, self.location.origin);
   const source = event.source;
 
-  if (page === null || source === null || !("id" in source) || source.type !== "window") {
+  if (source === null || !("id" in source) || source.type !== "window") {
+    return;
+  }
+
+  const inCall = callActiveMessage(event);
+
+  if (inCall !== null) {
+    if (inCall) {
+      activeCallClients.add(source.id);
+    } else {
+      activeCallClients.delete(source.id);
+    }
+
+    return;
+  }
+
+  const page = pageBuildMessage(event, self.location.origin);
+
+  if (page === null) {
     return;
   }
 
@@ -254,8 +283,19 @@ export async function openNotification(path: string | null): Promise<WindowClien
     }
   }
 
-  if (target.spaHref !== null && (await routeInPlace(client, target.spaHref))) {
+  const outcome = await routeInPlace(client, target.spaHref);
+
+  if (outcome === "routed") {
     return client;
+  }
+
+  // Loading a page over a window that holds a call would end the call, so it opens in its own.
+  if (outcome === "in-call" || activeCallClients.has(client.id)) {
+    try {
+      return (await self.clients.openWindow(target.url)) ?? client;
+    } catch {
+      return client;
+    }
   }
 
   const navigated = await client.navigate(target.url).catch(() => null);

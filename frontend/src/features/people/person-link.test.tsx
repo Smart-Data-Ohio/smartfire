@@ -41,6 +41,7 @@ async function openApp(user: User) {
   /** Clicks the person's link; answers whether the app kept the browser from loading a page. */
   async function follow(): Promise<boolean> {
     let handledInApp = false;
+
     const seen = (event: MouseEvent) => {
       handledInApp = event.defaultPrevented;
     };

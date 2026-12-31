@@ -1,9 +1,12 @@
 /// <reference lib="webworker" />
-import { isSpaPath, spaUrlFor } from "../lib/screens.ts";
-import { NAVIGATE_NOTIFICATION } from "./messages.ts";
+import { isShellSpaPath, isSpaPath, spaUrlFor } from "../lib/screens.ts";
+import { NAVIGATE_NOTIFICATION, type RouteOutcome, routeOutcome } from "./messages.ts";
 
-/** How long an open app has to take over a click before its window loads the page instead. */
-const ROUTE_ACK_MS = 500;
+/**
+ * How long an open app has to answer a click before its window loads the page instead. A
+ * background window is throttled, and can take seconds to run the handler that answers.
+ */
+const ROUTE_ACK_MS = 3_000;
 
 interface NotificationTarget {
   readonly url: string;
@@ -79,10 +82,24 @@ export function preferredClient(
     .sort((a, b) => rank(b) - rank(a))[0];
 }
 
-/** Whether the app open in `client` took over the click, keeping its page and live connection. */
-export async function routeInPlace(client: WindowClient, href: string): Promise<boolean> {
-  if (!showsApp(client)) {
-    return false;
+/** Sign-in and public pages mount without the shell, so nothing there answers a click. */
+function showsShell(client: WindowClient): boolean {
+  const url = parseUrl(client.url);
+
+  return url !== null && isShellSpaPath(url.pathname);
+}
+
+/**
+ * Asks the app open in `client` to take the click, which keeps its page, live connection and
+ * call. `href` is the screen to open, or `null` for a page the app doesn't have: it can't open
+ * that, but it says when a page load would end a call.
+ */
+export async function routeInPlace(
+  client: WindowClient,
+  href: string | null,
+): Promise<RouteOutcome> {
+  if (!showsShell(client)) {
+    return "unhandled";
   }
 
   try {
@@ -90,9 +107,9 @@ export async function routeInPlace(client: WindowClient, href: string): Promise<
     let timeout: ReturnType<typeof setTimeout> | undefined;
 
     try {
-      return await new Promise<boolean>((resolve) => {
-        timeout = setTimeout(() => resolve(false), ROUTE_ACK_MS);
-        port1.onmessage = () => resolve(true);
+      return await new Promise<RouteOutcome>((resolve) => {
+        timeout = setTimeout(() => resolve("unhandled"), ROUTE_ACK_MS);
+        port1.onmessage = (event) => resolve(routeOutcome(event));
         client.postMessage({ kind: NAVIGATE_NOTIFICATION, href }, [port2]);
       });
     } finally {
@@ -100,6 +117,6 @@ export async function routeInPlace(client: WindowClient, href: string): Promise<
       port1.close();
     }
   } catch {
-    return false;
+    return "unhandled";
   }
 }
